@@ -130,8 +130,35 @@ class GfxEngine:
         self._bg_cache = OrderedDict()
         self._text_cache = {}
         self._mirror_tex = None
+        self.dyn_mask = np.zeros((GRID_H, GRID_W), dtype=np.uint8)
+        self._track_dyn = False
         self._build_core_sprites()
         self._load_studio_sprites()
+
+    def begin_scene_draw(self):
+        """Reset per-frame dynamic sprite mask (used by VisionEngine to cancel monitor self-feedback)."""
+        self.dyn_mask.fill(0)
+        self._track_dyn = True
+
+    def end_scene_draw(self) -> np.ndarray:
+        """Stop recording scene sprites and return a snapshot of dynamic screen regions."""
+        self._track_dyn = False
+        return self.dyn_mask.copy()
+
+    def _mark_dyn_rect(self, x: float, y: float, w: float, h: float):
+        if not self._track_dyn:
+            return
+        # Ignore full-screen washes/overlays so we only mask actual moving game sprites & HUD
+        if w >= SCREEN_W * 0.78 and h >= SCREEN_H * 0.78:
+            return
+        # Pre-pad by 8 grid px (~42 screen px) to cover display blur & homography margin with zero cv2.dilate cost!
+        pad = 8
+        gx0 = max(0, int(x * GRID_W / SCREEN_W) - pad)
+        gy0 = max(0, int(y * GRID_H / SCREEN_H) - pad)
+        gx1 = min(GRID_W, int((x + w) * GRID_W / SCREEN_W) + 1 + pad)
+        gy1 = min(GRID_H, int((y + h) * GRID_H / SCREEN_H) + 1 + pad)
+        if gx1 > gx0 and gy1 > gy0:
+            self.dyn_mask[gy0:gy1, gx0:gx1] = 255
 
     def _resolve_bg(self, name: str, fallback_fn=None) -> Texture:
         """LRU-cached (4 slots, ~15 MB max VRAM) 1280x720 HD background loader."""
@@ -185,22 +212,31 @@ class GfxEngine:
             tex.color = color
         else:
             tex.color = (255, 255, 255)
+        dx, dy = int(cx - tw * 0.5), int(cy - th * 0.5)
+        self._mark_dyn_rect(dx, dy, tw, th)
         tex.draw(
-            dstrect=(int(cx - tw * 0.5), int(cy - th * 0.5), int(tw), int(th)),
+            dstrect=(dx, dy, int(tw), int(th)),
             angle=angle,
             flip_x=flip_x,
             flip_y=flip_y,
         )
 
     def draw_rect(self, x, y, w, h, rgba):
+        self._mark_dyn_rect(x, y, w, h)
         self.ren.draw_color = rgba if len(rgba) == 4 else (*rgba, 255)
         self.ren.fill_rect((int(x), int(y), int(w), int(h)))
 
     def draw_rect_outline(self, x, y, w, h, rgba):
+        self._mark_dyn_rect(x, y, w, h)
         self.ren.draw_color = rgba if len(rgba) == 4 else (*rgba, 255)
         self.ren.draw_rect((int(x), int(y), int(w), int(h)))
 
     def draw_line(self, p1, p2, rgba):
+        if self._track_dyn:
+            x0, x1 = min(p1[0], p2[0]) - 6, max(p1[0], p2[0]) + 6
+            y0, y1 = min(p1[1], p2[1]) - 6, max(p1[1], p2[1]) + 6
+            if (x1 - x0) < SCREEN_W * 0.7 and (y1 - y0) < SCREEN_H * 0.7:
+                self._mark_dyn_rect(x0, y0, x1 - x0, y1 - y0)
         self.ren.draw_color = rgba if len(rgba) == 4 else (*rgba, 255)
         self.ren.draw_line((int(p1[0]), int(p1[1])), (int(p2[0]), int(p2[1])))
 
@@ -229,6 +265,7 @@ class GfxEngine:
             dx = x - tex.width
         tex.alpha = 255
         tex.color = (255, 255, 255)
+        self._mark_dyn_rect(dx, y, tex.width, tex.height)
         tex.draw(dstrect=(int(dx), int(y), tex.width, tex.height))
         return tex.width, tex.height
 

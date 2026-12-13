@@ -212,6 +212,7 @@ class StudioState:
         self.latest_mask = None
         self.latest_flow = None
         self.latest_blobs = []
+        self.latest_dyn_mask = None
         self.debug_jpeg = b""
         self.last_web_activity = time.monotonic()
         self.cam_fps = 0.0
@@ -422,7 +423,11 @@ def main():
 
         gfx.ren.draw_color = (6, 9, 18, 255)
         gfx.ren.clear()
+        gfx.begin_scene_draw()
         sc.draw(now, blobs, mirror_rgb, state)
+        dyn_mask = gfx.end_scene_draw()
+        with state.lock:
+            state.latest_dyn_mask = dyn_mask
 
         if show_grid:
             gfx.draw_alignment_grid(blobs)

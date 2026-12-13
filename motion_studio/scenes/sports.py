@@ -78,10 +78,8 @@ class SoccerScene(BaseScene):
         self.kickoff_freeze = 0.9
         self.kick_cd = 0.0
 
-        # Animated Foosball Player characters roaming freely on the grass pitch (NO metal rods!)
-        self.p1_char = {"x": 260.0, "y": self.mid_y, "kick": 0.0, "cd": 0.0, "dir": 1, "active": False}
-        self.cpu_gk = {"x": self.right_line - 68.0, "y": self.mid_y, "kick": 0.0, "cd": 0.0, "dir": -1}
-        self.cpu_fwd = {"x": 850.0, "y": self.mid_y, "kick": 0.0, "cd": 0.0, "dir": -1}
+        # Single animated Red Foosball Player CPU opponent (used ONLY in 1P vs CPU 1v1!)
+        self.cpu_char = {"x": self.right_line - 72.0, "y": self.mid_y, "kick": 0.0, "cd": 0.0, "dir": -1}
         self._kickoff(toward_right=True)
 
     def _kickoff(self, toward_right=True):
@@ -97,25 +95,24 @@ class SoccerScene(BaseScene):
         super().reset()
         self._start_match()
 
-    def _collide_character(self, ch, is_blue: bool, boost=0.0):
+    def _collide_cpu(self):
+        ch = self.cpu_char
         if ch["cd"] > 0:
             return False
         dx = self.bx - ch["x"]
         dy = self.by - ch["y"]
         dist = math.hypot(dx, dy)
-        if 0.1 < dist < self.ball_r + 42.0:
+        if 0.1 < dist < self.ball_r + 44.0:
             nx, ny = dx / dist, dy / dist
-            self.bx = ch["x"] + nx * (self.ball_r + 44.0)
-            self.by = ch["y"] + ny * (self.ball_r + 44.0)
-            d_sign = 1.0 if is_blue else -1.0
-            kick_spd = min(1240.0, max(520.0, abs(self.bvx) * 0.92 + 340.0 + boost))
-            self.bvx = d_sign * kick_spd
-            self.bvy = max(-660.0, min(660.0, ny * 420.0 + random.uniform(-110, 110)))
+            self.bx = ch["x"] + nx * (self.ball_r + 46.0)
+            self.by = ch["y"] + ny * (self.ball_r + 46.0)
+            kick_spd = min(1220.0, max(540.0, abs(self.bvx) * 0.92 + 360.0))
+            self.bvx = -kick_spd
+            self.bvy = max(-660.0, min(660.0, ny * 430.0 + random.uniform(-120, 120)))
             ch["kick"] = 1.0
             ch["cd"] = 0.22
             self.sound.play("kick")
-            col = (56, 189, 248) if is_blue else (251, 113, 133)
-            self.emit_burst(ch["x"] + d_sign * 28, ch["y"], col, 14, 290.0, 22.0)
+            self.emit_burst(ch["x"] - 28, ch["y"], (251, 113, 133), 14, 290.0, 22.0)
             return True
         return False
 
@@ -133,58 +130,24 @@ class SoccerScene(BaseScene):
         self.match_elapsed += dt
         self.kick_cd = max(0.0, self.kick_cd - dt)
         self.kickoff_freeze = max(0.0, self.kickoff_freeze - dt)
-        for ch in (self.p1_char, self.cpu_gk, self.cpu_fwd):
-            ch["kick"] = max(0.0, ch["kick"] - dt * 4.0)
-            ch["cd"] = max(0.0, ch["cd"] - dt)
+        self.cpu_char["kick"] = max(0.0, self.cpu_char["kick"] - dt * 4.0)
+        self.cpu_char["cd"] = max(0.0, self.cpu_char["cd"] - dt)
 
         is_2p = getattr(state, "play_mode", "1p") == "2p"
         left_blobs, right_blobs = split_player_blobs(blobs, SCREEN_W * 0.5)
 
-        # ---- PLAYER 1 (Blue Foosball Character on Left + Direct Kicks!) ----
-        p1_blobs = left_blobs if is_2p else blobs
-        p1_boost = 0.0
-        if p1_blobs:
-            lead = p1_blobs[0]
-            self.p1_char["active"] = True
-            tx = max(self.left_line + 52, min(SCREEN_W * 0.5 - 35 if is_2p else SCREEN_W - 220, lead.x))
-            ty = max(self.top_line + 55, min(self.bot_line - 55, lead.y))
-            lerp = min(1.0, dt * 16.0)
-            self.p1_char["x"] += (tx - self.p1_char["x"]) * lerp
-            self.p1_char["y"] += (ty - self.p1_char["y"]) * lerp
-            p1_boost = min(380.0, lead.speed * 0.35)
-            if lead.speed > 440 and self.p1_char["kick"] <= 0.1:
-                self.p1_char["kick"] = 0.78
-
-        # ---- OPPONENT: Player 2 in 2P mode OR Animated Foosball CPU Goalie + Striker in 1P mode! ----
-        p2_boost = 0.0
-        if is_2p:
-            if right_blobs:
-                lead2 = right_blobs[0]
-                tx2 = max(SCREEN_W * 0.5 + 35, min(self.right_line - 52, lead2.x))
-                ty2 = max(self.top_line + 55, min(self.bot_line - 55, lead2.y))
-                lerp2 = min(1.0, dt * 16.0)
-                self.cpu_fwd["x"] += (tx2 - self.cpu_fwd["x"]) * lerp2
-                self.cpu_fwd["y"] += (ty2 - self.cpu_fwd["y"]) * lerp2
-                p2_boost = min(380.0, lead2.speed * 0.35)
-                if lead2.speed > 440 and self.cpu_fwd["kick"] <= 0.1:
-                    self.cpu_fwd["kick"] = 0.78
-            # Gentle goalie cover in 2P
-            gk_ty = max(self.goal_top + 40, min(self.goal_bot - 40, self.by))
-            self.cpu_gk["y"] += max(-210 * dt, min(210 * dt, (gk_ty - self.cpu_gk["y"]) * 4.0 * dt))
-        else:
-            # Animated Red Foosball CPU Goalie guards right crease smoothly
-            gk_ty = max(self.goal_top + 38, min(self.goal_bot - 38, self.by + self.bvy * 0.16))
-            self.cpu_gk["y"] += max(-315 * dt, min(315 * dt, (gk_ty - self.cpu_gk["y"]) * 6.0 * dt))
-            # Roaming Red Foosball CPU Defender challenges midfield shots!
-            want_fx = max(690.0, min(980.0, self.bx + 75.0 if self.bx > 520 else 840.0))
-            want_fy = max(self.top_line + 75, min(self.bot_line - 75, self.by + self.bvy * 0.14))
-            self.cpu_fwd["x"] += max(-240 * dt, min(240 * dt, (want_fx - self.cpu_fwd["x"]) * 3.2 * dt))
-            self.cpu_fwd["y"] += max(-260 * dt, min(260 * dt, (want_fy - self.cpu_fwd["y"]) * 4.2 * dt))
+        # In 1P vs CPU (1v1): single animated Red Foosball Player defends & challenges the ball!
+        if not is_2p:
+            # Step forward into the box when ball is midfield, drop back into goal mouth to save shots
+            want_x = self.right_line - 68.0 if self.bvx > 240 or self.bx > 880 else max(860.0, min(self.right_line - 68.0, self.bx + 90.0))
+            want_y = max(self.goal_top - 30, min(self.goal_bot + 30, self.by + self.bvy * 0.16))
+            self.cpu_char["x"] += max(-280 * dt, min(280 * dt, (want_x - self.cpu_char["x"]) * 5.0 * dt))
+            self.cpu_char["y"] += max(-340 * dt, min(340 * dt, (want_y - self.cpu_char["y"]) * 6.5 * dt))
 
         if self.kickoff_freeze > 0:
             return
 
-        # Direct hand/foot optical-flow kick interaction on the ball
+        # Direct real optical-flow kick interaction (1P = You vs 1 CPU; 2P = P1 Left vs P2 Right!)
         if self.kick_cd <= 0:
             kick_blobs = (left_blobs[:3] + right_blobs[:3]) if is_2p else blobs[:5]
             fx, fy = sample_flow_at(flow, self.bx, self.by, 70.0)
@@ -192,7 +155,7 @@ class SoccerScene(BaseScene):
                 dx = self.bx - b.x
                 dy = self.by - b.y
                 dist = math.hypot(dx, dy)
-                if dist < self.ball_r + b.r * 0.82:
+                if dist < self.ball_r + b.r * 0.85:
                     nx, ny = (dx / dist, dy / dist) if dist > 1 else (1.0, 0.0)
                     kvx = b.vx * 0.85 + fx * 0.45 + nx * 420.0
                     kvy = b.vy * 0.85 + fy * 0.45 + ny * 420.0
@@ -207,21 +170,12 @@ class SoccerScene(BaseScene):
                     if kvx > 250:
                         self.shots += 1
                     self.sound.play("kick")
-                    if b.x < SCREEN_W * 0.5 or not is_2p:
-                        self.p1_char["kick"] = 1.0
-                    else:
-                        self.cpu_fwd["kick"] = 1.0
-                    self.emit_burst(self.bx - nx * 24, self.by - ny * 24, (190, 255, 200), 12, 260.0, 18.0)
+                    col = (56, 189, 248) if (not is_2p or b.x < SCREEN_W * 0.5) else (251, 113, 133)
+                    self.emit_burst(self.bx - nx * 24, self.by - ny * 24, col, 12, 260.0, 18.0)
                     break
 
-        # Character collisions with animated foosball kicking swing!
-        if self.p1_char["active"]:
-            if self._collide_character(self.p1_char, True, p1_boost):
-                self.shots += 1
-        if self._collide_character(self.cpu_fwd, False, p2_boost if is_2p else 80.0):
-            if not is_2p:
-                self.saves += 1
-        if self._collide_character(self.cpu_gk, False, 140.0):
+        # Single CPU Foosball character collision (1P mode only!)
+        if (not is_2p) and self._collide_cpu():
             self.saves += 1
 
         # Ball roll physics
@@ -243,8 +197,8 @@ class SoccerScene(BaseScene):
 
         # Goal detection & First-to-5 Match Victory!
         in_goal_y = self.goal_top + 12 < self.by < self.goal_bot - 12
-        l_lbl = "P1 BLUE" if is_2p else "YOU"
-        r_lbl = "P2 RED" if is_2p else "CPU"
+        l_lbl = "P1" if is_2p else "YOU"
+        r_lbl = "P2" if is_2p else "CPU"
         if self.bx > self.right_line - self.ball_r:
             if in_goal_y:
                 self.you_goals += 1
@@ -281,24 +235,22 @@ class SoccerScene(BaseScene):
                 self.bx, self.bvx = self.left_line + self.ball_r, abs(self.bvx) * 0.85
                 self.sound.play("clack")
 
-    def _draw_foos_char(self, ch, is_blue: bool, label: str):
-        tkey = "foosball_blue" if is_blue else "foosball_red"
+    def _draw_cpu_foosball(self):
+        ch = self.cpu_char
         swing = math.sin(ch["kick"] * math.pi) if ch["kick"] > 0 else 0.0
-        d = 1.0 if is_blue else -1.0
-        px = ch["x"] + d * (18.0 * swing)
+        px = ch["x"] - 18.0 * swing
         py = ch["y"]
-        w = 88.0 * (1.0 + 0.34 * swing)
-        h = 124.0 * (1.0 - 0.06 * swing)
-        ang = d * (-14.0 * swing)
-        self.gfx.draw_tex(self.gfx.tex["shadow"], px + 10, py + 15, w * 0.92, h * 0.78, alpha=125)
-        if tkey in self.gfx.tex:
-            self.gfx.draw_tex(self.gfx.tex[tkey], px, py, w, h, angle=ang)
+        w = 94.0 * (1.0 + 0.34 * swing)
+        h = 132.0 * (1.0 - 0.06 * swing)
+        ang = 14.0 * swing
+        self.gfx.draw_tex(self.gfx.tex["shadow"], px + 10, py + 16, w * 0.92, h * 0.78, alpha=130)
+        if "foosball_red" in self.gfx.tex:
+            self.gfx.draw_tex(self.gfx.tex["foosball_red"], px, py, w, h, angle=ang)
         else:
-            self.gfx.draw_tex(self.gfx.tex["mallet_p" if is_blue else "mallet_ai"], px, py, 86, 86)
+            self.gfx.draw_tex(self.gfx.tex["mallet_ai"], px, py, 88, 88)
         if swing > 0.35:
-            col = (56, 189, 248) if is_blue else (255, 110, 140)
-            self.gfx.draw_tex(self.gfx.tex["glow_white"], px + d * 34, py, 68, 68, alpha=int(swing * 145), color=col)
-        self.gfx.draw_text(label, px, py + 62, "sm", (235, 248, 255), "center")
+            self.gfx.draw_tex(self.gfx.tex["glow_white"], px - 36, py, 72, 72, alpha=int(swing * 150), color=(255, 110, 140))
+        self.gfx.draw_text("CPU", px, py + 66, "sm", (255, 220, 225), "center")
 
     def draw(self, now, blobs, mirror_rgb, state):
         self.draw_bg_with_mirror(self.bg_tex, mirror_rgb, state.view_mode, state.mirror_alpha)
@@ -307,11 +259,9 @@ class SoccerScene(BaseScene):
 
         is_2p = getattr(state, "play_mode", "1p") == "2p"
 
-        # Draw animated Foosball Player characters roaming freely on the pitch (NO rods!)
-        if self.p1_char["active"]:
-            self._draw_foos_char(self.p1_char, True, "P1" if is_2p else "YOU")
-        self._draw_foos_char(self.cpu_fwd, False, "P2" if is_2p else "CPU")
-        self._draw_foos_char(self.cpu_gk, False, "GK")
+        # True 1v1: ONLY the single CPU opponent gets the animated Foosball Player character (1P mode)!
+        if not is_2p:
+            self._draw_cpu_foosball()
 
         # Ball shadow + spinning Nano Banana soccer ball
         self.gfx.draw_tex(self.gfx.tex["shadow"], self.bx + 9, self.by + 15, 72, 52, alpha=145)

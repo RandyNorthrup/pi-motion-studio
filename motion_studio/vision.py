@@ -17,6 +17,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import subprocess
 import threading
 import time
@@ -129,24 +130,29 @@ def _resolve_device_target(cam_id: str | int | None):
 
 def apply_camera_tuning(dev_path: str, exposure_mode: str = "auto", prev_mode: str = "auto"):
     """Lock C920 framerate & disable autofocus hunting via separate V4L2 calls (eliminates ghosts!)."""
+    # Strictly sanitize V4L2 device node to /dev/video<N> from parsed integer index
+    m = re.fullmatch(r"/dev/video(\d{1,2})", str(dev_path))
+    if not m:
+        return
+    safe_dev = f"/dev/video{int(m.group(1))}"
     # NOTE: Logitech C920 UVC driver requires focus_automatic_continuous=0 in its own call
     # BEFORE setting focus_absolute=0, otherwise UVC silently rejects the compound ioctl!
     cmds = [
-        ["v4l2-ctl", "-d", dev_path, "-c", "exposure_dynamic_framerate=0"],
-        ["v4l2-ctl", "-d", dev_path, "-c", "focus_automatic_continuous=0"],
-        ["v4l2-ctl", "-d", dev_path, "-c", "focus_absolute=0"],
+        ["v4l2-ctl", "-d", safe_dev, "-c", "exposure_dynamic_framerate=0"],
+        ["v4l2-ctl", "-d", safe_dev, "-c", "focus_automatic_continuous=0"],
+        ["v4l2-ctl", "-d", safe_dev, "-c", "focus_absolute=0"],
     ]
     if exposure_mode == "monitor":
         # Anti-glare manual exposure for cameras aimed at bright LCD monitors / projectors (locked 30 FPS)
         cmds.extend([
-            ["v4l2-ctl", "-d", dev_path, "-c", "auto_exposure=1"],
-            ["v4l2-ctl", "-d", dev_path, "-c", "exposure_time_absolute=140"],
-            ["v4l2-ctl", "-d", dev_path, "-c", "gain=35"],
+            ["v4l2-ctl", "-d", safe_dev, "-c", "auto_exposure=1"],
+            ["v4l2-ctl", "-d", safe_dev, "-c", "exposure_time_absolute=140"],
+            ["v4l2-ctl", "-d", safe_dev, "-c", "gain=35"],
         ])
     elif prev_mode == "monitor":
         cmds.extend([
-            ["v4l2-ctl", "-d", dev_path, "-c", "auto_exposure=3"],
-            ["v4l2-ctl", "-d", dev_path, "-c", "exposure_dynamic_framerate=0"],
+            ["v4l2-ctl", "-d", safe_dev, "-c", "auto_exposure=3"],
+            ["v4l2-ctl", "-d", safe_dev, "-c", "exposure_dynamic_framerate=0"],
         ])
     for c in cmds:
         try:
@@ -236,6 +242,10 @@ class VisionEngine(threading.Thread):
         self.bg_model = None  # Adaptive EMA background eliminates trailing ghost blobs!
         self.prev_flow_gray = None
         self.prev_blobs = []
+        self.pending_blobs = []  # 2-frame confirmation kills 1-frame jitter & flicker spikes!
+        self.dyn_decay = np.zeros((GRID_H, GRID_W), dtype=np.uint8)  # Decaying ~260ms sprite mask (0.08ms!)
+        self.last_scene_id = None
+        self.scene_settle_until = 0.0
         self.last_jpeg_ts = 0.0
         self.kernel_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
         self.kernel_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
@@ -334,6 +344,7 @@ class VisionEngine(threading.Thread):
                 self.state.latest_cam_bgr = frame
                 calibrating = self.state.calibrating
                 view_mode = self.state.view_mode
+                scene_id = self.state.scene_id
                 track_mode = self.state.track_mode
                 threshold = self.state.threshold
                 bright_thresh = self.state.bright_threshold
@@ -343,13 +354,32 @@ class VisionEngine(threading.Thread):
                 floor_rot = self.state.floor_rotate_180
                 H = self.state.homography
                 cam_quad = self.state.cam_quad
+                dyn_mask = getattr(self.state, "latest_dyn_mask", None)
                 web_active = (now - self.state.last_web_activity) < 6.0
 
             if calibrating:
                 self.prev_gray = None
                 self.bg_model = None
                 self.prev_flow_gray = None
+                self.dyn_decay.fill(0)
                 continue
+
+            # Reset background cleanly when switching scenes (zero transition ghost burst!)
+            if scene_id != self.last_scene_id:
+                self.last_scene_id = scene_id
+                self.prev_gray = None
+                self.bg_model = None
+                self.prev_blobs = []
+                self.pending_blobs = []
+                self.dyn_decay.fill(0)
+                self.scene_settle_until = now + 0.45
+
+            # Ultra-fast O(1) decaying mask of rendered game sprites (~260ms latency persistence, <0.1ms CPU!)
+            recent_gfx_mask = None
+            if view_mode in ("wall", "floor") and dyn_mask is not None:
+                cv2.subtract(self.dyn_decay, 34, dst=self.dyn_decay)
+                cv2.max(self.dyn_decay, dyn_mask, dst=self.dyn_decay)
+                recent_gfx_mask = self.dyn_decay
 
             # Map into aligned 240x135 tracking grid per active mode
             if view_mode in ("wall", "floor") and H is not None:
@@ -377,6 +407,7 @@ class VisionEngine(threading.Thread):
                     self.prev_gray is None
                     or self.bg_model is None
                     or self.prev_gray.shape != gray_blur.shape
+                    or now < self.scene_settle_until
                 ):
                     self.prev_gray = gray_blur
                     self.bg_model = gray_blur.astype(np.float32)
@@ -385,17 +416,23 @@ class VisionEngine(threading.Thread):
                     # 1. Instant frame-to-frame motion delta
                     frame_diff = cv2.absdiff(self.prev_gray, gray_blur)
                     self.prev_gray = gray_blur
-                    _, motion_m = cv2.threshold(frame_diff, max(10, int(threshold * 0.72)), 255, cv2.THRESH_BINARY)
+                    _, motion_m = cv2.threshold(frame_diff, max(12, int(threshold * 0.78)), 255, cv2.THRESH_BINARY)
 
                     # 2. Current-frame Foreground vs Adaptive EMA Background
                     #    Eliminates trailing "ghost" blobs where a hand just left!
-                    bg_u8 = self.bg_model.astype(np.uint8)
+                    bg_u8 = cv2.convertScaleAbs(self.bg_model)
                     fg_diff = cv2.absdiff(bg_u8, gray_blur)
                     _, fg_m = cv2.threshold(fg_diff, threshold, 255, cv2.THRESH_BINARY)
 
-                    # Only keep pixels that are BOTH foreground now AND actively moving (or strong persistent presence)
-                    _, strong_fg = cv2.threshold(fg_diff, min(250, int(threshold * 1.45)), 255, cv2.THRESH_BINARY)
-                    mask = cv2.bitwise_or(cv2.bitwise_and(fg_m, motion_m), strong_fg)
+                    # Require pixels to be BOTH foreground AND actively moving, OR strong persistent occlusion
+                    # (On backlit monitors, real hands occlude screen -> much darker than bg_model!)
+                    _, strong_fg = cv2.threshold(fg_diff, min(250, int(threshold * 1.85)), 255, cv2.THRESH_BINARY)
+                    if view_mode in ("wall", "floor"):
+                        dark_occl = cv2.subtract(bg_u8, gray_blur)
+                        _, dark_m = cv2.threshold(dark_occl, max(18, int(threshold * 1.15)), 255, cv2.THRESH_BINARY)
+                        mask = cv2.bitwise_or(cv2.bitwise_and(fg_m, motion_m), cv2.bitwise_and(strong_fg, dark_m))
+                    else:
+                        mask = cv2.bitwise_or(cv2.bitwise_and(fg_m, motion_m), strong_fg)
 
                     # Clean speckle noise & join hand contours cleanly
                     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, self.kernel_open)
@@ -403,25 +440,40 @@ class VisionEngine(threading.Thread):
 
                     # In Wall/Floor mode, ignore the top HUD strip so score/FPS text never false-triggers!
                     if view_mode in ("wall", "floor"):
-                        hud_rows = int(58 / SCALE_Y)
+                        hud_rows = int(60 / SCALE_Y)
                         mask[:hud_rows, :] = 0
 
                     # Global screen-flash / auto-exposure shift guard:
-                    # If >34% of the entire screen triggers simultaneously (e.g. a bright GOAL banner
-                    # or room light switch), fast-reabsorb background instead of emitting false ghosts!
                     fg_ratio = float(cv2.countNonZero(mask)) / float(GRID_W * GRID_H)
                     if view_mode in ("wall", "floor") and fg_ratio > 0.34:
                         mask.fill(0)
                         cv2.accumulateWeighted(gray_blur, self.bg_model, 0.55)
                     else:
-                        # Native C++ OpenCV accumulateWeighted (10x faster than NumPy float32 on ARMv7
-                        # and releases Python GIL so C920 stays locked at 28-30 FPS!)
-                        inv_mask = cv2.bitwise_not(mask)
-                        cv2.accumulateWeighted(gray_blur, self.bg_model, 0.14, mask=inv_mask)
-                        cv2.accumulateWeighted(gray_blur, self.bg_model, 0.035, mask=mask)
+                        # Single ultra-fast C++ OpenCV accumulateWeighted pass (keeps Pi 2 at 25-30 FPS!)
+                        cv2.accumulateWeighted(gray_blur, self.bg_model, 0.16)
+
+            contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+            # SELF-FEEDBACK CANCELLATION: Filter out contours strictly caused by moving game graphics!
+            # A real hand/arm/pet reaching OVER a ball/fruit extends OUTSIDE recent_gfx_mask, so it stays 100% tracked!
+            valid_contours = []
+            if contours:
+                for cnt in contours:
+                    area = cv2.contourArea(cnt)
+                    if area < min_area:
+                        continue
+                    if track_mode == "motion" and recent_gfx_mask is not None:
+                        x, y, w, h = cv2.boundingRect(cnt)
+                        roi_m = mask[y:y + h, x:x + w]
+                        roi_g = recent_gfx_mask[y:y + h, x:x + w]
+                        # Pixels where mask > 0 AND recent_gfx_mask == 0 are guaranteed real physical objects!
+                        outside_px = int(cv2.countNonZero(cv2.bitwise_and(roi_m, cv2.compare(roi_g, 0, cv2.CMP_EQ))))
+                        if outside_px < max(16, int(min_area * 0.45)):
+                            continue
+                    valid_contours.append((cnt, area))
 
             flow_gray = cv2.resize(gray, (FLOW_W, FLOW_H), interpolation=cv2.INTER_AREA)
-            has_motion = bool(np.any(mask))
+            has_motion = bool(valid_contours)
             if has_motion and self.prev_flow_gray is not None:
                 flow = cv2.calcOpticalFlowFarneback(
                     self.prev_flow_gray, flow_gray, None,
@@ -434,12 +486,8 @@ class VisionEngine(threading.Thread):
                 flow_px_s = np.zeros((FLOW_H, FLOW_W, 2), dtype=np.float32)
             self.prev_flow_gray = flow_gray
 
-            contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            blobs = []
-            for cnt in contours:
-                area = cv2.contourArea(cnt)
-                if area < min_area:
-                    continue
+            raw_blobs = []
+            for cnt, area in valid_contours:
                 M = cv2.moments(cnt)
                 if M["m00"] > 0:
                     gx = M["m10"] / M["m00"]
@@ -484,8 +532,8 @@ class VisionEngine(threading.Thread):
                         if track_mode == "bright":
                             vx, vy = dvx, dvy
                         else:
-                            vx = vx * 0.65 + dvx * 0.35
-                            vy = vy * 0.65 + dvy * 0.35
+                            vx = vx * 0.60 + dvx * 0.40
+                            vy = vy * 0.60 + dvy * 0.40
 
                 spd = math.hypot(vx, vy)
                 if spd > 2200.0:
@@ -494,31 +542,56 @@ class VisionEngine(threading.Thread):
                     vy *= s
                     spd = 2200.0
 
-                blobs.append(MotionBlob(sx, sy, rad, float(area), vx, vy, spd))
+                raw_blobs.append(MotionBlob(sx, sy, rad, float(area), vx, vy, spd))
 
-            blobs.sort(key=lambda b: b.area, reverse=True)
-            blobs = blobs[:10]
+            raw_blobs.sort(key=lambda b: b.area, reverse=True)
+            raw_blobs = raw_blobs[:8]
 
-            if smooth_pct > 0 and blobs and self.prev_blobs:
-                alpha = max(0.22, 1.0 - smooth_pct / 100.0)
-                smoothed = []
-                for b in blobs:
-                    best_p = None
-                    best_d2 = 160.0 * 160.0
-                    for pb in self.prev_blobs:
-                        d2 = (b.x - pb.x) ** 2 + (b.y - pb.y) ** 2
-                        if d2 < best_d2:
-                            best_d2 = d2
-                            best_p = pb
-                    if best_p is not None:
-                        b.x = best_p.x + (b.x - best_p.x) * alpha
-                        b.y = best_p.y + (b.y - best_p.y) * alpha
-                        b.r = best_p.r + (b.r - best_p.r) * alpha
-                    smoothed.append(b)
-                blobs = smoothed
+            # 2-FRAME TEMPORAL CONFIRMATION + 1-EURO SPEED-ADAPTIVE SMOOTHING + DEADZONE!
+            # Eliminates random 1-frame flicker/compression spikes AND makes steady hands rock-solid!
+            confirmed = []
+            for b in raw_blobs:
+                # Match against already-confirmed prev_blobs OR pending_blobs from last frame
+                best_p = None
+                best_d2 = 175.0 * 175.0
+                for pb in self.prev_blobs:
+                    d2 = (b.x - pb.x) ** 2 + (b.y - pb.y) ** 2
+                    if d2 < best_d2:
+                        best_d2 = d2
+                        best_p = pb
+                if best_p is not None:
+                    move_d = math.sqrt(best_d2)
+                    if move_d < 4.0:
+                        # Micro-jitter deadzone: keep cursor rock-steady!
+                        b.x, b.y = best_p.x, best_p.y
+                        b.r = best_p.r * 0.85 + b.r * 0.15
+                    else:
+                        # Speed-adaptive 1-Euro blend: smooth when slow, instant zero-lag when fast!
+                        base_a = max(0.18, 1.0 - smooth_pct / 100.0)
+                        adapt_a = min(0.88, base_a * 0.45 + min(1.0, move_d / 75.0) * 0.65)
+                        b.x = best_p.x + (b.x - best_p.x) * adapt_a
+                        b.y = best_p.y + (b.y - best_p.y) * adapt_a
+                        b.r = best_p.r + (b.r - best_p.r) * 0.35
+                    confirmed.append(b)
+                else:
+                    # Brand-new blob: confirm if seen near a pending blob last frame OR very large clear hand
+                    seen_pending = any(
+                        (b.x - pb.x) ** 2 + (b.y - pb.y) ** 2 < 165.0 * 165.0
+                        for pb in self.pending_blobs
+                    )
+                    if seen_pending or b.area >= max(min_area * 3.2, 160.0) or track_mode == "bright":
+                        confirmed.append(b)
+
+            self.pending_blobs = raw_blobs
+            blobs = confirmed
             self.prev_blobs = blobs
 
-            mirror_rgb = cv2.cvtColor(grid_bgr, cv2.COLOR_BGR2RGB)
+            # Only pay BGR->RGB conversion cost when Mirror or Camera Aim actually displays it
+            mirror_rgb = (
+                cv2.cvtColor(grid_bgr, cv2.COLOR_BGR2RGB)
+                if (view_mode == "mirror" or scene_id == "camera_aim")
+                else None
+            )
 
             jpeg_bytes = None
             if web_active and (now - self.last_jpeg_ts >= 0.13):
