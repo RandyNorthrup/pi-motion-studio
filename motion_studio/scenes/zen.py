@@ -509,15 +509,20 @@ class CameraAimScene(BaseScene):
 
 class CoralReefScene(BaseScene):
     id = "coral_reef"
-    name = "Tropical Coral Reef"
+    name = "Aquarium: Ocean Reef"
     category = "zen"
     accent = (56, 189, 248)
     uses_score = False
-    description = "Sunlit museum coral reef with boids-flocking Clownfish & Regal Tangs that react to your hand!"
+    description = "Photorealistic giant ocean aquarium! Feed gliding Sea Turtles & boids-schooling Clownfish & Blue Tangs!"
 
     def __init__(self, gfx, sound):
         super().__init__(gfx, sound)
         self.bg_tex = self.gfx.load_bg("coral_reef")
+        self.turtles = [
+            {"x": 310.0, "y": 245.0, "vx": 68.0, "vy": 6.0, "sc": 1.05, "ph": 0.0, "cd": 0.0},
+            {"x": 960.0, "y": 380.0, "vx": -58.0, "vy": -8.0, "sc": 0.84, "ph": 2.2, "cd": 0.0},
+        ]
+        self.food = []
         self.fish = []
         for i in range(14):
             kind = "fish_clown" if i % 2 == 0 else "fish_tang"
@@ -607,11 +612,49 @@ class CoralReefScene(BaseScene):
                 bb[0] = random.uniform(90, SCREEN_W - 90)
                 bb[1] = SCREEN_H - random.uniform(10, 70)
 
+        # Calm hands drop shimmering aquarium food flakes; gliding Green Sea Turtles swim up!
+        for b in blobs[:3]:
+            if b.speed < 220.0 and random.random() < dt * 2.5 and len(self.food) < 12:
+                self.food.append([b.x + random.uniform(-22, 22), b.y, 6.0])
+        self.food = [[fx, fy + 24.0 * dt, life - dt] for fx, fy, life in self.food if life - dt > 0 and fy < SCREEN_H - 95]
+
+        for tu in self.turtles:
+            tu["cd"] = max(0.0, tu["cd"] - dt)
+            tu["ph"] += dt * 2.6
+            tu["vy"] += (math.sin(tu["ph"]) * 26.0 - tu["vy"]) * min(1.0, dt * 1.8)
+            for b in blobs[:4]:
+                dx, dy = tu["x"] - b.x, tu["y"] - b.y
+                d = math.hypot(dx, dy)
+                if d < 185.0 and tu["cd"] <= 0.0:
+                    tu["cd"] = 0.8
+                    if b.speed > 340.0:
+                        tu["vx"] = 165.0 if dx >= 0 else -165.0
+                        self.sound.play("plop")
+                        self.emit_burst(tu["x"], tu["y"], (140, 240, 255), 14, 210.0, 18.0, -40.0)
+                    else:
+                        tu["vx"] = (95.0 if b.x >= tu["x"] else -95.0)
+                        tu["vy"] = max(-55.0, min(55.0, (b.y - tu["y"]) * 0.6))
+            tu["vx"] += ((64.0 if tu["vx"] >= 0 else -64.0) - tu["vx"]) * min(1.0, dt * 1.2)
+            tu["x"] += tu["vx"] * dt
+            tu["y"] = max(125.0, min(SCREEN_H - 195.0, tu["y"] + tu["vy"] * dt))
+            if tu["x"] < 90: tu["x"], tu["vx"] = 90, abs(tu["vx"])
+            elif tu["x"] > SCREEN_W - 90: tu["x"], tu["vx"] = SCREEN_W - 90, -abs(tu["vx"])
+
     def draw(self, now, blobs, mirror_rgb, state):
         self.draw_bg_with_mirror(self.bg_tex, mirror_rgb, state.view_mode, state.mirror_alpha, (150, 235, 255))
         bub = self.gfx.tex["bubble"]
+        glow = self.gfx.tex["glow_white"]
+        for fx, fy, _ in self.food:
+            self.gfx.draw_tex(glow, fx, fy, 26, 26, alpha=185, color=(255, 235, 110))
         for x, y, _, sz, _ in self.bubbles:
             self.gfx.draw_tex(bub, x, y, sz, sz, alpha=145)
+        for tu in self.turtles:
+            flip_x = tu["vx"] < 0
+            tilt = max(-16.0, min(16.0, tu["vy"] * 0.14 * (-1 if flip_x else 1)))
+            w, h = 215 * tu["sc"], 128 * tu["sc"]
+            self.gfx.draw_tex(self.gfx.tex["shadow_wide"], tu["x"] + 12, tu["y"] + 26, w * 0.85, h * 0.55, alpha=60)
+            if "zoo_turtle" in self.gfx.tex:
+                self.gfx.draw_tex(self.gfx.tex["zoo_turtle"], tu["x"], tu["y"], w, h, angle=tilt, flip_x=flip_x)
         for f in self.fish:
             flip_x = f["vx"] < 0
             tilt = max(-22.0, min(22.0, f["vy"] * 0.08 * (-1 if flip_x else 1)))

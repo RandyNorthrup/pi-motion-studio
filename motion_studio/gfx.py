@@ -292,8 +292,15 @@ class GfxEngine:
                     state.minimal_hud = not state.minimal_hud
                 elif ev.key == pygame.K_i:
                     state.show_qr_overlay = not state.show_qr_overlay
+                elif ev.key == pygame.K_2:
+                    state.play_mode = "2p" if getattr(state, "play_mode", "1p") == "1p" else "1p"
+                    state.set_toast(
+                        "2-PLAYER VERSUS MODE" if state.play_mode == "2p" else "1P VS CPU MODE",
+                        (244, 114, 182) if state.play_mode == "2p" else (52, 211, 153),
+                    )
                 elif ev.key == pygame.K_m:
                     state.view_mode = "mirror" if state.view_mode == "wall" else "wall"
+                    state.show_aura = state.view_mode == "mirror"
                     state.set_toast(
                         "EYETOY MIRROR MODE" if state.view_mode == "mirror" else "NORMAL WALL MODE",
                         (244, 114, 182) if state.view_mode == "mirror" else (34, 211, 238),
@@ -813,6 +820,24 @@ class GfxEngine:
             "dog_squirrel": ("dog_squirrel.png", (134, 88)),
             "bowling_pin": ("bowling_pin_art.png", (52, 134)),
             "tennis_ball": ("tennis_ball_art.png", (88, 88)),
+            "soccer_ball": ("soccer_ball_art.png", (96, 96)),
+            "foosball_blue": ("foosball_blue.png", (102, 146)),
+            "foosball_red": ("foosball_red.png", (102, 146)),
+            "foosball_bumper": ("foosball_bumper.png", (36, 58)),
+            "robot_red_torso": ("robot_red_torso.png", (194, 224)),
+            "robot_red_head": ("robot_red_head.png", (152, 176)),
+            "robot_red_fist": ("robot_red_fist.png", (224, 104)),
+            "robot_blue_torso": ("robot_blue_torso.png", (194, 224)),
+            "robot_blue_head": ("robot_blue_head.png", (152, 176)),
+            "robot_blue_fist": ("robot_blue_fist.png", (224, 104)),
+            "zoo_giraffe": ("zoo_giraffe.png", (210, 280)),
+            "zoo_elephant": ("zoo_elephant.png", (265, 188)),
+            "zoo_zebra": ("zoo_zebra.png", (200, 162)),
+            "zoo_lioness": ("zoo_lioness.png", (225, 126)),
+            "zoo_macaw": ("zoo_macaw.png", (186, 200)),
+            "zoo_toucan": ("zoo_toucan.png", (162, 142)),
+            "zoo_turtle": ("zoo_turtle.png", (215, 128)),
+            "zoo_penguin": ("zoo_penguin.png", (120, 200)),
         }
         for key, (fname, sz) in direct.items():
             s = load_sp(fname, sz)

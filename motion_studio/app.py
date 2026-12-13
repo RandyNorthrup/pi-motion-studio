@@ -54,6 +54,7 @@ from motion_studio.scenes.sports import (
     BoxingScene,
     MarblesScene,
     NeonPinballScene,
+    RockEmSockEmScene,
     SoccerScene,
 )
 from motion_studio.scenes.zen import (
@@ -63,6 +64,11 @@ from motion_studio.scenes.zen import (
     RealisticKoiScene,
     SakuraAuroraScene,
     ZenSandScene,
+)
+from motion_studio.scenes.zoo import (
+    ZooArcticScene,
+    ZooJungleScene,
+    ZooSavannaScene,
 )
 from motion_studio.vision import (
     SCREEN_H,
@@ -80,6 +86,7 @@ from motion_studio.web.server import start_studio_server
 SCENE_THUMBS = {
     "soccer": "soccer",
     "air_hockey": "air_hockey",
+    "rock_em_sock_em": "robot_ring",
     "marbles": "marbles",
     "bowling": "bowling",
     "boxing": "boxing",
@@ -104,13 +111,16 @@ SCENE_THUMBS = {
     "world_rome": "world_rome",
     "world_germany": "world_germany",
     "world_antarctica": "world_antarctica",
-    "world_japan": "zen_sakura",
+    "world_japan": "world_japan",
     "world_mexico": "world_mexico",
     "world_brazil": "world_brazil",
     "world_cartoon": "world_cartoon",
     "fluid_ink": "cosmic_nebula",
     "cosmic_gravity": "cosmic_nebula",
     "winter_aurora": "winter_aurora",
+    "zoo_savanna": "zoo_savanna",
+    "zoo_jungle": "zoo_jungle",
+    "zoo_arctic": "zoo_arctic",
     "zen_koi": "zen_koi",
     "coral_reef": "coral_reef",
     "zen_sand": "zen_koi",
@@ -151,20 +161,23 @@ class StudioState:
             save_studio_config(cfg)
 
         self.scene_id = "soccer"
+        self.play_mode = "1p"         # 1p | 2p (1P vs CPU or 2P Versus Left vs Right)
+        self.cam_exposure = "auto"    # auto | monitor (anti-glare exposure lock)
         self.view_mode = cfg.get("view_mode", "wall")  # wall | floor | mirror
         if self.view_mode not in ("wall", "floor", "mirror"):
             self.view_mode = "wall"
         self.track_mode = "motion"    # motion | bright
         self.screen_scale = "small"   # small | medium | huge
-        self.threshold = 26
+        self.threshold = 30
         self.bright_threshold = 225
-        self.min_area = 34
+        self.min_area = 44
         self.smoothing = 30
         self.game_speed = 1.0
         self.mirror_alpha = 38
         self.flip_h = True
         self.floor_rotate_180 = bool(cfg.get("floor_rotate_180", False))
-        self.show_aura = True
+        # Disable motion aura ring in Wall/Floor projection so camera never self-triggers ghosts
+        self.show_aura = self.view_mode == "mirror"
         self.minimal_hud = False
         self.show_grid = False
         # QR connect overlay is toggleable on demand from Admin UI (or 'I' key) so it never blocks gameplay
@@ -316,8 +329,8 @@ def main():
     sound = SoundEngine(enabled=state.audio_on)
 
     scene_classes = [
-        # Sports (6)
-        SoccerScene, AirHockeyScene, MarblesScene, BowlingScene, BoxingScene, NeonPinballScene,
+        # Sports (7)
+        SoccerScene, AirHockeyScene, RockEmSockEmScene, MarblesScene, BowlingScene, BoxingScene, NeonPinballScene,
         # Arcade & Rhythm (6)
         SynthBeatSlashScene, LaserHeistScene, FruitSliceScene, BugSplatScene, WhackAMoleScene, CameraAimScene,
         # Music, Drawing & Sandboxes (6)
@@ -327,8 +340,9 @@ def main():
         # Pets — Cats & Dogs (7)
         CatMouseLaserScene, CatAutumnLeavesScene, CatFishScene, CatButterflyScene,
         DogBallYardScene, DogBubbleYardScene, DogDigHoleScene,
-        # Soothing Zen & Aquariums (5)
-        RealisticKoiScene, CoralReefScene, ZenSandScene, BioluminescentOceanScene, SakuraAuroraScene,
+        # Interactive Zoo Habitats, Aquarium & Soothing Zen (8)
+        CoralReefScene, ZooSavannaScene, ZooJungleScene, ZooArcticScene,
+        RealisticKoiScene, ZenSandScene, BioluminescentOceanScene, SakuraAuroraScene,
     ]
     scenes = {cls.id: cls(gfx, sound) for cls in scene_classes}
     catalog = [

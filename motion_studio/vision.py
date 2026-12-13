@@ -125,7 +125,35 @@ def _resolve_device_target(cam_id: str | int | None):
     return 0
 
 
-def _open_v4l_capture(cam_id: str | int | None):
+def apply_camera_tuning(dev_path: str, exposure_mode: str = "auto"):
+    """Lock C920 framerate & disable autofocus hunting via separate V4L2 calls (eliminates ghosts!)."""
+    # NOTE: Logitech C920 UVC driver requires focus_automatic_continuous=0 in its own call
+    # BEFORE setting focus_absolute=0, otherwise UVC silently rejects the compound ioctl!
+    cmds = [
+        ["v4l2-ctl", "-d", dev_path, "-c", "exposure_dynamic_framerate=0"],
+        ["v4l2-ctl", "-d", dev_path, "-c", "focus_automatic_continuous=0"],
+        ["v4l2-ctl", "-d", dev_path, "-c", "focus_absolute=0"],
+    ]
+    if exposure_mode == "monitor":
+        # Anti-glare manual exposure for cameras aimed at bright LCD monitors / projectors
+        cmds.extend([
+            ["v4l2-ctl", "-d", dev_path, "-c", "auto_exposure=1"],
+            ["v4l2-ctl", "-d", dev_path, "-c", "exposure_time_absolute=95"],
+            ["v4l2-ctl", "-d", dev_path, "-c", "gain=25"],
+        ])
+    else:
+        cmds.extend([
+            ["v4l2-ctl", "-d", dev_path, "-c", "auto_exposure=3"],
+            ["v4l2-ctl", "-d", dev_path, "-c", "exposure_dynamic_framerate=0"],
+        ])
+    for c in cmds:
+        try:
+            subprocess.run(c, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.5, check=False)
+        except Exception:
+            pass
+
+
+def _open_v4l_capture(cam_id: str | int | None, exposure_mode: str = "auto"):
     cv2.setNumThreads(2)
     target = _resolve_device_target(cam_id)
     cap = cv2.VideoCapture(target, cv2.CAP_V4L2)
@@ -138,19 +166,10 @@ def _open_v4l_capture(cam_id: str | int | None):
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, CAM_H)
     cap.set(cv2.CAP_PROP_FPS, 30)
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-    # Grab 1 warmup frame then disable C920 low-light framerate halving
+    # Grab 1 warmup frame then lock 30 FPS + fixed focus (must run post-open on C920)
     cap.read()
     dev_path = target if isinstance(target, str) else f"/dev/video{target}"
-    try:
-        subprocess.run(
-            ["v4l2-ctl", "-d", dev_path, "-c", "exposure_dynamic_framerate=0"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=1.5,
-            check=False,
-        )
-    except Exception:
-        pass
+    apply_camera_tuning(dev_path, exposure_mode)
     return cap
 
 
@@ -210,11 +229,14 @@ class VisionEngine(threading.Thread):
         self.state = state
         self.cap = None
         self.active_cam_id = None
+        self.active_exposure_mode = "auto"
         self.prev_gray = None
+        self.bg_model = None  # Adaptive EMA background eliminates trailing ghost blobs!
         self.prev_flow_gray = None
         self.prev_blobs = []
         self.last_jpeg_ts = 0.0
-        self.kernel_open = np.ones((3, 3), np.uint8)
+        self.kernel_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        self.kernel_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
         self._cam_io_lock = threading.Lock()
 
     def _desired_cam_id(self, view_mode: str, screen_cam_id: str, player_cam_id: str) -> str:
@@ -258,6 +280,7 @@ class VisionEngine(threading.Thread):
                 view_mode = self.state.view_mode
                 screen_cam_id = self.state.screen_cam_id
                 player_cam_id = self.state.player_cam_id
+                exp_mode = getattr(self.state, "cam_exposure", "auto")
 
             want_cam = self._desired_cam_id(view_mode, screen_cam_id, player_cam_id)
             if want_cam != self.active_cam_id or self.cap is None or not self.cap.isOpened():
@@ -266,8 +289,10 @@ class VisionEngine(threading.Thread):
                         self.cap.release()
                         self.cap = None
                     self.active_cam_id = want_cam
-                    self.cap = _open_v4l_capture(want_cam)
+                    self.active_exposure_mode = exp_mode
+                    self.cap = _open_v4l_capture(want_cam, exp_mode)
                     self.prev_gray = None
+                    self.bg_model = None
                     self.prev_flow_gray = None
                     self.prev_blobs = []
                     with self.state.lock:
@@ -275,6 +300,13 @@ class VisionEngine(threading.Thread):
                 if self.cap is None or not self.cap.isOpened():
                     time.sleep(0.5)
                     continue
+            elif exp_mode != self.active_exposure_mode:
+                self.active_exposure_mode = exp_mode
+                target = _resolve_device_target(self.active_cam_id)
+                dev_path = target if isinstance(target, str) else f"/dev/video{target}"
+                apply_camera_tuning(dev_path, exp_mode)
+                self.bg_model = None
+                self.prev_gray = None
 
             ok, frame = self.cap.read()
             if not ok or frame is None:
@@ -312,6 +344,7 @@ class VisionEngine(threading.Thread):
 
             if calibrating:
                 self.prev_gray = None
+                self.bg_model = None
                 self.prev_flow_gray = None
                 continue
 
@@ -331,21 +364,57 @@ class VisionEngine(threading.Thread):
                 grid_bgr = cv2.resize(src, (GRID_W, GRID_H), interpolation=cv2.INTER_LINEAR)
 
             gray = cv2.cvtColor(grid_bgr, cv2.COLOR_BGR2GRAY)
-            gray_blur = cv2.blur(gray, (5, 5))
+            gray_blur = cv2.GaussianBlur(gray, (7, 7), 0)
 
             if track_mode == "bright":
                 _, mask = cv2.threshold(gray_blur, bright_thresh, 255, cv2.THRESH_BINARY)
                 mask = cv2.dilate(mask, None, iterations=1)
             else:
-                if self.prev_gray is None or self.prev_gray.shape != gray_blur.shape:
+                if (
+                    self.prev_gray is None
+                    or self.bg_model is None
+                    or self.prev_gray.shape != gray_blur.shape
+                ):
                     self.prev_gray = gray_blur
+                    self.bg_model = gray_blur.astype(np.float32)
                     mask = np.zeros((GRID_H, GRID_W), dtype=np.uint8)
                 else:
-                    diff = cv2.absdiff(self.prev_gray, gray_blur)
+                    # 1. Instant frame-to-frame motion delta
+                    frame_diff = cv2.absdiff(self.prev_gray, gray_blur)
                     self.prev_gray = gray_blur
-                    _, mask = cv2.threshold(diff, threshold, 255, cv2.THRESH_BINARY)
+                    _, motion_m = cv2.threshold(frame_diff, max(10, int(threshold * 0.72)), 255, cv2.THRESH_BINARY)
+
+                    # 2. Current-frame Foreground vs Adaptive EMA Background
+                    #    Eliminates trailing "ghost" blobs where a hand just left!
+                    bg_u8 = self.bg_model.astype(np.uint8)
+                    fg_diff = cv2.absdiff(bg_u8, gray_blur)
+                    _, fg_m = cv2.threshold(fg_diff, threshold, 255, cv2.THRESH_BINARY)
+
+                    # Only keep pixels that are BOTH foreground now AND actively moving (or strong persistent presence)
+                    _, strong_fg = cv2.threshold(fg_diff, min(250, int(threshold * 1.45)), 255, cv2.THRESH_BINARY)
+                    mask = cv2.bitwise_or(cv2.bitwise_and(fg_m, motion_m), strong_fg)
+
+                    # Clean speckle noise & join hand contours cleanly
                     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, self.kernel_open)
-                    mask = cv2.dilate(mask, None, iterations=2)
+                    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, self.kernel_close)
+
+                    # In Wall/Floor mode, ignore the top HUD strip so score/FPS text never false-triggers!
+                    if view_mode in ("wall", "floor"):
+                        hud_rows = int(58 / SCALE_Y)
+                        mask[:hud_rows, :] = 0
+
+                    # Global screen-flash / auto-exposure shift guard:
+                    # If >34% of the entire screen triggers simultaneously (e.g. a bright GOAL banner
+                    # or room light switch), fast-reabsorb background instead of emitting false ghosts!
+                    fg_ratio = float(np.count_nonzero(mask)) / float(GRID_W * GRID_H)
+                    if view_mode in ("wall", "floor") and fg_ratio > 0.34:
+                        mask.fill(0)
+                        self.bg_model = self.bg_model * 0.45 + gray_blur.astype(np.float32) * 0.55
+                    else:
+                        # Slowly adapt background everywhere (faster on calm pixels, gentle on foreground
+                        # so stationary objects / game screen transitions settle cleanly in ~1.5s)
+                        alpha_bg = np.where(mask > 0, 0.035, 0.14).astype(np.float32)
+                        self.bg_model = self.bg_model * (1.0 - alpha_bg) + gray_blur.astype(np.float32) * alpha_bg
 
             flow_gray = cv2.resize(gray, (FLOW_W, FLOW_H), interpolation=cv2.INTER_AREA)
             has_motion = bool(np.any(mask))
@@ -494,6 +563,13 @@ class VisionEngine(threading.Thread):
 
         if self.cap:
             self.cap.release()
+
+
+def split_player_blobs(blobs: list[MotionBlob], mid_x: float = SCREEN_W * 0.5):
+    """Split tracked blobs cleanly into (left_player_blobs, right_player_blobs) for 2P Versus."""
+    left = [b for b in blobs if b.x < mid_x]
+    right = [b for b in blobs if b.x >= mid_x]
+    return left, right
 
 
 def sample_flow_at(flow_px_s: np.ndarray, sx: float, sy: float, radius_px=60.0):

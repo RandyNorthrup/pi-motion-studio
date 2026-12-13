@@ -6,7 +6,7 @@
 
 A **GPU-accelerated (60 FPS @ 1280×720)** interactive projection, floor-play, and dual-webcam EyeToy studio built from the ground up for **Raspberry Pi 2 Model B** (and newer Pis).
 
-Features **38 studio-illustrated interactive experiences** across Sports, Arcade, Music & Air Drawing, Virtual World Travel, Cat & Dog Sensory Play, and Physics-Driven Zen Environments — controlled from any phone or tablet over a standalone **Wi-Fi Captive Portal + Scannable QR Codes** with **Role-Based Admin & Player Portals**.
+Features **42 full, polished GPU-accelerated experiences** across **1P vs CPU & 2P Versus Sports** (including **Rock 'Em Sock 'Em Robots**, **Stadium Soccer** with animated foosball player characters, **Official 10-Frame Bowling**, and **3-Ball Neon Pinball**), **Full Arcade & Boss Battles**, **Music & Air Drawing**, **Photorealistic Real-World Travel**, **Photorealistic Interactive Zoo Habitats (Aquarium, African Savanna, Amazon Jungle & Arctic Penguins)**, **Cat & Dog Sensory Play**, and **Physics-Driven Zen Environments** — controlled from any phone or tablet over a standalone **Wi-Fi Captive Portal + Scannable QR Codes** with **Role-Based Admin & Player Portals**.
 
 ---
 
@@ -14,29 +14,33 @@ Features **38 studio-illustrated interactive experiences** across Sports, Arcade
 
 All screenshots below were captured directly from a Raspberry Pi 2 Model B Rev 1.1 VideoCore IV GPU running at **1280×720 / 60 FPS** with **30 FPS Logitech C920 optical-flow tracking**:
 
+| Rock 'Em Sock 'Em Robots (Spring KO!) | Stadium Soccer (Animated Foosball Characters) |
+| :---: | :---: |
+| ![Rock 'Em Sock 'Em Robots](docs/screenshots/robots_ko.jpg) | ![Stadium Soccer](docs/screenshots/soccer_foosball_chars.jpg) |
+
+| Zoo: African Savanna (Photorealistic!) | Zoo: Amazon Jungle (Photorealistic!) |
+| :---: | :---: |
+| ![African Savanna](docs/screenshots/zoo_savanna.jpg) | ![Amazon Jungle](docs/screenshots/zoo_jungle.jpg) |
+
+| Aquarium: Ocean Reef + Sea Turtles | Official 10-Frame Pro Bowling |
+| :---: | :---: |
+| ![Ocean Aquarium](docs/screenshots/coral_reef.jpg) | ![10-Pin Bowling](docs/screenshots/bowling_10frame.jpg) |
+
 | Realistic Wave-Equation Koi Pond | Neon Cyberpunk Arcade Pinball |
 | :---: | :---: |
 | ![Koi Pond](docs/screenshots/zen_koi.jpg) | ![Neon Pinball](docs/screenshots/neon_pinball.jpg) |
-
-| Championship Reflex Boxing | Tropical Coral Reef Aquarium |
-| :---: | :---: |
-| ![Reflex Boxing](docs/screenshots/boxing.jpg) | ![Coral Reef](docs/screenshots/coral_reef.jpg) |
-
-| Virtual Stage Air Drums | World Stage (Paris) + On-Screen Wi-Fi QR |
-| :---: | :---: |
-| ![Virtual Drums](docs/screenshots/drum_kit.jpg) | ![World Paris & QR](docs/screenshots/world_paris_qr.jpg) |
 
 ---
 
 ## Highlights & Capabilities
 
-### 38 Interactive Experiences Across 6 Categories
-- **Sports (6):** Stadium Soccer, Neon Air Hockey, Glass Marbles Ring, 10-Pin Bowling, Reflex Boxing, Neon Arcade Pinball
-- **Arcade & Rhythm (6):** Synthwave Beat Slash (directional optical-flow slashing), Laser Heist Vault (body-dodge lasers), Fruit Slice Dojo, Bug Splat!, Whack-a-Mole Meadow, Camera & Optical-Flow Aim
-- **Music, Air Drawing & Sandboxes (6):** Virtual 7-Pad Stage Drum Kit, Crystal Piano Jam, Neon Air Drawing, Liquid Ink Fluid Marbling, Cosmic Gravity Galaxy & Black Hole, Alpine Blizzard & Frost-Wipe Aurora
-- **World Stage Teleport — EyeToy Camera (8):** Paris (Eiffel Twilight), Rome (Colosseum Sunset), Germany (Neuschwanstein Castle), Antarctica (Polar Aurora), Japan (Mount Fuji Sakura), Mexico (Fiesta Plaza), Brazil (Rio Carnival), Cartoon Pop-Art Hero (`POW!`/`ZAP!`/`BAM!`) — with 1-tap Empty-Room Virtual Green-Screen silhouette cutout!
-- **Pets — Cats & Dogs (7):** Cat Mouse & Laser, Cat Autumn Leaf Rustle & Crickets, Cat Fish Splash, Cat Fluttering Butterflies, Dog Backyard Tennis & Squirrel *(tuned for canine yellow/blue dichromatic vision)*, Dog Giant Bubble Pop, Dog Interactive Digging Hole & Buried Bones
-- **Soothing Zen & Aquariums (5):** Realistic 2D Wave-Equation Koi Pond, Tropical Boids-Flocking Coral Reef, 3D Normal-Mapped Zen Sand Garden, Bioluminescent Abyssal Ocean, Sakura & Aurora Twilight
+### 42 Full Experiences Across 6 Categories (1P vs CPU & 2P Versus!)
+- **Sports (7 Full Games):** Stadium Soccer (first-to-5 match with animated foosball player characters, 1P & 2P), Neon Air Hockey (first-to-7, speedometer & rally counter, 1P & 2P), **Rock 'Em Sock 'Em Robots** (Best-of-3 championship, telescoping piston punches, guard & spring pop-off head KO, 1P & 2P), Glass Marbles (3-stage tournament with Heavy King Marble), 10-Pin Bowling (official 10-frame scoreboard, Strike/Spare bonus math & 2P alternating), Reflex Boxing (3-round championship & 2P split-ring), Neon Arcade Pinball (3-ball cabinet, Ball Save, 5x Multiplier, Extra Ball & Multiball)
+- **Arcade & Rhythm (6 Full Games):** Synthwave Beat Slash (60s 4-section rhythm track, Accuracy % & 2P stereo duel), Laser Heist Vault (5-floor vault heist, 3 alarm strikes & Master Diamond escape), Fruit Slice Dojo (3-lives waves + 2P 60s split-dojo duel), Bug Splat! (5-wave picnic defense + Wave 5 Giant Queen Scarab Boss), Whack-a-Mole Carnival (60s 3-stage carnival + Final 15s Golden Fever & 2P whack-off), Camera & Optical-Flow Aim
+- **Music, Air Drawing & Sandboxes (6):** Virtual 7-Pad Stage Drum Kit (with 4/4 Rock Beat Ring guide), Crystal Piano Jam (with Follow-the-Stars melody companion), Neon Air Drawing, Liquid Ink Fluid Marbling, Cosmic Gravity Galaxy & Black Hole, Alpine Blizzard & Frost-Wipe Aurora
+- **Photorealistic World Stage Teleport — EyeToy Camera (8):** Real DSLR travel photography of Paris (Eiffel Twilight), Rome (Colosseum Sunset), Germany (Neuschwanstein Castle), Antarctica (Polar Aurora), Japan (Mount Fuji & Chureito Pagoda), Mexico (San Miguel Plaza), Brazil (Copacabana Rio) + Cartoon Pop-Art Hero (`POW!`/`ZAP!`/`BAM!`) — with 1-tap Empty-Room Virtual Green-Screen silhouette cutout!
+- **Pets — Cats & Dogs (7):** Cat Mouse & Laser, Cat Autumn Leaf Rustle & Crickets, Cat Fish Splash, Cat Fluttering Butterflies, Dog Backyard Tennis & Squirrel *(tuned for canine yellow/blue dichromatic vision)*, Dog Giant Bubble Pop, Dog Interactive Digging Hole & Buried Bones (with auto-rebury)
+- **Interactive Zoo Habitats & Soothing Zen (8):** **Aquarium: Ocean Reef** (photorealistic reef with gliding Green Sea Turtles, Clownfish & Blue Tangs), **Zoo: African Savanna** (photorealistic Serengeti with interactive Giraffes, Elephants, Zebras & Lioness), **Zoo: Amazon Jungle** (photorealistic rainforest waterfall with soaring Scarlet Macaws, Toucans & Morpho butterflies), **Zoo: Arctic Penguins** (Antarctic lagoon with waddling, belly-sliding & diving Emperor Penguins), Realistic 2D Wave-Equation Koi Pond, 3D Normal-Mapped Zen Sand Garden, Bioluminescent Abyssal Ocean, Sakura & Aurora Twilight
 
 ### Dual-Webcam Hardware Architecture
 - Permanently binds **two USB webcams** via `/dev/v4l/by-path/` hardware port IDs (never swaps on reboot):

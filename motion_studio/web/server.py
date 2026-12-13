@@ -93,8 +93,11 @@ def _switch_view_mode(state, mode: str):
             state.homography = H
             state.cam_quad = quad
             state.calib_status = cstat
+            # Disable self-feedback aura ring on Wall/Floor projection by default
+            state.show_aura = False
         else:
             state.calib_status = "EyeToy Mirror (player-facing camera)"
+            state.show_aura = True
         labels = {
             "wall": ("WALL / SCREEN MODE", (34, 211, 238)),
             "floor": ("FLOOR PROJECTION MODE", (52, 211, 153)),
@@ -293,6 +296,7 @@ def start_studio_server(
                     base = {
                         "scene": state.scene_id,
                         "view_mode": state.view_mode,
+                        "play_mode": getattr(state, "play_mode", "1p"),
                         "game_speed": state.game_speed,
                         "audio_on": state.audio_on,
                         "paused": state.paused,
@@ -304,6 +308,7 @@ def start_studio_server(
                     if is_admin:
                         base.update({
                             "track_mode": state.track_mode,
+                            "cam_exposure": getattr(state, "cam_exposure", "auto"),
                             "screen_scale": state.screen_scale,
                             "threshold": state.threshold,
                             "bright_threshold": state.bright_threshold,
@@ -456,6 +461,12 @@ def start_studio_server(
                         state.audio_on = bool(data["audio_on"])
                     if "paused" in data:
                         state.paused = bool(data["paused"])
+                    if "play_mode" in data and data["play_mode"] in ("1p", "2p"):
+                        state.play_mode = data["play_mode"]
+                        state.set_toast(
+                            "2-PLAYER VERSUS MODE" if data["play_mode"] == "2p" else "1-PLAYER VS CPU MODE",
+                            (244, 114, 182) if data["play_mode"] == "2p" else (52, 211, 153),
+                        )
                     if "game_speed" in data:
                         state.game_speed = max(0.4, min(2.0, float(data["game_speed"])))
                     if data.get("reset_scene"):
@@ -480,6 +491,10 @@ def start_studio_server(
                             state.set_toast(sc_meta["name"].upper(), tuple(sc_meta["accent"]))
                     if "track_mode" in data and data["track_mode"] in ("motion", "bright"):
                         state.track_mode = data["track_mode"]
+                    if "play_mode" in data and data["play_mode"] in ("1p", "2p"):
+                        state.play_mode = data["play_mode"]
+                    if "cam_exposure" in data and data["cam_exposure"] in ("auto", "monitor"):
+                        state.cam_exposure = data["cam_exposure"]
                     if "screen_scale" in data and data["screen_scale"] in ("small", "medium", "huge"):
                         state.screen_scale = data["screen_scale"]
                     if "threshold" in data:

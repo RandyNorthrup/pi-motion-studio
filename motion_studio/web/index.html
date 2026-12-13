@@ -303,14 +303,14 @@
   <div class="login-hero">
     <div class="logo-badge">&#10024; <span id="l-ssid">MotionStudio</span> &bull; Interactive Projection &amp; EyeToy</div>
     <h1>Pi 2 Motion Studio Pro</h1>
-    <p>Choose Player Access to jump straight into 38 motion sports, arcade games, world travel stages, music, pets &amp; zen worlds — or sign in as Admin for setup and dual-camera calibration.</p>
+    <p>Choose Player Access to jump straight into 42 full motion sports, arcade games, Rock 'Em Sock 'Em Robots, photorealistic World Travel, Interactive Zoo (Savanna, Jungle, Arctic &amp; Aquarium), music, pets &amp; zen worlds — or sign in as Admin for setup and dual-camera calibration.</p>
   </div>
 
   <div class="login-grid">
     <div class="portal-card player">
       <div class="portal-icon">&#127918;</div>
       <h2>Player Arcade</h2>
-      <p>Browse and launch all 38 interactive games, world travel destinations, instruments, pet toys &amp; zen scenes. Setup &amp; calibration controls stay safely locked.</p>
+      <p>Browse and launch all 42 full games (1P vs CPU or 2P Versus), photorealistic World Travel, Interactive Zoo &amp; Aquarium, instruments, pet toys &amp; zen scenes. Setup &amp; calibration stay safely locked.</p>
       <div id="pin-wrap" class="hidden">
         <input class="inp" id="inp-pin" type="password" inputmode="numeric" placeholder="Enter Player PIN" autocomplete="off">
       </div>
@@ -336,7 +336,7 @@
       <div class="dot" id="conn-dot"></div>
       <div>
         <h1>Motion Studio Pro <span class="role-badge player" id="role-badge">PLAYER</span></h1>
-        <span id="brand-sub">38 GPU-Accelerated Interactive Experiences</span>
+        <span id="brand-sub">42 Full GPU-Accelerated Games, Zoo Habitats &amp; Real World Stages</span>
       </div>
     </div>
 
@@ -374,6 +374,8 @@
 
       <!-- Quick Player Controls -->
       <div class="btn-row">
+        <button class="chip" id="btn-pm-1p" onclick="sendPlay({play_mode:'1p'}, '1P vs CPU Mode')">&#129302; 1P vs CPU</button>
+        <button class="chip" id="btn-pm-2p" onclick="sendPlay({play_mode:'2p'}, '2P Versus Mode (Left vs Right)')">&#128101; 2P Versus</button>
         <button class="chip" onclick="sendPlay({reset_scene:true}, 'Reset!')">&#8634; Reset Game</button>
         <button class="chip" id="btn-clear-action" onclick="sendPlay({clear_canvas:true}, 'Canvas / Room Ref Updated!')">&#10024; Clear / Snap Room</button>
         <div class="pill" style="flex:1;min-width:170px;justify-content:space-between;">
@@ -389,7 +391,7 @@
         <button class="tab-btn music_art" id="tab-music_art" onclick="setTab('music_art')">&#127925; Music &amp; Art</button>
         <button class="tab-btn world"     id="tab-world"     onclick="setTab('world')">&#127758; World Stage</button>
         <button class="tab-btn pets"      id="tab-pets"      onclick="setTab('pets')">&#128062; Pets</button>
-        <button class="tab-btn zen"       id="tab-zen"       onclick="setTab('zen')">&#127807; Zen</button>
+        <button class="tab-btn zen"       id="tab-zen"       onclick="setTab('zen')">&#129409; Zoo &amp; Zen</button>
       </div>
 
       <div class="scene-grid" id="scene-grid"></div>
@@ -463,6 +465,7 @@
       <div class="btn-row">
         <button class="chip" id="pr-motion" onclick="setAdmin({track_mode:'motion'}, 'Optical Flow Motion')">Optical Flow</button>
         <button class="chip" id="pr-light" onclick="setAdmin({track_mode:'bright'}, 'Flashlight / Wand Mode')">Flashlight / Wand</button>
+        <button class="chip" id="btn-exp-mon" onclick="setAdmin({cam_exposure: cur.cam_exposure==='monitor'?'auto':'monitor'}, cur.cam_exposure==='monitor'?'Auto Exposure':'Anti-Glare Monitor Exposure')">Anti-Glare Cam</button>
         <button class="chip" id="btn-aura" onclick="toggleAdminFlag('show_aura')">Motion Aura</button>
         <button class="chip" id="btn-hud" onclick="toggleAdminFlag('minimal_hud')">Minimal HUD</button>
         <button class="chip" id="btn-qr-hdmi" onclick="toggleAdminFlag('show_qr_overlay')">QR On Pi Screen</button>
@@ -806,9 +809,9 @@ function onAdminSlider(key, val) {
 
 function applyScreenSize(sz) {
   const presets = {
-    small:  { screen_scale: 'small',  min_area: 34, threshold: 26, smoothing: 30 },
-    medium: { screen_scale: 'medium', min_area: 20, threshold: 22, smoothing: 28 },
-    huge:   { screen_scale: 'huge',   min_area: 10, threshold: 18, smoothing: 34 },
+    small:  { screen_scale: 'small',  min_area: 44, threshold: 30, smoothing: 30 },
+    medium: { screen_scale: 'medium', min_area: 24, threshold: 26, smoothing: 28 },
+    huge:   { screen_scale: 'huge',   min_area: 14, threshold: 22, smoothing: 34 },
   };
   setAdmin(presets[sz], 'Scaled for ' + sz.toUpperCase() + ' screen');
 }
@@ -1011,6 +1014,9 @@ async function refresh() {
     document.getElementById('btn-audio').className = 'chip' + (s.audio_on ? ' active' : '');
     document.getElementById('btn-pause').textContent = s.paused ? '▶ Resume' : '⏸ Pause';
     document.getElementById('btn-pause').className = 'chip' + (s.paused ? ' active' : '');
+    const pm = s.play_mode || '1p';
+    document.getElementById('btn-pm-1p').className = 'chip' + (pm === '1p' ? ' active' : '');
+    document.getElementById('btn-pm-2p').className = 'chip' + (pm === '2p' ? ' purple' : '');
     document.getElementById('v-speed').textContent = (+s.game_speed).toFixed(1) + 'x';
     document.getElementById('s-speed').value = Math.round(s.game_speed * 100);
 
@@ -1044,6 +1050,8 @@ async function refresh() {
       });
       document.getElementById('pr-motion').className = 'chip' + (s.track_mode === 'motion' ? ' active' : '');
       document.getElementById('pr-light').className = 'chip' + (s.track_mode === 'bright' ? ' active' : '');
+      document.getElementById('btn-exp-mon').className = 'chip' + (s.cam_exposure === 'monitor' ? ' active' : '');
+      document.getElementById('btn-exp-mon').textContent = s.cam_exposure === 'monitor' ? 'Anti-Glare: ON' : 'Anti-Glare Cam';
       document.getElementById('btn-grid').className = 'chip' + (s.show_grid ? ' active' : '');
       document.getElementById('btn-aura').className = 'chip' + (s.show_aura ? ' active' : '');
       document.getElementById('btn-hud').className = 'chip' + (s.minimal_hud ? ' active' : '');

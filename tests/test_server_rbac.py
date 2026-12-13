@@ -18,6 +18,8 @@ class _DummyState:
         self.running = True
         self.paused = False
         self.scene_id = "soccer"
+        self.play_mode = "1p"
+        self.cam_exposure = "auto"
         self.view_mode = "wall"
         self.track_mode = "motion"
         self.screen_scale = "small"
@@ -123,14 +125,15 @@ def test_rbac_player_vs_admin_isolation_and_csrf(live_server):
         op_p.open(no_csrf)
     assert exc.value.code == 403
 
-    # Valid player /api/play works
+    # Valid player /api/play works (including 2P Versus toggle!)
     ok_play = urllib.request.Request(
         base + "/api/play",
-        data=json.dumps({"scene": "world_paris"}).encode(),
+        data=json.dumps({"scene": "world_paris", "play_mode": "2p"}).encode(),
         headers={"Content-Type": "application/json", "X-CSRF-Token": csrf_p},
     )
     assert json.loads(op_p.open(ok_play).read())["ok"] is True
     assert state.scene_id == "world_paris"
+    assert state.play_mode == "2p"
 
     # Player blocked from admin endpoints (403 Forbidden)
     for ep in ("/api/config", "/api/calibrate", "/api/admin/cameras"):
@@ -156,12 +159,13 @@ def test_rbac_player_vs_admin_isolation_and_csrf(live_server):
     assert res_a["role"] == "admin"
     cfg_req = urllib.request.Request(
         base + "/api/config",
-        data=json.dumps({"view_mode": "mirror", "threshold": 32}).encode(),
+        data=json.dumps({"view_mode": "mirror", "threshold": 32, "cam_exposure": "monitor"}).encode(),
         headers={"Content-Type": "application/json", "X-CSRF-Token": res_a["csrf"]},
     )
     assert json.loads(op_a.open(cfg_req).read())["ok"] is True
     assert state.view_mode == "mirror"
     assert state.threshold == 32
+    assert state.cam_exposure == "monitor"
 
 
 def test_thumbnail_and_security_headers(live_server):

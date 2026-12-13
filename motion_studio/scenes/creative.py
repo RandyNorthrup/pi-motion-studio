@@ -29,21 +29,21 @@ from .base import BaseScene
 
 WORLD_DESTINATIONS = [
     ("world_paris", "Paris: Eiffel Twilight", "world_paris", (251, 191, 36),
-     "Stand on a romantic Seine balcony facing the twinkling Eiffel Tower — bat glowing golden lanterns!", "lantern"),
+     "Photorealistic Seine balcony facing the twinkling Eiffel Tower — bat glowing golden lanterns!", "lantern", "PARIS, FRANCE"),
     ("world_rome", "Rome: Colosseum Sunset", "world_rome", (245, 158, 11),
-     "Step into a golden Roman piazza in front of the Colosseum with drifting sunset embers & confetti!", "confetti"),
-    ("world_germany", "Germany: Alpine Castle", "world_germany", (56, 189, 248),
-     "Look out over fairytale Neuschwanstein Castle in Bavaria with magical alpine fireflies & snow!", "snow"),
+     "Photorealistic Roman cobblestone piazza before the Colosseum at sunset with drifting warm embers!", "confetti", "ROME, ITALY"),
+    ("world_germany", "Germany: Bavarian Alps", "world_germany", (56, 189, 248),
+     "Photorealistic Neuschwanstein Castle & Bavarian alpine peaks with swirling crisp mountain snow!", "snow", "BAVARIA, GERMANY"),
     ("world_antarctica", "Antarctica: Polar Aurora", "world_antarctica", (34, 211, 238),
-     "Stand on an Antarctic glacier beneath glowing polar lights — swirl falling snowstorms!", "snow"),
-    ("world_japan", "Japan: Mount Fuji Sakura", "zen_sakura", (244, 114, 182),
-     "Teleport to twilight Mount Fuji — lift your hands to sweep pink cherry blossoms & lanterns!", "sakura"),
-    ("world_mexico", "Mexico: Fiesta Plaza", "world_mexico", (251, 146, 60),
-     "Celebrate in a glowing lantern-lit plaza with swirling golden marigolds & festive music bursts!", "fiesta"),
-    ("world_brazil", "Brazil: Rio Carnival", "world_brazil", (52, 211, 153),
-     "Dance on sunlit Copacabana Beach by Sugarloaf Mountain with carnival confetti & beach balls!", "carnival"),
+     "Photorealistic Antarctic icebergs beneath real emerald Aurora Australis & swirling polar snow!", "snow", "ANTARCTICA"),
+    ("world_japan", "Japan: Mount Fuji Sakura", "world_japan", (244, 114, 182),
+     "Photorealistic sunrise Mount Fuji & Chureito Pagoda — sweep real falling cherry blossom petals!", "sakura", "MT. FUJI, JAPAN"),
+    ("world_mexico", "Mexico: San Miguel Plaza", "world_mexico", (251, 146, 60),
+     "Photorealistic twilight colonial plaza in Mexico with swirling golden marigolds & festive chimes!", "fiesta", "MEXICO"),
+    ("world_brazil", "Brazil: Copacabana Rio", "world_brazil", (52, 211, 153),
+     "Photorealistic golden Copacabana Beach & Sugarloaf Mountain with Rio carnival sparkles!", "carnival", "RIO DE JANEIRO, BRAZIL"),
     ("world_cartoon", "Cartoon Pop-Art Hero!", "world_cartoon", (250, 204, 21),
-     "Jump inside a live comic book — punch and wave to unleash giant POW!, BAM!, and ZAP! bursts!", "comic"),
+     "Jump inside a live comic book — punch and wave to unleash giant POW!, BAM!, and ZAP! bursts!", "comic", "POP-ART COMIC STUDIO"),
 ]
 
 
@@ -53,13 +53,14 @@ class WorldDestinationScene(BaseScene):
     category = "world"
     uses_score = False
 
-    def __init__(self, gfx, sound, scene_id, name, bg_key, accent, description, fx_style):
+    def __init__(self, gfx, sound, scene_id, name, bg_key, accent, description, fx_style, stamp_text):
         super().__init__(gfx, sound)
         self.id = scene_id
         self.name = name
         self.accent = accent
         self.description = description
         self.fx_style = fx_style
+        self.stamp_text = stamp_text
         self.bg_tex = self.gfx.load_bg(bg_key)
 
         # Optional virtual green-screen room reference (captured via 'Snap Room' / Clear Canvas!)
@@ -193,16 +194,23 @@ class WorldDestinationScene(BaseScene):
                 self.gfx.draw_tex(glow, x, y, sz * 0.9, sz * 1.1, alpha=240, color=(255, 252, 220))
             else:
                 self.gfx.draw_tex(glow, x, y, sz, sz, alpha=210, color=col)
+
+        # Clean travel postcard location stamp in lower-left corner
+        gs_tag = "GREEN-SCREEN ACTIVE" if self.room_ref_rgb is not None else "EYETOY LIVE"
+        self.gfx.draw_rect(22, SCREEN_H - 64, 315, 42, (8, 12, 24, 185))
+        self.gfx.draw_rect(22, SCREEN_H - 64, 4, 42, (*self.accent, 255))
+        self.gfx.draw_text(self.stamp_text, 36, SCREEN_H - 60, "sm", (255, 255, 255), shadow=False)
+        self.gfx.draw_text(gs_tag, 36, SCREEN_H - 41, "sm", self.accent, shadow=False)
         self.draw_fx()
 
 
 def make_world_scene_classes():
     """Dynamically construct concrete BaseScene subclasses for all 8 World Destinations."""
     classes = []
-    for sid, name, bg_key, acc, desc, fx in WORLD_DESTINATIONS:
-        def _make_init(s_id, s_name, s_bg, s_acc, s_desc, s_fx):
+    for sid, name, bg_key, acc, desc, fx, stamp in WORLD_DESTINATIONS:
+        def _make_init(s_id, s_name, s_bg, s_acc, s_desc, s_fx, s_stamp):
             def __init__(self, gfx, sound):
-                WorldDestinationScene.__init__(self, gfx, sound, s_id, s_name, s_bg, s_acc, s_desc, s_fx)
+                WorldDestinationScene.__init__(self, gfx, sound, s_id, s_name, s_bg, s_acc, s_desc, s_fx, s_stamp)
             return __init__
         cls = type(
             f"World_{sid}",
@@ -214,7 +222,7 @@ def make_world_scene_classes():
                 "accent": acc,
                 "uses_score": False,
                 "description": desc,
-                "__init__": _make_init(sid, name, bg_key, acc, desc, fx),
+                "__init__": _make_init(sid, name, bg_key, acc, desc, fx, stamp),
             },
         )
         classes.append(cls)
@@ -296,9 +304,13 @@ class DrumKitScene(BaseScene):
     uses_score = False
     description = "Air-drum on a glowing 6-piece concert drum kit — Crash, Hi-Hat, Toms, Snare & Bass Kick!"
 
+    GROOVE = [5, 1, 4, 1, 5, 2, 4, 0]  # Classic rock beat: Kick -> Hat -> Snare -> Hat -> Kick -> Tom -> Snare -> Crash
+
     def __init__(self, gfx, sound):
         super().__init__(gfx, sound)
         self.bg_tex = self.gfx.load_bg("concert_stage")
+        self.groove_step = 0
+        self.groove_streak = 0
         self.pads = [
             {"label": "CRASH",  "x": 225.0,  "y": 215.0, "r": 92.0,  "col": (251, 191, 36), "snd": "drum_crash",  "e": 0.0, "cd": 0.0},
             {"label": "HI-HAT", "x": 1055.0, "y": 215.0, "r": 86.0,  "col": (34, 211, 238), "snd": "drum_hihat",  "e": 0.0, "cd": 0.0},
@@ -313,7 +325,8 @@ class DrumKitScene(BaseScene):
         self.update_fx(dt, now)
         if dt <= 0:
             return
-        for p in self.pads:
+        want = self.GROOVE[self.groove_step % len(self.GROOVE)]
+        for idx, p in enumerate(self.pads):
             p["e"] = max(0.0, p["e"] - dt * 3.8)
             p["cd"] = max(0.0, p["cd"] - dt)
             if p["cd"] <= 0.0:
@@ -323,18 +336,24 @@ class DrumKitScene(BaseScene):
                         p["cd"] = 0.16
                         self.sound.play(p["snd"])
                         self.emit_burst(p["x"], p["y"], p["col"], 16, 360.0, 24.0, 40.0, "star")
+                        if idx == want:
+                            self.groove_step += 1
+                            self.groove_streak += 1
                         break
 
     def draw(self, now, blobs, mirror_rgb, state):
         self.draw_bg_with_mirror(self.bg_tex, mirror_rgb, state.view_mode, max(42, state.mirror_alpha))
         glow = self.gfx.tex["glow_white"]
         ring = self.gfx.tex["aura_ring"]
+        want = self.GROOVE[self.groove_step % len(self.GROOVE)]
 
-        for p in self.pads:
+        for idx, p in enumerate(self.pads):
             scale = 1.0 + p["e"] * 0.14
             d = p["r"] * 2.0 * scale
             col = p["col"]
-            # Bouncing shockwave ring & illuminated drumhead!
+            if idx == want:
+                pulse = 1.15 + 0.15 * math.sin(now * 8.0)
+                self.gfx.draw_tex(ring, p["x"], p["y"], d * pulse, d * pulse, alpha=210, color=(255, 232, 75))
             if p["e"] > 0.02:
                 self.gfx.draw_tex(ring, p["x"], p["y"], d * (1.1 + (1.0 - p["e"]) * 0.65),
                                   d * (1.1 + (1.0 - p["e"]) * 0.65), alpha=int(p["e"] * 220), color=col)
@@ -344,6 +363,8 @@ class DrumKitScene(BaseScene):
             self.gfx.draw_tex(ring, p["x"], p["y"], d * 0.84, d * 0.84, alpha=145, color=(255, 255, 255))
             self.gfx.draw_text(p["label"], p["x"], p["y"] - 12, "md", (255, 255, 255), "center")
 
+        self.gfx.draw_text(f"FREE DRUM OR FOLLOW THE GOLD ROCK BEAT RING  •  GROOVE STREAK: {self.groove_streak}",
+                           SCREEN_W * 0.5, 74, "sm", (255, 235, 165), "center")
         if state.show_aura:
             self.gfx.draw_motion_aura(blobs, (251, 146, 60))
         self.draw_fx()
