@@ -40,14 +40,21 @@ _SAFE_THUMB_RE = re.compile(r"^[a-z0-9_]+$")
 _THUMB_CACHE: dict[str, bytes] = {}
 
 
+def _get_allowed_bg_files() -> dict[str, Path]:
+    """Build static allowlist of known HD background files (prevents path injection)."""
+    if not ASSETS_BG_DIR.exists():
+        return {}
+    return {p.stem: p for p in ASSETS_BG_DIR.glob("*.jpg") if _SAFE_THUMB_RE.match(p.stem)}
+
+
 def _load_thumbnail_jpeg(name: str) -> bytes:
     """Serve a cached 360x202 JPEG thumbnail from Nano Banana HD arena artwork."""
     if not _SAFE_THUMB_RE.match(name):
         return b""
     if name in _THUMB_CACHE:
         return _THUMB_CACHE[name]
-    src = ASSETS_BG_DIR / f"{name}.jpg"
-    if not src.exists():
+    src = _get_allowed_bg_files().get(name)
+    if src is None:
         return b""
     try:
         from PIL import Image

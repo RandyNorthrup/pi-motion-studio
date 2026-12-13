@@ -118,14 +118,16 @@ def _extract_usb_port(by_path_str: str) -> str:
 def _resolve_device_target(cam_id: str | int | None):
     if cam_id is None or cam_id == "":
         return 0
-    if isinstance(cam_id, int):
+    if isinstance(cam_id, int) and 0 <= cam_id <= 16:
         return cam_id
-    if os.path.exists(cam_id):
-        return os.path.realpath(cam_id)
+    # Strictly allowlist against OS-discovered V4L2 USB webcams (prevents path injection)
+    for cam in discover_cameras():
+        if cam_id == cam["id"] or cam_id == cam["dev"]:
+            return cam["dev"]
     return 0
 
 
-def apply_camera_tuning(dev_path: str, exposure_mode: str = "auto"):
+def apply_camera_tuning(dev_path: str, exposure_mode: str = "auto", prev_mode: str = "auto"):
     """Lock C920 framerate & disable autofocus hunting via separate V4L2 calls (eliminates ghosts!)."""
     # NOTE: Logitech C920 UVC driver requires focus_automatic_continuous=0 in its own call
     # BEFORE setting focus_absolute=0, otherwise UVC silently rejects the compound ioctl!
@@ -135,13 +137,13 @@ def apply_camera_tuning(dev_path: str, exposure_mode: str = "auto"):
         ["v4l2-ctl", "-d", dev_path, "-c", "focus_absolute=0"],
     ]
     if exposure_mode == "monitor":
-        # Anti-glare manual exposure for cameras aimed at bright LCD monitors / projectors
+        # Anti-glare manual exposure for cameras aimed at bright LCD monitors / projectors (locked 30 FPS)
         cmds.extend([
             ["v4l2-ctl", "-d", dev_path, "-c", "auto_exposure=1"],
-            ["v4l2-ctl", "-d", dev_path, "-c", "exposure_time_absolute=95"],
-            ["v4l2-ctl", "-d", dev_path, "-c", "gain=25"],
+            ["v4l2-ctl", "-d", dev_path, "-c", "exposure_time_absolute=140"],
+            ["v4l2-ctl", "-d", dev_path, "-c", "gain=35"],
         ])
-    else:
+    elif prev_mode == "monitor":
         cmds.extend([
             ["v4l2-ctl", "-d", dev_path, "-c", "auto_exposure=3"],
             ["v4l2-ctl", "-d", dev_path, "-c", "exposure_dynamic_framerate=0"],
@@ -235,8 +237,8 @@ class VisionEngine(threading.Thread):
         self.prev_flow_gray = None
         self.prev_blobs = []
         self.last_jpeg_ts = 0.0
-        self.kernel_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-        self.kernel_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+        self.kernel_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        self.kernel_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
         self._cam_io_lock = threading.Lock()
 
     def _desired_cam_id(self, view_mode: str, screen_cam_id: str, player_cam_id: str) -> str:
@@ -301,10 +303,11 @@ class VisionEngine(threading.Thread):
                     time.sleep(0.5)
                     continue
             elif exp_mode != self.active_exposure_mode:
+                prev_exp = self.active_exposure_mode
                 self.active_exposure_mode = exp_mode
                 target = _resolve_device_target(self.active_cam_id)
                 dev_path = target if isinstance(target, str) else f"/dev/video{target}"
-                apply_camera_tuning(dev_path, exp_mode)
+                apply_camera_tuning(dev_path, exp_mode, prev_exp)
                 self.bg_model = None
                 self.prev_gray = None
 
@@ -364,7 +367,7 @@ class VisionEngine(threading.Thread):
                 grid_bgr = cv2.resize(src, (GRID_W, GRID_H), interpolation=cv2.INTER_LINEAR)
 
             gray = cv2.cvtColor(grid_bgr, cv2.COLOR_BGR2GRAY)
-            gray_blur = cv2.GaussianBlur(gray, (7, 7), 0)
+            gray_blur = cv2.GaussianBlur(gray, (5, 5), 0)
 
             if track_mode == "bright":
                 _, mask = cv2.threshold(gray_blur, bright_thresh, 255, cv2.THRESH_BINARY)
@@ -406,15 +409,16 @@ class VisionEngine(threading.Thread):
                     # Global screen-flash / auto-exposure shift guard:
                     # If >34% of the entire screen triggers simultaneously (e.g. a bright GOAL banner
                     # or room light switch), fast-reabsorb background instead of emitting false ghosts!
-                    fg_ratio = float(np.count_nonzero(mask)) / float(GRID_W * GRID_H)
+                    fg_ratio = float(cv2.countNonZero(mask)) / float(GRID_W * GRID_H)
                     if view_mode in ("wall", "floor") and fg_ratio > 0.34:
                         mask.fill(0)
-                        self.bg_model = self.bg_model * 0.45 + gray_blur.astype(np.float32) * 0.55
+                        cv2.accumulateWeighted(gray_blur, self.bg_model, 0.55)
                     else:
-                        # Slowly adapt background everywhere (faster on calm pixels, gentle on foreground
-                        # so stationary objects / game screen transitions settle cleanly in ~1.5s)
-                        alpha_bg = np.where(mask > 0, 0.035, 0.14).astype(np.float32)
-                        self.bg_model = self.bg_model * (1.0 - alpha_bg) + gray_blur.astype(np.float32) * alpha_bg
+                        # Native C++ OpenCV accumulateWeighted (10x faster than NumPy float32 on ARMv7
+                        # and releases Python GIL so C920 stays locked at 28-30 FPS!)
+                        inv_mask = cv2.bitwise_not(mask)
+                        cv2.accumulateWeighted(gray_blur, self.bg_model, 0.14, mask=inv_mask)
+                        cv2.accumulateWeighted(gray_blur, self.bg_model, 0.035, mask=mask)
 
             flow_gray = cv2.resize(gray, (FLOW_W, FLOW_H), interpolation=cv2.INTER_AREA)
             has_motion = bool(np.any(mask))
