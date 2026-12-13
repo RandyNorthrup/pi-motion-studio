@@ -179,6 +179,21 @@ class SoundEngine:
         dig = np.random.uniform(-0.7, 0.7, len(t)) * np.sin(math.pi * t / 0.11) * np.exp(-t * 14.0)
         self.sounds["dig"] = self._to_sound(dig, 0.52)
 
+        # 14. Rock 'Em Sock 'Em Robots metallic punch clang + iconic spring-pop KO bell!
+        t = np.linspace(0, 0.16, int(sr * 0.16), endpoint=False)
+        clang = (
+            np.sin(2 * math.pi * 680.0 * t) * 0.45
+            + np.sin(2 * math.pi * 1490.0 * t) * 0.35
+            + np.sin(2 * math.pi * 2380.0 * t) * 0.25
+        ) * np.exp(-t * 28.0) + np.sin(2 * math.pi * np.cumsum(160.0 * np.exp(-t * 32.0) + 45.0) / sr) * np.exp(-t * 24.0) * 0.55
+        self.sounds["robot_clang"] = self._to_sound(clang, 0.68)
+
+        t = np.linspace(0, 0.65, int(sr * 0.65), endpoint=False)
+        spring_hz = 290.0 + 360.0 * np.sin(2 * math.pi * 15.0 * t) * np.exp(-t * 3.8) + 280.0 * t
+        spring = np.sin(2 * math.pi * np.cumsum(spring_hz) / sr) * np.exp(-t * 3.5) * 0.55
+        bell = (np.sin(2 * math.pi * 1860.0 * t) + 0.5 * np.sin(2 * math.pi * 3720.0 * t)) * np.exp(-t * 6.0) * 0.45
+        self.sounds["robot_ko"] = self._to_sound(spring + bell, 0.70)
+
     def play(self, name: str):
         if not self.enabled or not self.available:
             return

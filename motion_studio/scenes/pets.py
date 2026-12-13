@@ -642,6 +642,7 @@ class DogDigHoleScene(BaseScene):
         self.hole_tex = None
         self.dirty = True
         self.dig_cd = 0.0
+        self.rebury_t = 0.0
         self.treasures = []
         self.bone_tex = self._build_bone_tex()
         self._bury_treasures()
@@ -745,6 +746,9 @@ class DogDigHoleScene(BaseScene):
                     self.sound.play("boing")
                     self.sound.play("squeak")
                     self.emit_burst(tr["x"], tr["y"], (255, 238, 65), 24, 380.0, 26.0, 180.0, "star")
+                    if all(t["found"] for t in self.treasures):
+                        self.rebury_t = 4.5
+                        self.sound.play("goal")
             else:
                 tr["vy"] += 720.0 * dt
                 tr["x"] = max(70, min(SCREEN_W - 70, tr["x"] + tr["vx"] * dt))
@@ -758,6 +762,11 @@ class DogDigHoleScene(BaseScene):
                         tr["vy"] = -410.0
                         tr["vx"] = random.uniform(-240, 240)
                         self.sound.play("squeak")
+
+        if self.rebury_t > 0:
+            self.rebury_t -= dt
+            if self.rebury_t <= 0:
+                self._bury_treasures()
 
     def draw(self, now, blobs, mirror_rgb, state):
         self.draw_bg_with_mirror(self.bg_tex, mirror_rgb, state.view_mode, state.mirror_alpha)

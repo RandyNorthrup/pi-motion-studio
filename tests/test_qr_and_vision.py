@@ -3,7 +3,7 @@
 import numpy as np
 
 from motion_studio.qr_util import build_wifi_qr_payload, make_qr_matrix, make_qr_png
-from motion_studio.vision import FLOW_H, FLOW_W, sample_flow_at
+from motion_studio.vision import FLOW_H, FLOW_W, MotionBlob, sample_flow_at, split_player_blobs
 
 
 def test_wifi_qr_payload_escaping_and_png():
@@ -27,3 +27,14 @@ def test_sample_flow_bounds_and_average():
     vx2, vy2 = sample_flow_at(flow, -50.0, 9999.0, 40.0)
     assert abs(vx2 - 420.0) < 1e-3 and abs(vy2 - (-180.0)) < 1e-3
     assert sample_flow_at(None, 100.0, 100.0) == (0.0, 0.0)
+
+
+def test_split_player_blobs_left_and_right():
+    blobs = [
+        MotionBlob(180.0, 320.0, 40.0, 90.0, 200.0, 0.0, 200.0),
+        MotionBlob(960.0, 340.0, 42.0, 100.0, -250.0, 20.0, 251.0),
+        MotionBlob(640.0, 400.0, 35.0, 80.0, 0.0, 0.0, 0.0),
+    ]
+    left, right = split_player_blobs(blobs)
+    assert len(left) == 1 and left[0].x == 180.0
+    assert len(right) == 2 and right[0].x == 960.0
