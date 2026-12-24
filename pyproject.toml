@@ -31,8 +31,8 @@ include = ["motion_studio*"]
 
 [tool.setuptools.package-data]
 motion_studio = [
-    "assets/*.json", "assets/*.png", "assets/audio/*.ogg", "assets/bg/*.jpg", "assets/cards/*.jpg", "assets/fonts/*",
-    "assets/sheets/*.png", "assets/world/*", "web/index.html", "web/portal.*",
+    "assets/*.json", "assets/*.png", "assets/audio/*.ogg", "assets/bg/*.jpg", "assets/cards/*.jpg", "assets/fonts/*", "assets/lightshow/*",
+    "assets/sheets/*.png", "assets/world/*", "lightshow/engine.c", "web/index.html", "web/portal.*",
 ]
 
 [tool.ruff]

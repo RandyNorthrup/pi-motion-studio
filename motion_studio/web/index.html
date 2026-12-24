@@ -16,7 +16,10 @@
   <symbol id="i-sound" viewBox="0 0 24 24"><path d="M3 9v6h4l6 5V4L7 9H3zm13-.8v7.600a4.2 4.2 0 0 0 0-7.600zm0-5v2.200a7 7 0 0 1 0 13.200v2.200a9 9 0 0 0 0-17.600z"/></symbol>
   <symbol id="i-mute" viewBox="0 0 24 24"><path d="M3 9v6h4l6 5V4L7 9H3zm18.5.9-1.4-1.4-2.3 2.3-2.3-2.3-1.4 1.4 2.3 2.3-2.3 2.3 1.4 1.4 2.3-2.3 2.3 2.3 1.4-1.4-2.3-2.300z"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L15 3.500h-4L10.6 6a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.600a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.4 2.500h4l.4-2.500a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.400zM13 15a3 3 0 1 1 0-6 3 3 0 0 1 0 6z" transform="translate(-1)"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15.500 3.500 18 6l-6 6 6 6-2.500 2.500L7 12z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.500"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m9.5 17.5-5-5 1.9-1.9 3.1 3.1 8.1-8.1 1.9 1.900z"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.500 4.300 12.900a5 5 0 0 1 7-7.100l.7.7.7-.7a5 5 0 0 1 7 7.100z"/></symbol>
   <symbol id="i-wipe" viewBox="0 0 24 24"><path d="M15 2 9.5 9.500l5 4L20 6zM8.3 10.9 3 17l3 1-1 3 4 1 5-6.500z"/></symbol>
 </svg>
 
@@ -39,7 +42,7 @@
     <nav id="tabs" class="admin" aria-label="Sections">
       <button data-tab="play" aria-current="true">Play</button>
       <button data-tab="program">Program</button>
-      <button data-tab="camera">Camera</button>
+      <button data-tab="camera" class="games-only">Camera</button>
       <button data-tab="system">Settings</button>
     </nav>
     <button class="round guest" data-open="admin-dialog" aria-label="Admin sign-in"><svg><use href="#i-gear"/></svg></button>
@@ -48,7 +51,86 @@
   <p id="problem" class="problem" role="status" hidden></p>
 
   <section data-page="play">
-    <article id="now" class="now">
+    <div id="mode" class="choice mode admin" data-setting="mode" role="group" aria-label="What the studio does">
+      <button data-value="games">Games</button><button data-value="lightshow">Light show</button>
+    </div>
+    <article id="enjoy" class="card stack center" hidden>
+      <h2 class="pick">It is light show time!</h2>
+      <p>The picture dances to the music. The games come back later.</p>
+    </article>
+    <div id="lights" hidden>
+      <article class="now">
+        <img id="light-picture" alt="">
+        <div class="now-text">
+          <p class="kicker">On now</p>
+          <h2 id="light-name"></h2>
+          <div class="row">
+            <button id="light-back" aria-label="Previous visual"><svg><use href="#i-back"/></svg></button>
+            <button id="light-next" class="big">Next visual</button>
+            <button id="light-like" aria-pressed="false"><svg><use href="#i-heart"/></svg>Favorite</button>
+            <button id="light-hide">Never show again</button>
+          </div>
+          <div class="meter" aria-hidden="true"><i id="light-level"></i></div>
+          <p id="light-ear"></p>
+        </div>
+      </article>
+      <div id="more-lights" class="card stack spaced" hidden>
+        <h2 id="more-title"></h2>
+        <p id="more-help"></p>
+        <button id="more-start" class="big">Get them all</button>
+        <div id="more-meter" class="meter" role="progressbar" aria-label="Download" aria-valuemin="0" aria-valuemax="100" hidden><i id="more-done"></i></div>
+      </div>
+      <div class="card stack spaced">
+        <h2>How the show runs</h2>
+        <div class="choice" data-setting="show_order">
+          <button data-value="one">One visual</button><button data-value="loop">Loop</button><button data-value="shuffle">Shuffle</button>
+        </div>
+        <p id="order-help"></p>
+        <div id="cycle" class="stack">
+          <label class="slide">Time for each visual <output></output><input type="range" min="5" max="600" step="5" data-setting="show_seconds" data-unit=" s"></label>
+          <h3>Which visuals</h3>
+          <div class="choice" data-setting="show_pool">
+            <button data-value="all">All</button><button data-value="best">The best</button><button data-value="liked">Favorites</button>
+          </div>
+        </div>
+        <div id="hearing" class="stack" hidden>
+          <h3>Microphone</h3>
+          <div id="microphone" class="choice tall"></div>
+        </div>
+        <label class="slide">Reaction to the music <output></output><input type="range" min="25" max="400" step="25" data-setting="show_sensitivity" data-unit="%"></label>
+        <label class="switch">Leave out strobing light <input type="checkbox" data-setting="show_calm"></label>
+        <p>Flashes can cause seizures. Turn this off only if you know everybody in the room.</p>
+      </div>
+      <div class="card stack spaced">
+        <h2>Play it yourself</h2>
+        <p>Plug an Xbox or PlayStation controller, a keyboard or a mouse into the Raspberry Pi. Sticks, keys and the mouse bend the picture. The View or Create button, or the H key, shows what every button does.</p>
+      </div>
+      <div class="card stack">
+        <h2>Visuals <small id="light-count"></small></h2>
+        <input id="light-search" type="search" placeholder="Search by name" aria-label="Search by name" autocomplete="off">
+        <div id="light-pool" class="choice">
+          <button data-pool="all" aria-pressed="true">All</button><button data-pool="liked" aria-pressed="false">Favorites</button><button data-pool="hidden" aria-pressed="false">Hidden</button>
+        </div>
+        <p id="light-help"></p>
+        <div id="light-list" class="scenes small lights"></div>
+        <button id="light-more" hidden>Show more</button>
+      </div>
+    </div>
+    <div id="play">
+    <aside id="turn" class="turn" role="status" hidden>
+      <img id="turn-picture" alt="">
+      <span id="turn-animal" class="animal" aria-hidden="true"></span>
+      <div class="stack">
+        <h2 id="turn-title"></h2>
+        <p id="turn-text"></p>
+        <div class="row">
+          <button id="turn-action" class="big"></button>
+          <button id="turn-leave" class="link">Leave the line</button>
+        </div>
+      </div>
+    </aside>
+    <button id="back" class="back" hidden><svg><use href="#i-back"/></svg>All games</button>
+    <article id="now" class="now" hidden>
       <img id="now-picture" alt="">
       <div class="now-text">
         <p class="kicker" id="now-state">Now playing</p>
@@ -56,13 +138,14 @@
         <p id="now-description"></p>
         <div class="row">
           <button id="pause" class="big"><svg><use href="#i-pause"/></svg><span>Pause</span></button>
-          <button id="restart"><svg><use href="#i-restart"/></svg>Restart</button>
+          <button id="restart"><svg><use href="#i-restart"/></svg>Start again</button>
           <button id="wipe"><svg><use href="#i-wipe"/></svg>Clear</button>
           <button id="sound" aria-label="Sound"><svg><use href="#i-sound"/></svg></button>
           <div id="players" class="choice" data-setting="play_mode">
             <button data-value="1p">1 team</button><button data-value="2p">2 teams</button>
           </div>
         </div>
+        <button id="stop" class="stop"><svg><use href="#i-stop"/></svg>Stop playing</button>
         <details>
           <summary>Sound and speed</summary>
           <label class="slide">Volume <output></output><input type="range" min="0" max="100" step="5" data-setting="volume" data-unit="%"></label>
@@ -71,12 +154,16 @@
         </details>
       </div>
     </article>
-    <div id="categories" class="chips" role="group" aria-label="Categories"></div>
-    <div id="scenes" class="scenes"></div>
+    <div id="games">
+      <h2 id="games-title" class="pick">Pick a game!</h2>
+      <div id="categories" class="chips" role="group" aria-label="Categories"></div>
+      <div id="scenes" class="scenes"></div>
+    </div>
+    </div>
   </section>
 
   <section data-page="program" hidden>
-    <div class="card stack">
+    <div class="card stack games-only">
       <h2>Change scenes automatically</h2>
       <p>The studio moves on by itself. A running round is always played to its end.</p>
       <label class="switch">Automatic program <input type="checkbox" data-setting="autoplay"></label>
@@ -123,7 +210,13 @@
       <h2>Camera view</h2>
       <p id="corner-help" class="state" hidden>Tap the four corners of the picture in the upper view: top left, top right, bottom right, bottom left.</p>
       <div class="view"><img id="stream" alt="Live camera view"><canvas id="marks" width="640" height="840"></canvas></div>
-      <div class="row"><button id="swap">Swap the two cameras</button></div>
+      <div id="camera-jobs" class="stack" hidden>
+        <h3>Looks at the picture</h3>
+        <div id="screen-camera" class="choice tall"></div>
+        <h3>Looks at the players, for the mirror</h3>
+        <div id="player-camera" class="choice tall"></div>
+        <p><b>Calibrate now</b> tries all cameras and takes the one that sees the picture.</p>
+      </div>
       <label class="switch mirror-only">Mirror image <input type="checkbox" data-setting="flip_h"></label>
       <label class="slide mirror-only">Strength of the mirror image <output></output><input type="range" min="12" max="100" data-setting="mirror_alpha" data-unit="%"></label>
     </div>
@@ -140,7 +233,6 @@
         <label class="slide">Smallest object <output></output><input type="range" min="4" max="240" data-setting="min_area"></label>
         <label class="slide">Smoothing <output></output><input type="range" min="0" max="80" data-setting="smoothing" data-unit="%"></label>
         <label class="slide">Flashlight brightness <output></output><input type="range" min="120" max="252" data-setting="bright_threshold"></label>
-        <div class="choice" data-setting="cam_exposure"><button data-value="auto">Automatic exposure</button><button data-value="monitor">Fixed, for bright screens</button></div>
       </details>
     </div>
   </section>
@@ -148,8 +240,18 @@
   <section data-page="system" hidden>
     <div class="card stack">
       <h2>On the picture</h2>
-      <label class="switch">Show how to connect a phone <input type="checkbox" data-setting="show_qr_overlay"></label>
-      <label class="switch">Hide scores and hints <input type="checkbox" data-setting="minimal_hud"></label>
+      <label class="switch games-only">Choose games right on the picture <input type="checkbox" data-setting="touch_menu"></label>
+      <label class="switch games-only">Wi-Fi code in the menu <input type="checkbox" data-setting="menu_code"></label>
+      <label class="switch">Large card that shows how to connect <input type="checkbox" data-setting="show_qr_overlay"></label>
+      <label class="switch games-only">Hide scores and hints <input type="checkbox" data-setting="minimal_hud"></label>
+    </div>
+    <div class="card stack games-only">
+      <h2>Who may use a phone to play?</h2>
+      <div class="choice tall" data-setting="phones">
+        <button data-value="turns">One at a time</button><button data-value="everyone">Everybody</button><button data-value="host">Only me</button>
+      </div>
+      <p id="phones-help"></p>
+      <label class="slide" id="turn-minutes">Longest turn while others wait <output></output><input type="range" min="1" max="30" data-setting="turn_minutes" data-unit=" min"></label>
     </div>
     <div class="card stack">
       <h2>Connect more phones</h2>
@@ -174,10 +276,20 @@
   </section>
 
   <footer id="mini" class="mini" hidden>
-    <img id="mini-picture" alt=""><b id="mini-name"></b>
+    <button id="mini-open" class="open"><img id="mini-picture" alt=""><span><small>Playing now</small><b id="mini-name"></b></span></button>
     <button id="mini-pause" class="round" aria-label="Pause"><svg><use href="#i-pause"/></svg></button>
   </footer>
 </div>
+
+<dialog id="asked">
+  <div class="stack center">
+    <span id="asked-animal" class="animal" aria-hidden="true"></span>
+    <h2 id="asked-title"></h2>
+    <p id="asked-text"></p>
+    <button id="asked-yes" class="big huge"></button>
+    <button id="asked-no" class="huge"></button>
+  </div>
+</dialog>
 
 <dialog id="admin-dialog">
   <form method="dialog"><button class="round close" aria-label="Close">×</button></form>
@@ -212,7 +324,7 @@
     </div>
     <div data-step class="stack">
       <h2>Calibrate</h2>
-      <p>Nine dots appear one after another. Keep people out of the picture for ten seconds.</p>
+      <p>The picture flashes a few times, shows nine dots, and then patches of color. Keep people out of it for fifteen seconds.</p>
       <button class="big" id="wizard-calibrate">Calibrate now</button>
       <p id="wizard-state" class="state"></p>
     </div>

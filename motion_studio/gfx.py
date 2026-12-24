@@ -138,6 +138,18 @@ class GfxEngine:
             gray = alpha * light
             return np.clip(np.dstack((gray, gray, gray, alpha * 255)), 0, 255).astype(np.uint8)
 
+        def sign(*outlines, hole=None, filled=True):
+            """A white sign with round corners. The points are on a field of 128."""
+            large = np.zeros((512, 512), np.uint8)
+            for points in outlines:
+                points = np.array(points, np.int32) * 4
+                if filled:
+                    cv2.fillPoly(large, [points], 255)
+                cv2.polylines(large, [points], filled, 255, 48 if filled else 88, cv2.LINE_AA)
+            if hole:
+                cv2.fillPoly(large, [np.array(hole, np.int32) * 4], 0)
+            return pixels(cv2.resize(large, (128, 128), interpolation=cv2.INTER_AREA).astype(np.float32) / 255)
+
         y, x = np.mgrid[-1:1:128j, -1:1:128j].astype(np.float32)
         r = np.hypot(x, y)
         shine = np.clip(1 - np.hypot(x + 0.36, y + 0.42) * 3.2, 0, 1) ** 1.4
@@ -156,6 +168,9 @@ class GfxEngine:
             "twinkle": pixels(np.clip(core + core.T + np.clip(1 - r * 2.4, 0, 1) ** 2, 0, 1)),
             "_plate": pixels(np.clip((30.5 - d) * 1.5, 0, 1), 226 + np.clip(-py, -32, 32) * 0.9),
             "_plate_shadow": pixels(np.clip((31 - d) / 12, 0, 1)),
+            "house": sign([(64, 24), (108, 62), (20, 62)], [(32, 62), (96, 62), (96, 104), (32, 104)], hole=[(54, 78), (74, 78), (74, 114), (54, 114)]),
+            "play": sign([(42, 28), (100, 64), (42, 100)]),
+            "arrow": sign([(46, 24), (88, 64), (46, 104)], filled=False),
         }
         # All of them share one image, so that shadows, plates and lights in a row are one draw call.
         # The gaps between them keep small copies free of their neighbors.
@@ -254,21 +269,32 @@ class GfxEngine:
         self.ren.clear((16, 20, 28, 255))
         if dot is not None:
             self.draw(self.disc, *dot, 104)
-        self.text(subtitle, SCREEN_W / 2, SCREEN_H - 58, 26, (130, 165, 200), edge=None)
+        self.text(subtitle, SCREEN_W / 2, 215, 26, (130, 165, 200), edge=None)  # between the rows of dots
         self.ren.present()
 
-    def pump_events(self, state):
+    def draw_chart(self, colors):
+        """Fill the display with patches: an array of (rows, columns, 3)."""
+        self.ren.clear()
+        chart = Texture.from_array(self.ren, colors, smooth=False)
+        self.ren.backdrop(chart)
+        self.ren.present()
+
+    def pump_events(self, state, inputs=None):
+        """Keys and the window. The light show has ``inputs`` of its own."""
         for event in pygame.event.get():
-            if event.type == pygame.QUIT:
+            key = event.key if event.type == pygame.KEYDOWN else None
+            if event.type == pygame.QUIT or key == pygame.K_q and event.mod & pygame.KMOD_CTRL:
                 state.running = False
-            elif event.type == pygame.KEYDOWN:
-                if event.key in (pygame.K_ESCAPE, pygame.K_q):
-                    state.running = False
-                elif event.key == pygame.K_c:
-                    state.calib_request = True
-                elif event.key == pygame.K_SPACE:
+            elif inputs is not None:
+                inputs.handle(event)
+            elif key is not None:
+                if key == pygame.K_ESCAPE:
+                    state.open_scene("menu")
+                elif key == pygame.K_c:
+                    state.calib_request = "all"
+                elif key == pygame.K_SPACE:
                     state.paused = not state.paused
-                elif event.key == pygame.K_h:
+                elif key == pygame.K_h:
                     state.minimal_hud = not state.minimal_hud
-                elif event.key == pygame.K_i:
+                elif key == pygame.K_i:
                     state.show_qr_overlay = not state.show_qr_overlay

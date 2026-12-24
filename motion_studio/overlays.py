@@ -16,6 +16,15 @@ def portal_address(wifi):
     return wifi["portal_url"] if wifi.get("ap_enabled") else wifi["eth_url"]
 
 
+def code_texture(ren, text):
+    """The QR code of a text, one pixel for each of its squares. None without the qrcode package."""
+    modules = make_qr_matrix(text)
+    if modules is None:
+        return None
+    gray = np.where(modules, 24, 255).astype(np.uint8)
+    return Texture.from_array(ren, np.repeat(gray[:, :, None], 3, axis=2), smooth=False)
+
+
 class ConnectCard:
     """The two codes that bring a phone to the controls."""
 
@@ -23,15 +32,8 @@ class ConnectCard:
         self.gfx = gfx
         self.wifi = load_wifi_info()
         self.address = portal_address(self.wifi)
-        self.codes = [self._code(build_wifi_qr_payload(self.wifi["ssid"], self.wifi.get("password", ""))), self._code(self.address)]
+        self.codes = [code_texture(gfx.ren, text) for text in (build_wifi_qr_payload(self.wifi["ssid"], self.wifi.get("password", "")), self.address)]
         self.picture, self.shown = None, None
-
-    def _code(self, text):
-        modules = make_qr_matrix(text)
-        if modules is None:
-            return None
-        gray = np.where(modules, 24, 255).astype(np.uint8)
-        return Texture.from_array(self.gfx.ren, np.repeat(gray[:, :, None], 3, axis=2), smooth=False)
 
     def draw(self, first_password=""):
         ren = self.gfx.ren

@@ -6,7 +6,8 @@ the end of the frame the buffer is sent in one piece and the commands run:
 
 * ``quad`` places a single image. ``sprites``, ``points`` and ``mesh`` take
   NumPy arrays and put hundreds of objects into one draw call.
-* ``fullscreen`` runs a shader over the whole picture, ``globe`` over a sphere.
+* ``fullscreen`` runs a shader over the whole picture, ``globe`` over a sphere,
+  ``grid`` over a net of points that may bend an image.
 * ``draw_to`` directs drawing to an offscreen image. These run before anything
   on the display, because the Pi pays dearly for every change of target.
 
@@ -31,7 +32,8 @@ log = logging.getLogger(__name__)
 
 SCREEN_W, SCREEN_H = 1280, 720
 READ_W, READ_H = 160, 90
-MAX_QUADS, MAX_POINTS = 12000, 8000  # in one frame; 16-bit indices allow 16384 quads
+MAX_QUADS, MAX_POINTS = 16000, 8000  # in one frame; 16-bit indices allow 16384 quads
+UNITS = 8                            # images that a shader can use at once, as t0 to t7
 FEW = 12                             # up to here, single quads are quicker than arrays
 
 _QUAD = struct.Struct("<" + "4f4B" * 4)
@@ -39,7 +41,7 @@ _POINT_SIZE = 16
 _CORNERS_X = np.array([-0.5, 0.5, -0.5, 0.5], np.float32)
 _CORNERS_Y = np.array([-0.5, -0.5, 0.5, 0.5], np.float32)
 _WHITE = (255, 255, 255)
-_QUADS, _POINTS, _FULL, _GLOBE = range(4)  # kinds of commands
+_QUADS, _POINTS, _FULL, _GLOBE, _GRID = range(5)  # kinds of commands
 
 _SPRITE_VS = """
 attribute vec2 a_pos; attribute vec2 a_uv; attribute vec4 a_rgba;
@@ -74,6 +76,10 @@ void main() {
   gl_Position = vec4(at.x, at.y * u_flip, 0.0, 1.0);
 }
 """
+_GRID_VS = """
+attribute vec2 a_pos; attribute vec2 a_uv; uniform vec4 u_view; varying vec2 uv; varying vec2 spot;
+void main() { uv = a_uv; spot = a_pos / vec2(1280.0, 720.0); gl_Position = vec4(a_pos * u_view.xy + u_view.zw, 0.0, 1.0); }
+"""
 GLOBE_EYE = 3.6  # distance of the eye in globe radii, as in the shader above
 _COPY_FS = """
 precision mediump float; varying vec2 uv; uniform sampler2D t0; uniform vec3 u_tint;
@@ -106,10 +112,10 @@ def each_color(color, n):
 
 
 class Shader:
-    """A linked program with cached uniform locations."""
+    """A linked program with cached uniform locations. With an ``owner``, it goes when nobody holds it any more."""
 
-    def __init__(self, gl, vertex, fragment, attributes=("a_pos", "a_uv", "a_rgba")):
-        self.gl = gl
+    def __init__(self, gl, vertex, fragment, attributes=("a_pos", "a_uv", "a_rgba"), owner=None):
+        self.gl, self.owner = gl, owner
         self.program = gl.glCreateProgram()
         for kind, source in ((G.VERTEX_SHADER, vertex), (G.FRAGMENT_SHADER, fragment)):
             shader = gl.glCreateShader(kind)
@@ -125,7 +131,7 @@ class Shader:
         self._check(gl.glGetProgramiv, gl.glGetProgramInfoLog, self.program, G.LINK_STATUS)
         self._locations = {}
         gl.glUseProgram(self.program)
-        for unit in range(4):
+        for unit in range(UNITS):
             gl.glUniform1i(self.location(f"t{unit}"), unit)
 
     @staticmethod
@@ -145,10 +151,19 @@ class Shader:
     def set(self, **uniforms):
         for name, value in uniforms.items():
             where = self.location(name)
-            if isinstance(value, (tuple, list)):
+            if isinstance(value, np.ndarray):  # (n, 4) vectors or (n, 4, 4) matrices, column by column
+                if value.ndim == 2:
+                    self.gl.glUniform4fv(where, len(value), _pointer(value))
+                else:
+                    self.gl.glUniformMatrix4fv(where, len(value), 0, _pointer(value))
+            elif isinstance(value, (tuple, list)):
                 getattr(self.gl, f"glUniform{len(value)}f")(where, *value)
             else:
                 self.gl.glUniform1f(where, value)
+
+    def __del__(self):
+        if getattr(self, "owner", None) is not None:
+            self.owner.discard_program(self.program)
 
 
 class Texture:
@@ -218,9 +233,9 @@ class Region:
 class Target:
     """An offscreen image that can be drawn to and then used as a texture."""
 
-    def __init__(self, renderer, width, height):
+    def __init__(self, renderer, width, height, *, repeat=False):
         self.ren = renderer
-        self.tex = Texture(renderer, width, height, G.RGBA)
+        self.tex = Texture(renderer, width, height, G.RGBA, repeat=repeat)
         self.tex._upload(np.zeros((height, width, 4), np.uint8))
         gl = renderer.gl
         self.fbo = gl.one(gl.glGenFramebuffers)
@@ -241,7 +256,7 @@ class Renderer:
         self.gl = gl = G.open_context(SCREEN_W, SCREEN_H, hidden=hidden, vsync=vsync)
         self.draw_calls = 0
         self.description = gl.glGetString(G.RENDERER).decode(errors="replace")
-        self._dead, self._dead_targets = [], []
+        self._dead, self._dead_targets, self._dead_programs = [], [], []
         self._bound = {}
         self._program = None
         self._attributes = 0
@@ -262,7 +277,7 @@ class Renderer:
         self._sprite = Shader(gl, _SPRITE_VS, _SPRITE_FS)
         self._point = Shader(gl, _POINT_VS, _POINT_FS, ("a_pos", "a_unused", "a_rgba"))
         self._effects = {}
-        self._sphere = None
+        self._sphere, self._grids = None, {}
         self._copy = self.shader(_COPY_FS)
         self._full_vbo, self._index = gl.one(gl.glGenBuffers), gl.one(gl.glGenBuffers)
         self._buffers = gl.one(gl.glGenBuffers), gl.one(gl.glGenBuffers)
@@ -284,17 +299,37 @@ class Renderer:
         self._target(None)
 
     # -- state ---------------------------------------------------------------
+    def _compile(self, *source, owner=None):
+        self._program = None                   # compiling a shader also selects it
+        return Shader(self.gl, *source, owner=owner)
+
     def shader(self, fragment):
         """Compile a full-screen effect. It receives ``uv`` with v down, and t0..t3."""
         if fragment not in self._effects:
-            self._effects[fragment] = Shader(self.gl, _FULL_VS, fragment, ("a_pos",))
+            self._effects[fragment] = self._compile(_FULL_VS, fragment, ("a_pos",))
         return self._effects[fragment]
 
     def globe_shader(self, fragment):
         """Compile a globe effect. It receives ``uv``, the view-space ``normal``, and t0..t3."""
         if fragment not in self._effects:
-            self._effects[fragment] = Shader(self.gl, _GLOBE_VS, fragment, ("a_pos", "a_uv"))
+            self._effects[fragment] = self._compile(_GLOBE_VS, fragment, ("a_pos", "a_uv"))
         return self._effects[fragment]
+
+    def quad_shader(self, fragment):
+        """Compile an effect for quads. It receives ``uv``, the color ``rgba`` of the corners, and t0."""
+        if fragment not in self._effects:
+            self._effects[fragment] = self._compile(_SPRITE_VS, fragment)
+        return self._effects[fragment]
+
+    def grid_shader(self, fragment):
+        """Compile an effect for ``grid``. It receives ``uv`` and t0..t3."""
+        if fragment not in self._effects:
+            self._effects[fragment] = self._compile(_GRID_VS, fragment, ("a_pos", "a_uv"))
+        return self._effects[fragment]
+
+    def own_shader(self, fragment, *, grid=False):
+        """Compile an effect for ``fullscreen`` or ``grid`` that is not kept for others. For a grid, ``spot`` is the place in the picture."""
+        return self._compile(_GRID_VS if grid else _FULL_VS, fragment, ("a_pos", "a_uv") if grid else ("a_pos",), owner=self)
 
     def bind(self, unit, name):
         if self._unit != unit:
@@ -329,8 +364,8 @@ class Renderer:
         self._point_scale = size[0] / SCREEN_W
         self._view = (2 / SCREEN_W, -2 / SCREEN_H * self._flip, -1.0, self._flip)
 
-    def target(self, width, height):
-        return Target(self, width, height)
+    def target(self, width, height, *, repeat=False):
+        return Target(self, width, height, repeat=repeat)
 
     def draw_to(self, target, clear=None):
         """Direct what follows to an offscreen target, or back to the display with None."""
@@ -340,19 +375,25 @@ class Renderer:
     def discard(self, names, framebuffer=False):
         (self._dead_targets if framebuffer else self._dead).extend(names)
 
+    def discard_program(self, name):
+        self._dead_programs.append(name)
+
     # -- recording ---------------------------------------------------------------
-    def _reserve(self, kind, name, n):
-        """Room for n more objects, as the index of the first, or None when the frame is full."""
+    def _reserve(self, kind, name, n, effect=None):
+        """Room for n more objects, as the index of the first, or None when the frame is full.
+
+        ``effect`` is a shader other than the usual one, with its values.
+        """
         first = self._used[kind]
         if first + n > (MAX_QUADS if kind == _QUADS else MAX_POINTS):
             log.warning("too many objects in one frame, some are missing")
             return None
         self._used[kind] = first + n
         last = self._last
-        if last is not None and last[0] == kind and last[1] == name:
+        if last is not None and last[0] == kind and last[1] == name and last[4] is effect:
             last[3] += n
         else:
-            self._last = last = [kind, name, first, n]
+            self._last = last = [kind, name, first, n, effect]
             self._waiting[-1][2].append(last)
             self.draw_calls += 1
         return first
@@ -446,7 +487,7 @@ class Renderer:
         commands = self._waiting[-1][2]
         start, self._last = len(commands), None
         paint()
-        return [(name, self._quad_rows[first:first + n].copy()) for _, name, first, n in commands[start:]]
+        return [(name, self._quad_rows[first:first + n].copy()) for _, name, first, n, _ in commands[start:]]
 
     def repeat(self, kept):
         """Draw the result of ``keep`` again, which costs next to nothing."""
@@ -492,8 +533,24 @@ class Renderer:
         v[:, :3, 2:4], v[:, 3, 2:4] = uv, uv[:, 2]
         self._quad_colors[first:first + n] = self.tint(n, color, alpha, 0.0)
 
+    def lend(self, most):
+        """Memory for quads that other code writes: the address of the first, and for how many there is room.
+
+        A quad has 80 bytes: four corners with x, y, u, v as numbers and four bytes of color. ``taken`` draws them.
+        """
+        first = self._used[_QUADS]
+        return self._quad_floats.ctypes.data + first * _QUAD.size, min(most, MAX_QUADS - first)
+
+    def taken(self, count, tex, effect=None):
+        """Draw the next ``count`` quads from ``lend``. ``effect`` is a pair: a ``quad_shader`` and a dictionary of its values."""
+        self._reserve(_QUADS, (tex.tex if isinstance(tex, Target) else tex).name, count, effect)
+
+    def grid(self, shader, points, columns, *textures, **uniforms):
+        """Draw a net of (rows + 1) x (columns + 1) points, each with x, y, u, v. It covers what was there."""
+        self._note(_GRID, shader, points, columns, self._sources(textures), uniforms)
+
     def fullscreen(self, shader, *textures, blend=False, rows=(0.0, 1.0), **uniforms):
-        """Run a full-screen effect over up to four textures, or only between two ``rows`` (0 top, 1 bottom)."""
+        """Run a full-screen effect over up to eight textures, or only between two ``rows`` (0 top, 1 bottom)."""
         self._note(_FULL, shader, self._sources(textures), blend, {**uniforms, "u_rows": rows})
 
     def backdrop(self, tex, tint=(1.0, 1.0, 1.0), rows=(0.0, 1.0)):
@@ -543,10 +600,10 @@ class Renderer:
         for command in commands:
             kind = command[0]
             if kind <= _POINTS:
-                _, texture, first, count = command
-                if kind != ready:
-                    self._begin(kind)
-                    ready = kind
+                _, texture, first, count, effect = command
+                if ready != (kind, effect):
+                    self._begin(kind, effect)
+                    ready = kind, effect
                 if self._unit or bound.get(0) != texture:
                     self.bind(0, texture)
                 if kind == _QUADS:
@@ -555,16 +612,17 @@ class Renderer:
                     arrays(G.POINTS, first, count)
             else:
                 ready = None
-                (self._run_fullscreen if kind == _FULL else self._run_globe)(*command[1:])
+                {_FULL: self._run_fullscreen, _GLOBE: self._run_globe, _GRID: self._run_grid}[kind](*command[1:])
 
-    def _begin(self, kind):
+    def _begin(self, kind, effect=None):
         """Set up the state shared by all quads, or by all points."""
         gl = self.gl
         gl.glEnable(G.BLEND)
         gl.glBindBuffer(G.ARRAY_BUFFER, self._buffers[kind])
         if kind == _QUADS:
-            self._use(self._sprite)
-            self._sprite.set(u_view=self._view)
+            shader, values = effect or (self._sprite, {})
+            self._use(shader)
+            shader.set(u_view=self._view, **values)
             self._arrays(0b111)
             gl.glVertexAttribPointer(0, 2, G.FLOAT, 0, 20, None)
             gl.glVertexAttribPointer(1, 2, G.FLOAT, 0, 20, 8)
@@ -608,6 +666,33 @@ class Renderer:
         gl.glBindBuffer(G.ELEMENT_ARRAY_BUFFER, order)
         gl.glDrawElements(G.TRIANGLES, count, G.UNSIGNED_SHORT, None)
         gl.glDisable(G.CULL_FACE)
+
+    def _run_grid(self, shader, points, columns, textures, uniforms):
+        gl = self.gl
+        if (len(points), columns) not in self._grids:
+            self._build_grid(len(points), columns)
+        self._use(shader)
+        shader.set(u_view=self._view, **uniforms)
+        for unit, texture in enumerate(textures):
+            self.bind(unit, texture)
+        gl.glDisable(G.BLEND)
+        vertices, order, count = self._grids[len(points), columns]
+        gl.glBindBuffer(G.ARRAY_BUFFER, vertices)
+        gl.glBufferData(G.ARRAY_BUFFER, points.nbytes, _pointer(points), G.STREAM_DRAW)
+        self._arrays(0b011)
+        gl.glVertexAttribPointer(0, 2, G.FLOAT, 0, 16, None)
+        gl.glVertexAttribPointer(1, 2, G.FLOAT, 0, 16, 8)
+        gl.glBindBuffer(G.ELEMENT_ARRAY_BUFFER, order)
+        gl.glDrawElements(G.TRIANGLES, count, G.UNSIGNED_SHORT, None)
+
+    def _build_grid(self, points, columns):
+        gl, rows = self.gl, points // (columns + 1) - 1
+        at = (np.arange(rows)[:, None] * (columns + 1) + np.arange(columns)).reshape(-1, 1)
+        order = np.ascontiguousarray((at + np.array([0, 1, columns + 1, columns + 1, 1, columns + 2])).astype(np.uint16).ravel())
+        name = gl.one(gl.glGenBuffers)
+        gl.glBindBuffer(G.ELEMENT_ARRAY_BUFFER, name)
+        gl.glBufferData(G.ELEMENT_ARRAY_BUFFER, order.nbytes, _pointer(order), G.STATIC_DRAW)
+        self._grids[points, columns] = gl.one(gl.glGenBuffers), name, len(order)
 
     def _build_sphere(self, columns=96, rows=48):
         gl = self.gl
@@ -667,7 +752,10 @@ class Renderer:
         return pixels[::-1, :, :3].copy()
 
     def collect(self):
-        """Free the graphics memory of images that nobody holds any more."""
+        """Free the graphics memory of images and programs that nobody holds any more."""
+        while self._dead_programs:
+            self.gl.glDeleteProgram(self._dead_programs.pop())
+            self._program = None
         if self._dead_targets:
             dead, self._dead_targets = self._dead_targets, []
             self.gl.glDeleteFramebuffers(len(dead), (C.c_uint * len(dead))(*dead))

@@ -8,6 +8,8 @@ import pytest
 
 from motion_studio.app import catalog
 from motion_studio.auth import AuthManager
+from motion_studio.lightshow.library import Library
+from motion_studio.lightshow.native import engine
 from motion_studio.web import server as web
 
 APPLE = "/hotspot-detect.html"
@@ -16,11 +18,11 @@ APPLE = "/hotspot-detect.html"
 class Phone:
     """A browser: keeps its cookie and its token."""
 
-    def __init__(self, port):
-        self.port, self.cookie, self.token = port, "", ""
+    def __init__(self, port, address="127.0.0.1"):
+        self.port, self.address, self.cookie, self.token = port, address, "", ""
 
     def ask(self, method, path, data=None, host="127.0.0.1", **headers):
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5, source_address=(self.address, 0))
         if self.cookie:
             headers["Cookie"] = self.cookie
         if self.token:
@@ -53,11 +55,11 @@ def auth(tmp_path):
 
 @pytest.fixture()
 def phone(studio, auth, monkeypatch):
-    """Opens a new phone, not signed in."""
+    """Opens a new phone, not signed in. Another address makes it a different one."""
     monkeypatch.setattr(web, "load_wifi_info", lambda: {
         "ssid": "TestNet", "password": "example-password", "portal_url": "http://192.168.4.1", "eth_url": "http://192.168.88.2:8080", "ap_enabled": True})
     running = web.start_studio_server(studio, catalog(), auth, port=0, host="127.0.0.1")
-    yield lambda: Phone(running.server_port)
+    yield lambda *address: Phone(running.server_port, *address)
     running.shutdown()
     running.server_close()
 
@@ -119,9 +121,9 @@ def test_a_guest_can_play(guest, studio):
 
 
 def test_the_admin_can_set_everything_up(admin, studio, auth):
-    assert admin.post("/api/config", {"view_mode": "floor", "threshold": 32, "cam_exposure": "monitor", "playlist": ["soccer"]}).code == 200
-    assert (studio.view_mode, studio.threshold, studio.cam_exposure, studio.playlist) == ("floor", 32, "monitor", ("soccer",))
-    assert admin.post("/api/calibrate").code == 200 and studio.calib_request
+    assert admin.post("/api/config", {"view_mode": "floor", "threshold": 32, "playlist": ["soccer"]}).code == 200
+    assert (studio.view_mode, studio.threshold, studio.playlist) == ("floor", 32, ("soccer",))
+    assert admin.post("/api/calibrate").code == 200 and studio.calib_request == "all"
     assert admin.post("/api/manual_quad", {"points": "nothing"}).code == 400
     assert admin.post("/api/manual_quad", {"points": [[20, 20], [300, 20], [300, 220], [20, 220]]}).code == 200
     assert studio.homography is not None
@@ -197,3 +199,178 @@ def test_nothing_else_is_served(phone, path):
 @pytest.mark.parametrize("body", [b"", b"{", b"[1, 2]", b"\xff\xfe", b"null", b'{"volume": Infinity}'])
 def test_broken_requests_get_an_answer(guest, body):
     assert guest.post("/api/play", body).code in (200, 400)
+
+
+# -- taking turns -------------------------------------------------------------------------------
+@pytest.fixture()
+def other(phone):
+    return phone("127.0.0.2").sign_in(role="player")
+
+
+def test_nobody_else_can_touch_a_running_game(guest, other, studio):
+    assert guest.post("/api/play", {"scene": "soccer"}).code == 200
+    for meddling in ({"scene": "bowling"}, {"reset_scene": True}, {"clear_canvas": True}, {"paused": True}, {"volume": 0}, {"game_speed": 0.5}):
+        assert other.post("/api/play", meddling).code == 409
+    assert other.post("/api/turn", {"action": "stop"}).code == 409
+    assert studio.scene_id == "soccer" and not studio.reset_scene_req and not studio.clear_canvas_req and not studio.paused and studio.volume == 80
+    assert guest.post("/api/play", {"paused": True}).code == 200 and studio.paused
+
+
+def test_signing_in_again_gives_no_second_place_and_no_other_identity(phone, guest, other, studio):
+    guest.post("/api/play", {"scene": "soccer"})
+    assert other.get("/api/status").json["turn"]["place"] is None
+    for _ in range(3):
+        other.sign_in(role="player")
+        assert other.post("/api/turn", {"action": "ask"}).code == 200
+    assert other.get("/api/status").json["turn"] | {"place": 0, "waiting": 1} == other.get("/api/status").json["turn"]
+    # The window after joining and the browser of the same phone have different cookies.
+    assert phone().sign_in(role="player").post("/api/play", {"scene": "bowling"}).code == 200 and studio.scene_id == "bowling"
+    assert other.post("/api/turn", {"action": "leave"}).code == 200 and studio.turns.line == []
+
+
+def test_stop_leads_to_the_menu_and_frees_the_remote(guest, other, studio):
+    guest.post("/api/play", {"scene": "soccer"})
+    assert guest.post("/api/turn", {"action": "stop"}).code == 200 and studio.scene_id == "menu"
+    assert other.get("/api/status").json["turn"]["free"]
+    assert other.post("/api/play", {"scene": "bowling"}).code == 200
+    assert guest.post("/api/play", {"scene": "soccer"}).code == 409
+
+
+def test_the_admin_can_always_step_in(guest, other, admin, studio):
+    other.post("/api/play", {"scene": "soccer"})
+    assert admin.post("/api/config", {"volume": 30}).code == 200
+    assert other.get("/api/status").json["turn"]["yours"], "settings do not take the remote away"
+    assert admin.post("/api/config", {"scene": "bowling"}).code == 200 and studio.scene_id == "bowling"
+    turn = other.get("/api/status").json["turn"]
+    assert not turn["yours"] and turn["by"] == "host" and other.post("/api/play", {"scene": "soccer"}).code == 409
+    assert admin.post("/api/turn", {"action": "stop"}).code == 200 and studio.scene_id == "menu"
+
+
+def test_the_admin_decides_who_may_use_a_phone(guest, other, admin, studio):
+    guest.post("/api/play", {"scene": "soccer"})
+    admin.post("/api/config", {"phones": "everyone"})
+    assert other.post("/api/play", {"scene": "bowling"}).code == 200
+    admin.post("/api/config", {"phones": "host"})
+    assert other.post("/api/play", {"scene": "soccer"}).code == 403 and other.post("/api/turn", {"action": "stop"}).code == 403
+    other.post("/api/turn", {"action": "ask"})
+    assert studio.scene_id == "bowling" and studio.turns.line == []
+    assert guest.post("/api/play", {"phones": "everyone"}).code in (400, 403) and studio.phones == "host"
+
+
+def test_guests_open_no_setup_pictures(guest, admin, studio):
+    assert guest.post("/api/play", {"scene": "camera_check"}).code == 403 and studio.scene_id != "camera_check"
+    assert guest.post("/api/play", {"scene": "menu"}).code == 200
+    assert guest.post("/api/turn", {"action": "dance"}).code == 400 and guest.post("/api/turn").code == 400
+    assert admin.post("/api/config", {"scene": "camera_check"}).code == 200 and studio.scene_id == "camera_check"
+
+
+def test_one_phone_cannot_use_up_the_studio(phone, guest, other):
+    """It opens connections and keeps them. Everybody else still gets through."""
+    greedy = []
+    try:
+        for _ in range(web.CONNECTIONS + 10):
+            connection = http.client.HTTPConnection("127.0.0.1", guest.port, timeout=5)
+            connection.connect()
+            greedy.append(connection)
+        refused = 0
+        for connection in greedy[-5:]:
+            try:
+                connection.request("GET", "/api/auth/me")
+                connection.getresponse().read()
+            except (OSError, http.client.HTTPException):
+                refused += 1
+        assert refused == 5
+        assert other.get("/api/status").code == 200
+    finally:
+        for connection in greedy:
+            connection.close()
+
+
+def test_a_phone_that_asks_without_end_is_slowed_down(monkeypatch, guest, other):
+    naps = []
+    monkeypatch.setattr(web.time, "sleep", naps.append)
+    monkeypatch.setattr(web, "PER_SECOND", 0.001)
+    monkeypatch.setattr(web, "BURST", 20)
+    for _ in range(25):
+        guest.get("/api/status")
+    assert naps, "after the burst every answer takes its time"
+    count = len(naps)
+    other.get("/api/status")
+    assert len(naps) == count
+
+
+# -- light show ----------------------------------------------------------------------------------
+@pytest.fixture()
+def lights(studio, tmp_path):
+    """The studio while a light show is on, without a display."""
+    studio.apply({"mode": "lightshow"})
+    studio.library = Library(engine(), tmp_path / "lightshow.db")
+    studio.show = {"id": 1, "name": "Aurora Tunnel"}
+    return studio
+
+
+def test_only_the_admin_changes_between_games_and_light_show(guest, admin, studio):
+    assert guest.post("/api/play", {"mode": "lightshow"}).code == 400 and studio.mode == "games"
+    assert admin.post("/api/config", {"mode": "lightshow"}).code == 200 and studio.mode == "lightshow"
+    assert admin.post("/api/config", {"mode": "party"}).code == 400
+    assert guest.get("/api/status").json["mode"] == "lightshow" and guest.get("/api/status").json["show"] == {}
+
+
+def test_nobody_chooses_games_during_a_light_show(guest, admin, lights):
+    before = lights.scene_id
+    for phone, path in ((guest, "/api/play"), (admin, "/api/config")):
+        answer = phone.post(path, {"scene": "koi_pond"})
+        assert answer.code == 409 and "light show" in answer.json["error"]
+    assert guest.post("/api/turn", {"action": "ask"}).code == 409
+    assert lights.scene_id == before and lights.turns.report("127.0.0.1", 300)["waiting"] == 0
+
+
+def test_the_admin_leads_the_light_show(admin, lights):
+    listed = admin.get("/api/lights?q=beat").json
+    assert listed["count"] == 1 and listed["pictures"][0]["name"] == "Beat Rings"
+    number = listed["pictures"][0]["id"]
+    assert admin.get(f"/light/{number}.jpg").content[:2] == b"\xff\xd8"
+    for data, wish in (({"action": "next"}, "next"), ({"action": "back"}, "back"), ({"action": "show", "id": number}, number)):
+        assert admin.post("/api/lights", data).code == 200 and lights.show_wish == wish
+    assert admin.post("/api/lights", {"action": "like", "id": number, "on": True}).code == 200
+    assert [p["id"] for p in admin.get("/api/lights?pool=liked").json["pictures"]] == [number]
+    lights.show, lights.show_wish = {"id": number}, None
+    assert admin.post("/api/lights", {"action": "hide", "id": number, "on": True}).code == 200
+    assert lights.show_wish == "next" and number not in lights.library.ids("all")
+
+
+def test_the_admin_chooses_the_microphone(guest, admin, lights):
+    lights.show["microphones"] = [{"id": "plughw:CARD=Series,DEV=0", "name": "Stereo"}]
+    for device, code, after in (("plughw:CARD=Series,DEV=0", 200, "plughw:CARD=Series,DEV=0"), ("plughw:CARD=Gone,DEV=0", 404, "plughw:CARD=Series,DEV=0"),
+                                (None, 404, "plughw:CARD=Series,DEV=0"), ("", 200, "")):
+        assert admin.post("/api/lights", {"action": "microphone", "id": device}).code == code and lights.microphone == after
+    assert guest.post("/api/lights", {"action": "microphone", "id": ""}).code == 403
+
+
+def test_the_admin_fetches_the_large_collection(guest, admin, lights, monkeypatch):
+    begun = []
+    monkeypatch.setattr(lights.download, "start", lambda: not begun and not begun.append(True))
+    assert guest.post("/api/lights", {"action": "download"}).code == 403 and not begun
+    assert admin.post("/api/lights", {"action": "download"}).code == 200 and begun
+    assert admin.post("/api/lights", {"action": "download"}).code == 409, "once is enough"
+    assert "download" in admin.get("/api/status").json and "download" not in guest.get("/api/status").json
+
+
+@pytest.mark.parametrize("data, code", [
+    ({}, 404), ({"action": "show", "id": 999}, 404), ({"action": "show", "id": "1"}, 404), ({"action": "show", "id": True}, 404),
+    ({"action": "show", "id": 10 ** 30}, 404), ({"action": "like", "id": 1}, 400), ({"action": "like", "id": 1, "on": "yes"}, 400),
+    ({"action": "burn", "id": 1}, 400),
+])
+def test_wrong_wishes_for_the_light_show_are_refused(admin, lights, data, code):
+    assert admin.post("/api/lights", data).code == code and lights.show_wish is None
+
+
+def test_the_light_show_is_closed_to_guests_and_quiet_while_it_is_off(guest, admin, studio, lights):
+    assert guest.get("/api/lights").code == 403 and guest.post("/api/lights", {"action": "next"}).code == 403
+    for path in ("/api/lights?pool=stolen", "/api/lights?page=-1", "/api/lights?page=99999999999"):
+        assert admin.get(path).code == 400
+    for path in ("/light/../auth.json", "/light/x.jpg", "/light/999.jpg", "/light/99999999999999999999.jpg"):
+        assert admin.get(path).code == 404
+    studio.library = None
+    assert admin.get("/api/lights").code == 409 and admin.post("/api/lights", {"action": "next"}).code == 409
+    assert admin.get("/light/1.jpg").code == 404

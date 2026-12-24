@@ -51,6 +51,7 @@ _SIGNATURES = {
     "glGetUniformLocation": (_i, _u, C.c_char_p),
     "glUniform1i": (None, _i, _i), "glUniform1f": (None, _i, _f), "glUniform2f": (None, _i, _f, _f),
     "glUniform3f": (None, _i, _f, _f, _f), "glUniform4f": (None, _i, _f, _f, _f, _f),
+    "glUniform4fv": (None, _i, _i, _p), "glUniformMatrix4fv": (None, _i, _i, _b, _p), "glDeleteProgram": (None, _u),
     "glEnableVertexAttribArray": (None, _u), "glDisableVertexAttribArray": (None, _u),
     "glVertexAttribPointer": (None, _u, _i, _e, _b, _i, _p),
 }

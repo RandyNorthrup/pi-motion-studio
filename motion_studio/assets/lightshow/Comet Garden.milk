@@ -1,0 +1,35 @@
+[preset00]
+fDecay=0.982
+fGammaAdj=1.5
+zoom=0.996
+warp=1.1
+fWarpAnimSpeed=0.5
+fWarpScale=3.1
+bTexWrap=1
+nWaveMode=0
+fWaveAlpha=0.0
+bMotionVectorsOn=0
+shapecode_0_enabled=1
+shapecode_0_num_inst=3
+shapecode_0_sides=30
+shapecode_0_additive=1
+shapecode_0_rad=0.06
+shapecode_0_a=0.8
+shapecode_0_a2=0
+shapecode_0_border_a=0
+wavecode_0_enabled=1
+wavecode_0_samples=200
+wavecode_0_bUseDots=0
+wavecode_0_bAdditive=1
+wavecode_0_bDrawThick=0
+wavecode_0_scaling=1
+wavecode_0_smoothing=0.5
+per_frame_1=go = go + 0.012 + 0.012 * mid_att; q1 = go; q2 = bass_att; q3 = treb_att;
+per_frame_2=rot = 0.02; cx = 0.5 + 0.2 * sin(go * 0.3); cy = 0.5 + 0.2 * cos(go * 0.23);
+per_pixel_1=rot = rot * (1.2 - rad) + 0.02 * sin(rad * 12 - q1);
+shape_0_per_frame1=part = instance * 2.1;
+shape_0_per_frame2=x = 0.5 + 0.34 * sin(q1 * 1.1 + part); y = 0.5 + 0.36 * cos(q1 * 0.83 + part * 1.7);
+shape_0_per_frame3=rad = 0.03 + 0.035 * q2;
+shape_0_per_frame4=r = 0.55 + 0.45 * sin(q1 * 0.5 + part); g = 0.55 + 0.45 * sin(q1 * 0.5 + part + 2); b = 0.55 + 0.45 * sin(q1 * 0.5 + part + 4);
+wave_0_per_point1=a1 = sample * 6.2832 * 3; far = 0.42 * sample + 0.08 * value1 * q3;
+wave_0_per_point2=x = 0.5 + 0.75 * far * cos(a1 + q1); y = 0.5 + far * sin(a1 + q1); r = 0.3; g = 0.5 + 0.3 * sample; b = 1; a = 0.35 * (1 - sample);

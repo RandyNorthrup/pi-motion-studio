@@ -141,6 +141,7 @@ def test_corners_marked_by_hand_are_kept_for_each_surface(studio):
     assert np.allclose(studio.cam_quad, CORNERS)
     again = Studio(SCENES)
     assert np.allclose(again.homography, studio.homography)
+    assert studio.calib_request == "light", "the colors have to be measured as well"
     calibration.clear(studio, "wall")
     assert studio.homography is None and Studio(SCENES).homography is None
 
@@ -163,6 +164,81 @@ def test_a_dot_is_located_below_pixel_accuracy():
     assert calibration._dot_position(dark + 9, dark) is None
 
 
+class Wall:
+    """A display with odd colors on an uneven wall, and a camera that sees it at an angle. Stands in for renderer and vision."""
+
+    def __init__(self, studio, adapts=False, person=False):
+        self.studio, self.adapts, self.person, self.noise = studio, adapts, person, np.random.default_rng(5)
+        self.transform = cv2.getPerspectiveTransform(CORNERS, calibration.GRID_CORNERS)
+        self.shown, self.lens = np.zeros((720, 1280, 3), np.float32), 1.0
+        studio.latest_cam_ts, studio.active_cam_id = 1e9, studio.screen_cam_id
+
+    def draw_chart(self, colors):
+        self.shown = cv2.resize(colors, (1280, 720), interpolation=cv2.INTER_NEAREST).astype(np.float32)
+
+    def draw_calibration_frame(self, dot, _subtitle):
+        self.shown[:] = 20
+        if dot is not None:
+            cv2.circle(self.shown, dot, 52, (255, 255, 255), -1)
+
+    def pump_events(self, _studio):
+        pass
+
+    def view(self, _gfx, _studio, _settle, count=3):
+        light = (0.2 * self.shown[..., 0] + 0.5 * self.shown[..., 1] + 0.3 * self.shown[..., 2]) ** 2 / 255
+        grid_to_camera = np.linalg.inv(self.transform) @ np.diag([240 / 1280, 135 / 720, 1])
+        seen = cv2.warpPerspective(cv2.GaussianBlur(light, (9, 9), 0), grid_to_camera, (320, 240), flags=cv2.INTER_AREA)
+        seen *= 0.8 - 0.2 * np.sin(np.arange(320, dtype=np.float32) / 40)
+        time_, gain = self.studio.exposure
+        view = (30 + seen) * time_ / 333 * (1 + gain / 60)
+        if self.person:
+            view[80:200, 120:180] = 25 + 60 * self.noise.random()
+        if self.adapts:
+            view *= 110 / view.mean()
+        return np.clip(view + self.noise.normal(0, 0.8, view.shape), 0, 255).astype(np.float32)
+
+
+@pytest.fixture()
+def wall(studio, monkeypatch):
+    def build(**how):
+        made = Wall(studio, **how)
+        monkeypatch.setattr(calibration, "_view", made.view)
+        monkeypatch.setattr(calibration.time, "sleep", lambda _: None)
+        return made
+
+    return build
+
+
+def test_a_calibration_measures_place_and_colors(studio, wall):
+    assert calibration.run(wall(), studio)
+    assert np.abs(studio.cam_quad - CORNERS).max() < 2
+    assert studio.exposure == studio.light.exposure and studio.exposure in calibration.EXPOSURES
+    assert 0.5 * calibration.BRIGHTEST < 255 * studio.light.gain.max() < calibration.BRIGHTEST
+    red, gray = studio.light.table[4, 0, 0], studio.light.table[2, 2, 2]
+    assert red == pytest.approx(255 * 0.2 ** 2, abs=6) and gray == pytest.approx(255 * 0.25, abs=6), "as this display mixes them"
+    assert np.median(studio.light.doubt) < 2
+    # It is there again after a restart, and gone in the mirror, where a fixed exposure would only disturb.
+    again = Studio(SCENES)
+    assert np.allclose(again.light.gain, studio.light.gain, atol=1e-3) and again.exposure == studio.exposure
+    studio.apply({"view_mode": "mirror"})
+    assert studio.light is None and studio.exposure is None
+
+
+@pytest.mark.parametrize("trouble", ["adapts", "person"])
+def test_charts_that_contradict_each_other_are_not_used(studio, wall, trouble):
+    studio.homography, studio.cam_quad = cv2.getPerspectiveTransform(CORNERS, calibration.GRID_CORNERS).astype(np.float32), CORNERS
+    assert calibration.run(wall(**{trouble: True}), studio, light_only=True)
+    assert studio.homography is not None and studio.light is None and studio.exposure is None and "less exact" in studio.toast[0]
+
+
+def test_a_damaged_or_old_calibration_counts_as_none(studio):
+    calibration.apply_corners(studio, CORNERS.tolist())
+    records = config.load()["calibrations"]
+    for light in ("nonsense", "AAAA", None):
+        config.update(calibrations={"wall": records["wall"] | {"light": light}} if light else {"wall": {k: v for k, v in records["wall"].items() if k != "light"}})
+        assert Studio(SCENES).homography is None
+
+
 def test_time_steps_are_even_and_add_up():
     pace = app.Pace()
     passed = [0.0167, 0.0167, 0.021, 0.0125] * 60
@@ -170,3 +246,76 @@ def test_time_steps_are_even_and_add_up():
     assert max(steps) - min(steps) < 0.002
     assert sum(steps) == pytest.approx(sum(passed), abs=0.01)
     assert pace.step(3.0) <= 0.05
+
+
+# -- several cameras ---------------------------------------------------------------------
+def plug(monkeypatch, *names):
+    """These cameras are plugged in from now on."""
+    from motion_studio import studio as module
+    monkeypatch.setattr(module, "discover_cameras", lambda: [{"id": name, "dev": f"/dev/{name}", "port": "", "label": name.title()} for name in names])
+
+
+def jobs(studio):
+    return studio.screen_cam_id, studio.player_cam_id
+
+
+def test_cameras_get_their_jobs_and_come_and_go(studio, monkeypatch):
+    assert jobs(studio) == ("", "")
+    plug(monkeypatch, "wide")
+    studio.look_for_cameras()
+    assert jobs(studio) == ("wide", "wide") and studio.toast[0] == "New camera: Wide"
+    plug(monkeypatch, "small", "wide")
+    studio.look_for_cameras()
+    assert set(jobs(studio)) == {"small", "wide"}
+    studio.assign_cameras(screen="wide")
+    assert jobs(studio) == ("wide", "small") == jobs(Studio(SCENES))
+    studio.assign_cameras(player="wide")
+    assert jobs(studio) == ("small", "wide"), "they swap"
+    studio.assign_cameras(screen="unknown")
+    assert jobs(studio) == ("small", "wide")
+    # The one that looks at the players does not see the picture, so it is no substitute.
+    plug(monkeypatch, "wide")
+    studio.look_for_cameras()
+    assert jobs(studio) == ("small", "wide")
+    plug(monkeypatch, "small", "wide")
+    studio.look_for_cameras()
+    assert jobs(studio) == ("small", "wide")
+
+
+def test_a_calibration_belongs_to_its_camera(studio, monkeypatch):
+    plug(monkeypatch, "wide", "small")
+    studio.look_for_cameras()
+    studio.assign_cameras(screen="wide")
+    assert calibration.apply_corners(studio, CORNERS.tolist())
+    studio.assign_cameras(screen="small")
+    assert studio.homography is None and studio.calib_status == calibration.MISSING
+    studio.assign_cameras(screen="wide")
+    assert studio.homography is not None
+    # The same camera in another socket has a new address, but it still sees the same.
+    plug(monkeypatch, "wide-elsewhere")
+    studio.look_for_cameras()
+    assert studio.screen_cam_id == "wide-elsewhere" and studio.homography is not None
+
+
+def test_calibration_finds_the_camera_that_sees_the_picture(studio, monkeypatch):
+    plug(monkeypatch, "players", "picture", "door")
+    studio.look_for_cameras()
+    studio.assign_cameras(screen="players")
+    asked = []
+
+    def measure(_gfx, state, others):
+        asked.append(state.screen_cam_id)
+        result = calibration.solve(camera_view(calibration.GRID_POINTS), calibration.GRID_POINTS) if state.screen_cam_id == "picture" else None
+        return result, f"{state.screen_cam_id} sees nothing", {"players": 0, "door": 4}.get(state.screen_cam_id, 9)
+
+    monkeypatch.setattr(calibration, "_measure", measure)
+    monkeypatch.setattr(calibration, "_measure_light", lambda *_: None)
+    monkeypatch.setattr(calibration.time, "sleep", lambda _: None)
+    assert calibration.run(None, studio)
+    assert asked == ["players", "picture"] and jobs(studio) == ("picture", "players") and studio.homography is not None
+    calibration.clear(studio, "wall")
+    plug(monkeypatch, "players", "door")
+    studio.look_for_cameras()
+    studio.assign_cameras(screen="players")
+    assert not calibration.run(None, studio) and studio.calib_status == "door sees nothing", "the best view is what helps to aim"
+    assert studio.screen_cam_id == "players" and not studio.calibrating

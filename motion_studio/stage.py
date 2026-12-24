@@ -49,6 +49,9 @@ class Room:
     absent: float = 0.0   # seconds since the last person left
     problem: str = ""     # why tracking cannot work, for the operator
     news: bool = True     # whether the field changed since the last frame. The camera is slower than the display
+    touch: bool = True    # whether games are chosen on the picture itself
+    code: bool = False    # whether the menu shows how to join with a phone
+    invited: int | None = None  # the animal of the phone that has its turn and should choose a game
 
     def advance(self, dt):
         if self.field.coverage > 0.0015:

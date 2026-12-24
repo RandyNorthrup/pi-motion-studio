@@ -1,7 +1,10 @@
 """The controls: a captive portal, a small API with two roles, and the camera preview."""
 
+from collections import Counter
+from functools import cache
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 import logging
 from pathlib import Path
@@ -10,12 +13,16 @@ import threading
 import time
 from urllib.parse import parse_qs, urlparse
 
+from PIL import Image
+
 from .. import calibration, config
 from ..auth import SESSION_COOKIE, SESSION_TTL_SEC, load_wifi_info
+from ..lightshow.library import POOLS
 from ..overlays import portal_address
 from ..qr_util import build_wifi_qr_payload, make_qr_png
+from ..scenes import SCENES
 from ..studio import SETTINGS
-from ..vision import discover_cameras
+from ..turns import ANIMALS
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +49,19 @@ PORTAL_IN_USE = 20.0    # seconds since the last request of an open portal page
 OWN_HOSTS = re.compile(r"localhost|motionstudio(\.local)?|pi\d?(\.local)?|raspberrypi(\.local)?|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+"
                        r"|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+")
 LARGEST_BODY = 65536
+# What one phone may ask for, so that nobody can slow down the studio for the others. A page needs far less.
+CONNECTIONS = 24        # at the same time
+BURST, PER_SECOND = 200, 20
 GUEST, ADMIN = ("player", "admin"), ("admin",)
+
+
+@cache
+def faces():
+    """The animals that stand for the phones, small enough for a phone."""
+    picture = BytesIO()
+    with Image.open(ASSETS_DIR / "sheets" / "animals.png") as sheet:
+        sheet.resize((512, 384), Image.Resampling.LANCZOS).save(picture, "PNG")
+    return picture.getvalue()
 
 
 def next_preview(studio, after, timeout=0.65):
@@ -64,6 +83,7 @@ class Handler(BaseHTTPRequestHandler):
     studio = auth = vision = None
     catalog, categories, thumbs = (), {}, {}
     seen = {}  # address of a phone -> when its portal page last asked for something
+    role = None  # of whoever asks, once ``allowed`` has checked it
     protocol_version = "HTTP/1.1"
     timeout = 30
 
@@ -107,6 +127,7 @@ class Handler(BaseHTTPRequestHandler):
         elif change and not self.auth.verify_csrf(session, self.headers.get("X-CSRF-Token", "")):
             self.refuse(403, "This page is out of date. Please reload it.")
         else:
+            self.role = session["role"]
             return session
         return None
 
@@ -140,6 +161,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- methods ----------------------------------------------------------------------
     def do_GET(self):
+        self.server.brake(self.client)
         url = urlparse(self.path)
         if self.captive(url.path):
             return
@@ -148,12 +170,21 @@ class Handler(BaseHTTPRequestHandler):
             if url.path != "/font.ttf":
                 self.seen[self.client] = time.monotonic()
             self.send(page[0].read_bytes(), page[1], cache="max-age=604800" if url.path == "/font.ttf" else "no-cache")
+        elif url.path == "/animals.png":
+            self.send(faces(), "image/png", cache="max-age=86400")
         elif url.path.startswith("/thumb/"):
             card = self.thumbs.get(url.path[7:])
             if card is None:
                 self.refuse(404, "No such picture")
             else:
                 self.send(card.read_bytes(), "image/jpeg", cache="max-age=86400")
+        elif url.path.startswith("/light/"):
+            library, number = self.studio.library, url.path[7:].removesuffix(".jpg")
+            picture = library.thumb(int(number)) if library is not None and number.isdecimal() and len(number) < 10 else None
+            if picture is None:
+                self.refuse(404, "No such picture")
+            else:
+                self.send(picture, "image/jpeg", cache="max-age=3600")
         elif url.path in self.GET:
             self.GET[url.path](self, parse_qs(url.query))
         else:
@@ -162,6 +193,7 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self):
+        self.server.brake(self.client)
         path = urlparse(self.path).path
         data = self.body()
         if path not in self.POST:
@@ -180,16 +212,18 @@ class Handler(BaseHTTPRequestHandler):
         })
 
     def get_catalog(self, _query):
-        self.json({"categories": self.categories, "scenes": self.catalog})
+        self.json({"categories": self.categories, "scenes": self.catalog, "animals": ANIMALS})
 
     def get_status(self, _query):
         session = self.session()
         self.seen[self.client] = time.monotonic()
-        self.json(self.studio.status(admin=bool(session) and session["role"] == "admin"))
+        if session:
+            self.studio.turns.hear(self.client)
+        self.json(self.studio.status(admin=bool(session) and session["role"] == "admin", phone=self.client))
 
     def get_cameras(self, _query):
         if self.allowed(ADMIN):
-            self.studio.detected_cameras = discover_cameras()
+            self.studio.look_for_cameras()
             self.json({"cameras": self.studio.detected_cameras, "screen_cam_id": self.studio.screen_cam_id, "player_cam_id": self.studio.player_cam_id})
 
     def get_snapshot(self, query):
@@ -220,6 +254,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_address_code(self, _query):
         self._code(portal_address(load_wifi_info()))
+
+    def get_lights(self, query):
+        """One page of the pictures for the light show."""
+        if not self.allowed(ADMIN):
+            return
+        library, page, pool = self.studio.library, query.get("page", ["0"])[0], query.get("pool", ["all"])[0]
+        if library is None:
+            self.refuse(409, "The light show is not on")
+        elif pool not in POOLS or not page.isdecimal() or len(page) > 6:
+            self.refuse(400, "Unknown list")
+        else:
+            pictures, count = library.search(query.get("q", [""])[0][:80], pool, int(page))
+            self.json({"pictures": pictures, "count": count})
 
     def get_preview(self, _query):
         if self.allowed(ADMIN):
@@ -270,8 +317,28 @@ class Handler(BaseHTTPRequestHandler):
     def post_logout(self, _data):
         self.json({"ok": True}, headers=[("Set-Cookie", f"{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")])
 
+    def _may_play(self):
+        """Take the turn if this phone may have it. Otherwise the refusal has been sent."""
+        rule, host = self.studio.phones, self.role == "admin"
+        if self.studio.mode != "games":
+            self.refuse(409, "A light show is on right now")
+            return False
+        if rule == "host" and not host:
+            self.refuse(403, "Games are chosen on the picture here")
+        elif self.studio.turns.take(self.client, host=host, shared=rule == "everyone"):
+            return True
+        else:
+            self.refuse(409, "Somebody else is playing. You can be next!")
+        return False
+
     def _change(self, data, guest):
         studio = self.studio
+        scene = SCENES.get(data.get("scene")) if isinstance(data.get("scene"), str) else None
+        if guest and scene is not None and scene.category == "setup" and scene.id != "menu":
+            self.refuse(403, "Only the admin may do this")
+            return
+        if (self.role != "admin" or scene is not None or data.get("reset_scene") is True) and not self._may_play():
+            return
         refused = studio.apply({k: v for k, v in data.items() if k in SETTINGS}, guest=guest)
         if "scene" in data and not studio.open_scene(data["scene"]):
             refused["scene"] = "is unknown"
@@ -287,6 +354,57 @@ class Handler(BaseHTTPRequestHandler):
     def post_play(self, data):
         self._change(data, guest=True)
 
+    def post_turn(self, data):
+        """Get in line for the remote, keep it, or hand it on."""
+        studio, turns, action = self.studio, self.studio.turns, data.get("action")
+        if action not in ("ask", "leave", "stay", "stop"):
+            self.refuse(400, "Unknown action")
+            return
+        if action == "ask" and studio.mode != "games":
+            self.refuse(409, "A light show is on right now")
+            return
+        if action == "stop":
+            if not self._may_play():
+                return
+            studio.open_scene("menu")
+            turns.stop()
+        elif action == "ask" and studio.phones == "turns":
+            turns.ask(self.client)
+        elif action != "ask":
+            (turns.leave if action == "leave" else turns.stay)(self.client)
+        self.json({"ok": True})
+
+    def post_lights(self, data):
+        """What the admin wants from the light show, and thinks of its pictures."""
+        studio, library, action, number = self.studio, self.studio.library, data.get("action"), data.get("id")
+        if library is None:
+            self.refuse(409, "The light show is not on")
+            return
+        if action in ("next", "back"):
+            studio.show_wish = action
+        elif action == "microphone":
+            if data.get("id") not in ("", *(sound["id"] for sound in studio.show.get("microphones", ()))):
+                self.refuse(404, "No such microphone")
+                return
+            studio.choose_microphone(data["id"])
+        elif action == "download":
+            if not studio.download.start():
+                self.refuse(409, "The visuals are already on their way")
+                return
+        elif type(number) is not int or not 0 < number < 1e9 or library.opinion(number) is None:
+            self.refuse(404, "No such picture")
+            return
+        elif action == "show":
+            studio.show_wish = number
+        elif action in ("like", "hide") and isinstance(data.get("on"), bool):
+            library.judge(number, **{"liked" if action == "like" else "hidden": data["on"]})
+            if action == "hide" and data["on"] and studio.show.get("id") == number:
+                studio.show_wish = "next"
+        else:
+            self.refuse(400, "Unknown action")
+            return
+        self.json({"ok": True})
+
     def post_config(self, data):
         self._change(data, guest=False)
 
@@ -299,7 +417,7 @@ class Handler(BaseHTTPRequestHandler):
             self.refuse(400, "Not a time")
 
     def post_calibrate(self, _data):
-        self.studio.calib_request = True
+        self.studio.calib_request = "all"
         self.json({"ok": True})
 
     def post_corners(self, data):
@@ -319,7 +437,7 @@ class Handler(BaseHTTPRequestHandler):
         self.json({"ok": True})
 
     def post_cameras(self, data):
-        self.studio.assign_cameras(data.get("screen_cam_id"), data.get("player_cam_id"), swap=data.get("swap") is True)
+        self.studio.assign_cameras(data.get("screen_cam_id"), data.get("player_cam_id"))
         self.studio.set_toast("Cameras changed")
         self.json({"ok": True})
 
@@ -345,10 +463,12 @@ class Handler(BaseHTTPRequestHandler):
         "/api/auth/me": get_me, "/api/catalog": get_catalog, "/api/status": get_status, "/api/admin/cameras": get_cameras,
         "/api/admin/camera_snap.jpg": get_snapshot, "/api/admin/wifi": get_wifi, "/api/qr/wifi.png": get_wifi_code,
         "/api/qr/url.png": get_address_code, "/preview.jpg": get_preview, "/stream.mjpg": get_stream,
+        "/api/lights": get_lights,
     }
     # Who may post what. None: before signing in.
     POST = {
         "/api/auth/login": (post_login, None), "/api/auth/logout": (post_logout, None), "/api/play": (post_play, GUEST),
+        "/api/turn": (post_turn, GUEST), "/api/lights": (post_lights, ADMIN),
         "/api/config": (post_config, ADMIN), "/api/admin/clock": (post_clock, ADMIN), "/api/calibrate": (post_calibrate, ADMIN),
         "/api/manual_quad": (post_corners, ADMIN), "/api/clear_calib": (post_clear_calibration, ADMIN),
         "/api/admin/cameras": (post_cameras, ADMIN), "/api/admin/wizard_complete": (post_setup_done, ADMIN),
@@ -359,6 +479,34 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
+
+    def __init__(self, *arguments):
+        super().__init__(*arguments)
+        self._open, self._asked, self._counting = Counter(), {}, threading.Lock()
+
+    def verify_request(self, _request, client_address):
+        with self._counting:
+            free = self._open[client_address[0]] < CONNECTIONS
+            self._open[client_address[0]] += free
+        return free
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            with self._counting:
+                self._open[client_address[0]] -= 1
+                self._open += Counter()  # drops the zeros
+
+    def brake(self, client):
+        """Answer a phone that asks without end only once a second on each of its connections."""
+        with self._counting:
+            now = time.monotonic()
+            left, last = self._asked.get(client, (BURST, now))
+            left = min(BURST, left + (now - last) * PER_SECOND) - 1
+            self._asked[client] = max(0, left), now
+        if left < 0:
+            time.sleep(1.0)
 
     def handle_error(self, _request, client_address):
         log.debug("request from %s ended early", client_address, exc_info=True)

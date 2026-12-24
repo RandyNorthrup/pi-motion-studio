@@ -71,10 +71,29 @@ details[open] summary::before { content: "–"; }
 .error { color: #ffb3a6; }
 .error:empty { display: none; }
 
+.turn { display: grid; grid-template-columns: min(34%, 170px) 1fr; gap: 16px; align-items: center; background: var(--plate); border: 3px solid var(--gold); border-radius: 26px; padding: 14px; margin-bottom: 16px; }
+.turn img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 16px; background: var(--deep); }
+.animal { display: block; width: 100%; max-width: 150px; aspect-ratio: 1; margin: 0 auto; border-radius: 50%; background: var(--gold) url(/animals.png) 0 0 / 400% 300%; border: 5px solid var(--gold); }
+.turn.yours .animal { background-color: #fff; border-color: #fff; }
+.turn.yours { background: var(--gold); color: #3a2400; }
+.turn.yours p { color: #5a3a00; }
+.turn.yours .big { background: #3a2400; color: #fff; }
+.closed { display: none; }
+.pick { font-size: 2.2rem; text-align: center; padding-top: 2px; }
+.back { font-size: 1.15rem; min-height: 56px; padding: 8px 24px 8px 14px; margin-bottom: 14px; background: #fff; color: var(--night); font-weight: 600; }
+.stop { background: #8c2f3c; min-height: 52px; }
+.center { text-align: center; }
+.huge { min-height: 72px; font-size: 1.35rem; }
 .now { display: grid; background: var(--plate); border-radius: 28px; overflow: hidden; }
 .now img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--deep); }
 .now-text { padding: 18px 20px 14px; display: grid; gap: 8px; align-content: center; }
 .now h2 { font-size: 2.1rem; }
+.mode { max-width: 420px; margin: 0 auto 16px; }
+.mode button { min-height: 52px; font-size: 1.1rem; }
+.spaced { margin-top: 16px; }
+.now-text [aria-pressed=true] { background: var(--gold); color: #3a2400; }
+.meter { height: 14px; border-radius: 99px; background: var(--deep); overflow: hidden; }
+.meter i { display: block; height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, var(--blue), var(--green), var(--gold)); transition: width .3s; }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding: 18px 0 14px; scrollbar-width: none; }
 .chips button { flex: none; min-height: 44px; }
 .chips [aria-pressed=true] { background: #fff; color: var(--night); font-weight: 600; }
@@ -83,6 +102,7 @@ details[open] summary::before { content: "–"; }
 .scene img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--deep); }
 .scene b { display: block; padding: 9px 12px 0; font-size: 1.06rem; line-height: 1.15; }
 .scene small { display: block; padding: 2px 12px 10px; color: var(--soft); font-size: .86rem; }
+.scene.wish { outline: 4px dashed #fff; outline-offset: -1px; }
 .scene[aria-pressed=true] { outline: 4px solid var(--gold); outline-offset: -1px; }
 .scene .mark { position: absolute; top: 8px; right: 8px; width: 30px; height: 30px; border-radius: 50%; background: var(--gold); color: #3a2400; display: grid; place-items: center; }
 .scene[aria-pressed=false] .mark { display: none; }
@@ -90,6 +110,11 @@ details[open] summary::before { content: "–"; }
 .scenes.small b { font-size: .88rem; padding: 6px 9px 0; }
 .scenes.small small { font-size: .76rem; padding: 1px 9px 7px; }
 .scenes.small .scene[aria-pressed=false] { opacity: .5; }
+.lights .scene { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; background: var(--deep); }
+.scenes.lights .scene[aria-pressed=false] { opacity: 1; }
+.lights .scene b { font: 600 .8rem/1.25 system-ui, sans-serif; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; margin-bottom: 7px; }
+.lights .scene small:empty { display: none; }
+#light-name { font-size: 1.45rem; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .view { position: relative; }
 .view img, .view canvas { display: block; width: 100%; border-radius: 16px; }
 .view img { background: var(--deep); aspect-ratio: 320 / 420; }
@@ -106,8 +131,10 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; }
 dt { color: var(--soft); }
 .mini { position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(560px, calc(100% - 24px)); display: flex; align-items: center; gap: 12px; background: #fff; color: var(--night); border-radius: 20px; padding: 8px; box-shadow: 0 10px 30px rgb(0 0 0 / .45); }
 .mini img { width: 78px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 13px; }
-.mini b { flex: 1; font-size: 1.15rem; }
-.mini button { background: var(--gold); }
+.mini .open { flex: 1; justify-content: flex-start; gap: 12px; padding: 0; background: none; box-shadow: none; border-radius: 13px; text-align: left; }
+.mini b { display: block; font-size: 1.15rem; line-height: 1.15; }
+.mini small { color: #5c4d8f; }
+.mini .round { background: var(--gold); }
 dialog { width: min(560px, calc(100% - 24px)); max-height: calc(100% - 24px); margin: auto; border: 0; border-radius: 28px; padding: 24px; background: var(--plate); color: inherit; }
 dialog::backdrop { background: rgb(10 5 30 / .7); }
 .close { position: absolute; top: 14px; right: 14px; font-size: 1.6rem; z-index: 1; }

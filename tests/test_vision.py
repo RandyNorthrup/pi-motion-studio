@@ -10,7 +10,7 @@ import pytest
 
 from motion_studio import vision_worker
 from motion_studio.engine.field import SHARED, Field
-from motion_studio.engine.projection import ProjectionModel
+from motion_studio.engine.projection import Light, ProjectionModel, plain_table
 from motion_studio.simulation import SimulatedVision
 from motion_studio.vision import GRID_H, GRID_W, MotionBlob, VisionEngine
 from motion_studio.web.server import next_preview
@@ -20,34 +20,41 @@ RATE = 30
 
 # -- the projection model ------------------------------------------------------------
 class Stage:
-    """A lively picture on a floor, and a camera that sees it a little later."""
+    """A lively, colorful picture on a floor with a pattern, and a camera that sees it a little later."""
 
-    DELAY, AMBIENT, GAIN = 0.09, 34.0, 0.55
+    DELAY = 0.09
+    # This projector shows blue brighter than it should, and all colors together less than the sum.
+    TABLE = 255 * (plain_table() / 255 * 0.7 + np.linspace(0, 0.5, 5)[None, None, :] * (1 - plain_table() / 255)) / 0.7
 
-    def __init__(self, sees_the_picture=True):
-        self.model, self.time, self.sees = ProjectionModel(), 0.0, sees_the_picture
-        self.noise = np.random.default_rng(7)
+    def __init__(self, sees_the_picture=True, room=34.0):
+        yy, xx = np.mgrid[:90, :160].astype(np.float32)
+        self.gain, self.room, self.lamp = 0.5 - 0.15 * np.hypot(xx - 80, yy - 45) / 92, room + 8 * np.sin(xx / 7), 0.0
+        self.model = ProjectionModel(Light(self.TABLE.astype(np.float32), self.gain, np.zeros_like(self.gain), (333, 0)))
+        self.eye = ProjectionModel(self.model.light)
+        self.time, self.sees, self.noise = 0.0, sees_the_picture, np.random.default_rng(7)
 
     @staticmethod
     def picture(seconds):
-        image = np.full((90, 160), 70, np.uint8)
-        for i in range(5):
+        image = np.full((90, 160, 3), (30, 70, 110), np.uint8)
+        for i, color in enumerate(((255, 60, 40), (40, 230, 60), (250, 240, 40), (60, 60, 255), (255, 255, 255))):
             x, y = 80 + 62 * np.sin(seconds * (1.1 + 0.3 * i) + i * 2), 45 + 32 * np.cos(seconds * (0.9 + 0.25 * i) + i)
-            cv2.circle(image, (int(x), int(y)), 11, 120 + 30 * i, -1)
+            cv2.circle(image, (int(x), int(y)), 11, color, -1)
         return image
 
-    def run(self, seconds, person=None):
-        """Mask of the last frame."""
-        for _ in range(round(seconds * RATE)):
-            self.time += 1 / RATE
+    def step(self, person=None, brightness=22, told=True):
+        self.time += 1 / RATE
+        if told:
             self.model.add_scene(self.time, self.picture(self.time))
-            shown = self.picture(self.time - self.DELAY if self.sees else self.time * 0.7 + 50)
-            view = self.AMBIENT + self.GAIN * shown + self.noise.normal(0, 1.2, shown.shape)
-            if person is not None:
-                yy, xx = np.mgrid[:90, :160]
-                view[np.hypot(xx - person[0], yy - person[1]) < 9] = 22
-            mask = self.model.update(self.time, np.clip(view, 0, 255).astype(np.uint8), 1 / RATE)
-        return mask
+        self.eye.add_scene(self.time, self.picture(self.time - self.DELAY if self.sees else self.time * 0.7 + 50))
+        view = self.room + self.lamp + self.gain * self.eye.scenes[-1][1] + self.noise.normal(0, 1.2, self.gain.shape)
+        if person is not None:
+            yy, xx = np.mgrid[:90, :160]
+            view[np.hypot(xx - person[0], yy - person[1]) < 9] = brightness
+        return self.model.update(self.time, np.clip(view, 0, 255).astype(np.uint8), 1 / RATE)
+
+    def run(self, seconds, **how):
+        """Mask of the last frame."""
+        return [self.step(**how) for _ in range(round(seconds * RATE))][-1]
 
 
 def test_the_moving_picture_is_not_a_person_but_a_person_is():
@@ -62,6 +69,41 @@ def test_the_moving_picture_is_not_a_person_but_a_person_is():
     # A person who stands still for a while stays visible, and leaves no ghost.
     assert np.count_nonzero(stage.run(5, person=(60, 50))) > 100
     assert np.count_nonzero(stage.run(1.5)) < 40
+
+
+def test_whoever_was_there_from_the_start_leaves_no_ghost():
+    stage = Stage()
+    stage.run(4, person=(100, 40))
+    left = [np.count_nonzero(stage.step()) for _ in range(2 * RATE)]
+    assert max(left[:5]) > 40, "their place looks like a person at first"
+    assert max(left[RATE:]) < 40
+
+
+def test_lamps_do_not_touch_anything():
+    stage = Stage()
+    stage.run(4)
+    stage.lamp = 25
+    assert np.count_nonzero(stage.run(0.2)) < 40
+    assert np.count_nonzero(stage.run(0.3, person=(60, 50))) > 100
+
+
+def test_sunshine_that_blinds_the_camera_is_not_a_person():
+    stage = Stage(room=140)
+    stage.run(4)
+    stage.lamp = 60  # white patches would now be brighter than the camera can tell
+    assert np.count_nonzero(stage.run(1)) < 40
+    assert stage.model.aligned
+    stage.lamp = 200
+    stage.run(4)
+    assert not stage.model.aligned, "it needs a new calibration"
+
+
+def test_nobody_is_guessed_while_the_display_is_unknown():
+    stage = Stage()
+    stage.run(4)
+    assert np.count_nonzero(stage.run(1, told=False, person=(60, 50))) == 0
+    stage.run(0.5)
+    assert np.count_nonzero(stage.run(0.3, person=(60, 50))) > 100
 
 
 def test_a_camera_that_looks_elsewhere_is_noticed():
@@ -80,13 +122,13 @@ def test_moving_target_static_hold_and_release():
     for x in [32, 48, 64, 80] + [80] * 10:
         frame = bg.copy()
         cv2.circle(frame, (x, 45), 9, 12, -1)
-        mask = engine._motion_mask(frame, 30, True, True, 1 / 30)
+        mask = engine._motion_mask(frame, 30, True, 1 / 30)
         hits = engine._candidates(mask, None, 18)
         assert len(hits) == 1
         moments = cv2.moments(hits[0][0])
         assert abs(moments["m10"] / moments["m00"] - x) <= 1
-    assert not engine._motion_mask(bg, 30, True, True, 1 / 30).any()
-    assert not engine._motion_mask(np.zeros_like(bg), 30, True, True, 1 / 30).any()
+    assert not engine._motion_mask(bg, 30, True, 1 / 30).any()
+    assert not engine._motion_mask(np.zeros_like(bg), 30, True, 1 / 30).any()
 
 
 def test_animation_does_not_leave_a_contact_when_its_mask_expires():
@@ -99,23 +141,21 @@ def test_animation_does_not_leave_a_contact_when_its_mask_expires():
     frame = bg.copy()
     frame[29:63, 46:84] = 10
     for _ in range(7):
-        mask = engine._motion_mask(frame, 30, True, True, 0.04, graphics)
+        mask = engine._motion_mask(frame, 30, True, 0.04, graphics)
         assert not engine._candidates(mask, graphics, 18)
-    assert not engine._motion_mask(frame, 30, True, True, 0.04).any()
+    assert not engine._motion_mask(frame, 30, True, 0.04).any()
     # A hand entering from outside the animation remains visible.
     frame[41:51, 19:53] = 8
-    mask = engine._motion_mask(frame, 30, True, True, 0.04, graphics)
+    mask = engine._motion_mask(frame, 30, True, 0.04, graphics)
     assert len(engine._candidates(mask, graphics, 18)) == 1
 
 
-def test_grid_mapping_and_floor_rotation():
+def test_grid_mapping():
     engine = VisionEngine(None)
     img = np.arange(320 * 240, dtype=np.uint8).reshape(240, 320)
     matrix = np.eye(3, dtype=np.float32)
-    assert np.array_equal(engine._warp(img, matrix, False), img[:GRID_H, :GRID_W])
-    reduced = engine._warp(img, matrix, False, 160, 90)
-    assert reduced[20, 60] == img[30, 90]
-    assert np.array_equal(engine._warp(img, matrix, True, 160, 90), reduced[::-1, ::-1])
+    assert np.array_equal(engine._warp(img, matrix), img[:GRID_H, :GRID_W])
+    assert engine._warp(img, matrix, 160, 90)[20, 60] == img[30, 90]
 
 
 def test_single_contact_cannot_confirm_two_candidates():
@@ -166,7 +206,7 @@ def test_scene_copies_arrive_once_and_in_order(studio):
     worker = vision_worker._WorkerState(bridge._shared, None)
     for level in (10, 20, 30):
         bridge.show_scene(level / 10, np.full((90, 160, 4), level, np.uint8))
-    assert [(stamp, int(luma[0, 0])) for stamp, luma in worker.take_scenes()] == [(1.0, 10), (2.0, 20), (3.0, 30)]
+    assert [(stamp, rgb[0, 0].tolist()) for stamp, rgb in worker.take_scenes()] == [(1.0, [10] * 3), (2.0, [20] * 3), (3.0, [30] * 3)]
     assert not list(worker.take_scenes())
 
 
@@ -179,9 +219,9 @@ class FakeEngine(threading.Thread):
 
     def run(self):
         while self.state.running:
-            for stamp, luma in self.state.take_scenes():
+            for stamp, rgb in self.state.take_scenes():
                 with self.state.lock:
-                    self.state.latest_mask, self.state.last_tracking_ts, self.state.tracked_scene = luma, stamp, self.state.scene_id
+                    self.state.latest_mask, self.state.last_tracking_ts, self.state.tracked_scene = rgb[..., 0], stamp, self.state.scene_id
             time.sleep(0.005)
 
     def capture_camera_jpeg(self, cam_id):

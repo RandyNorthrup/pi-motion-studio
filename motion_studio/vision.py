@@ -29,6 +29,7 @@ SCALE_X = SCREEN_W / GRID_W
 SCALE_Y = SCREEN_H / GRID_H
 
 MAX_CONTACTS = 24          # a floor holds a whole group, not one pair of hands
+WHITE_BALANCE = 4600       # Kelvin, while the exposure is fixed. Any value will do as long as it stays the same.
 
 @dataclass
 class MotionBlob:
@@ -114,11 +115,15 @@ def _resolve_device_target(cam_id: str | int | None):
     for cam in discover_cameras():
         if cam_id == cam["id"] or cam_id == cam["dev"]:
             return cam["dev"]
-    return 0
+    return None  # unplugged. Another camera must not take its place unnoticed.
 
 
-def apply_camera_tuning(dev_path: str, exposure_mode: str = "auto"):
-    """Lock C920 framerate & disable autofocus hunting via separate V4L2 calls (eliminates ghosts!)."""
+def apply_camera_tuning(dev_path: str, exposure: tuple | None = None):
+    """Lock C920 framerate & disable autofocus hunting via separate V4L2 calls (eliminates ghosts!).
+
+    ``exposure`` is a pair of exposure time (in units of 0.1 ms) and gain, or None for automatic. A camera that
+    adapts to each scene by itself makes everything look as if it moved.
+    """
     # Strictly sanitize V4L2 device node to /dev/video<N> from parsed integer index
     m = re.fullmatch(r"/dev/video(\d{1,2})", str(dev_path))
     if not m:
@@ -131,18 +136,14 @@ def apply_camera_tuning(dev_path: str, exposure_mode: str = "auto"):
         ["v4l2-ctl", "-d", safe_dev, "-c", "focus_automatic_continuous=0"],
         ["v4l2-ctl", "-d", safe_dev, "-c", "focus_absolute=0"],
     ]
-    if exposure_mode == "monitor":
-        # Anti-glare manual exposure for cameras aimed at bright LCD monitors / projectors (locked 30 FPS)
-        cmds.extend([
-            ["v4l2-ctl", "-d", safe_dev, "-c", "auto_exposure=1"],
-            ["v4l2-ctl", "-d", safe_dev, "-c", "exposure_time_absolute=140"],
-            ["v4l2-ctl", "-d", safe_dev, "-c", "gain=35"],
-        ])
+    if exposure is None:
+        settings = "auto_exposure=3", "exposure_dynamic_framerate=0", "white_balance_automatic=1"
     else:
-        cmds.extend([
-            ["v4l2-ctl", "-d", safe_dev, "-c", "auto_exposure=3"],
-            ["v4l2-ctl", "-d", safe_dev, "-c", "exposure_dynamic_framerate=0"],
-        ])
+        settings = (
+            "auto_exposure=1", f"exposure_time_absolute={int(exposure[0])}", f"gain={int(exposure[1])}",
+            "white_balance_automatic=0", f"white_balance_temperature={WHITE_BALANCE}",
+        )
+    cmds.extend(["v4l2-ctl", "-d", safe_dev, "-c", setting] for setting in settings)
     for c in cmds:
         try:
             subprocess.run(c, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.5, check=False)
@@ -150,9 +151,11 @@ def apply_camera_tuning(dev_path: str, exposure_mode: str = "auto"):
             pass
 
 
-def _open_v4l_capture(cam_id: str | int | None, exposure_mode: str = "auto"):
+def _open_v4l_capture(cam_id: str | int | None, exposure: tuple | None = None):
     cv2.setNumThreads(1)
     target = _resolve_device_target(cam_id)
+    if target is None:
+        return cv2.VideoCapture()
     cap = cv2.VideoCapture(target, cv2.CAP_V4L2)
     if not cap.isOpened():
         cap = cv2.VideoCapture(target)
@@ -166,8 +169,15 @@ def _open_v4l_capture(cam_id: str | int | None, exposure_mode: str = "auto"):
     # Grab 1 warmup frame then lock 30 FPS + fixed focus (must run post-open on C920)
     cap.read()
     dev_path = target if isinstance(target, str) else f"/dev/video{target}"
-    apply_camera_tuning(dev_path, exposure_mode)
+    apply_camera_tuning(dev_path, exposure)
     return cap
+
+
+def rectifying_maps(transform, width=GRID_W, height=GRID_H):
+    """Maps for cv2.remap which cut the display out of the camera picture, as if seen from the front."""
+    yy, xx = np.mgrid[:height, :width]
+    grid = np.dstack((xx, yy)).astype(np.float32) * (GRID_W / width)
+    return cv2.convertMaps(cv2.perspectiveTransform(grid, np.linalg.inv(transform)), None, cv2.CV_16SC2)
 
 
 class VisionEngine(threading.Thread):
@@ -176,7 +186,7 @@ class VisionEngine(threading.Thread):
         self.state = state
         self.cap = None
         self.active_cam_id = None
-        self.active_exposure_mode = "auto"
+        self.active_exposure = None
         self.prev_gray = None
         self.bg_model = None  # Adaptive EMA background eliminates trailing ghost blobs!
         self.prev_flow_gray = None
@@ -227,42 +237,25 @@ class VisionEngine(threading.Thread):
             ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 78])
             return buf.tobytes() if ok else b""
 
-    def _warp(self, frame, transform, rotate, width=GRID_W, height=GRID_H):
+    def _warp(self, frame, transform, width=GRID_W, height=GRID_H):
         """Cache inverse perspective coordinates for the fixed camera and calibration."""
-        key = (transform.tobytes(), rotate, width, height)
+        key = (transform.tobytes(), width, height)
         if key != self.warp_key:
-            yy, xx = np.mgrid[:height, :width]
-            grid = np.dstack((xx, yy)).astype(np.float32) * (GRID_W / width)
-            coords = cv2.perspectiveTransform(grid, np.linalg.inv(transform))
-            if rotate:
-                coords = cv2.flip(coords, -1)
-            self.warp_maps = cv2.convertMaps(coords, None, cv2.CV_16SC2)
+            self.warp_maps = rectifying_maps(transform, width, height)
             self.warp_key = key
         return cv2.remap(frame, *self.warp_maps, cv2.INTER_LINEAR)
 
-    def _motion_mask(self, image, threshold, projection, monitor, dt, graphics=None):
+    def _motion_mask(self, image, threshold, projection, dt, graphics=None):
         """Prefer present occlusion over trailing edges. Hold a stationary hand briefly."""
         bg = cv2.convertScaleAbs(self.bg_model)
-        # A backlit display can only be occluded toward black. A projected
-        # object or a player on a mirror camera can also be lighter.
-        if monitor:
-            dark = cv2.subtract(bg, image)
-            held = cv2.compare(dark, max(12, int(threshold * 0.85)), cv2.CMP_GT)
-            # On a dark set, retain bright objects which are still moving.
-            rising = cv2.compare(cv2.subtract(image, self.prev_gray), threshold, cv2.CMP_GT)
-            bright = cv2.compare(cv2.subtract(image, bg), threshold, cv2.CMP_GT)
-            # Lifting a held hand restores a bright screen. That transition
-            # must not count as a second, bright object at the same point.
-            returning = cv2.compare(cv2.subtract(bg, self.prev_gray), threshold // 2, cv2.CMP_GT)
-            rising[returning != 0] = 0
-            mask = cv2.bitwise_or(held, cv2.bitwise_and(rising, bright))
-        else:
-            delta = cv2.absdiff(bg, image)
-            moved = cv2.absdiff(self.prev_gray, image)
-            fg = cv2.compare(delta, threshold, cv2.CMP_GT)
-            active = cv2.compare(moved, max(6, int(threshold * 0.53)), cv2.CMP_GT)
-            held = cv2.compare(delta, int(threshold * 1.55), cv2.CMP_GT)
-            mask = cv2.bitwise_or(held, cv2.bitwise_and(fg, active))
+        delta = cv2.absdiff(bg, image)
+        moved = cv2.absdiff(self.prev_gray, image)
+        fg = cv2.compare(delta, threshold, cv2.CMP_GT)
+        active = cv2.compare(moved, max(6, int(threshold * 0.53)), cv2.CMP_GT)
+        held = cv2.compare(delta, int(threshold * 1.55), cv2.CMP_GT)
+        # Lifting a held hand brings the background back. That must not count as a second object.
+        active[cv2.compare(delta, cv2.absdiff(bg, self.prev_gray), cv2.CMP_LT) != 0] = 0
+        mask = cv2.bitwise_or(held, cv2.bitwise_and(fg, active))
 
         if projection:
             mask[:round(72 * image.shape[0] / SCREEN_H)] = 0
@@ -384,7 +377,7 @@ class VisionEngine(threading.Thread):
                 view_mode = self.state.view_mode
                 screen_cam_id = self.state.screen_cam_id
                 player_cam_id = self.state.player_cam_id
-                exp_mode = getattr(self.state, "cam_exposure", "auto") if view_mode == "wall" else "auto"
+                exposure = self.state.exposure
 
             want_cam = self._desired_cam_id(view_mode, screen_cam_id, player_cam_id)
             if want_cam != self.active_cam_id or self.cap is None or not self.cap.isOpened():
@@ -394,8 +387,8 @@ class VisionEngine(threading.Thread):
                         self.cap = None
                     self._clear_input()
                     self.active_cam_id = want_cam
-                    self.active_exposure_mode = exp_mode
-                    self.cap = _open_v4l_capture(want_cam, exp_mode)
+                    self.active_exposure = exposure
+                    self.cap = _open_v4l_capture(want_cam, exposure)
                     self.tracking_context = None
                     self.prev_gray = None
                     self.bg_model = None
@@ -406,11 +399,11 @@ class VisionEngine(threading.Thread):
                 if self.cap is None or not self.cap.isOpened():
                     time.sleep(0.5)
                     continue
-            elif exp_mode != self.active_exposure_mode:
-                self.active_exposure_mode = exp_mode
+            elif exposure != self.active_exposure:
+                self.active_exposure = exposure
                 target = _resolve_device_target(self.active_cam_id)
                 dev_path = target if isinstance(target, str) else f"/dev/video{target}"
-                apply_camera_tuning(dev_path, exp_mode)
+                apply_camera_tuning(dev_path, exposure)
                 self.bg_model = None
                 self.prev_gray = None
 
@@ -449,7 +442,7 @@ class VisionEngine(threading.Thread):
                 smooth_pct = self.state.smoothing
                 flip_h = self.state.flip_h
                 floor_rot = self.state.floor_rotate_180
-                H = self.state.homography
+                H, light = self.state.homography, self.state.light
                 cam_quad = self.state.cam_quad
                 web_active = now - getattr(self.state, "last_preview_request", 0) < 2.0
 
@@ -462,7 +455,7 @@ class VisionEngine(threading.Thread):
                 continue
 
             projection = view_mode in ("wall", "floor")
-            context = (scene_id, view_mode, want_cam, exp_mode, track_mode, flip_h, floor_rot, id(H))
+            context = (scene_id, view_mode, want_cam, exposure, track_mode, flip_h, floor_rot, id(H))
             if context != self.tracking_context:
                 self.tracking_context = context
                 self.prev_gray = self.bg_model = self.prev_flow_gray = None
@@ -478,14 +471,16 @@ class VisionEngine(threading.Thread):
             scale = SCREEN_W / gw
             area_scale = (GRID_W / gw) ** 2
             recent_gfx_mask = None
-            # With a calibrated surface the scene itself predicts the camera
+            # With a measured display the scene itself predicts the camera
             # image. Hiding moving graphics is only needed without that.
             feed = getattr(self.state, "take_scenes", None)
-            modeled = reduced and feed is not None and track_mode == "motion"
+            modeled = reduced and light is not None and feed is not None and track_mode == "motion"
+            if light is not self.model.light:
+                self.model.measured(light)
             if feed is not None:
-                for stamp, luma in feed():
-                    self.model.add_scene(stamp, luma)
-            model_context = (want_cam, exp_mode, floor_rot, id(H))
+                for stamp, rgb in feed():
+                    self.model.add_scene(stamp, rgb)
+            model_context = (want_cam, exposure, id(H))
             if modeled and model_context != self.model_context:
                 self.model_context = model_context
                 self.model.reset()
@@ -498,7 +493,7 @@ class VisionEngine(threading.Thread):
                 recent_gfx_mask = cv2.resize(self.dyn_decay, (gw, gh), interpolation=cv2.INTER_NEAREST) if reduced else self.dyn_decay
 
             if projection and H is not None:
-                grid_bgr = self._warp(frame, H, view_mode == "floor" and floor_rot, gw, gh)
+                grid_bgr = self._warp(frame, H, gw, gh)
             else:
                 grid_bgr = cv2.resize(frame, (GRID_W, GRID_H))
                 if view_mode == "mirror" and flip_h:
@@ -517,7 +512,7 @@ class VisionEngine(threading.Thread):
                 self.bg_model = gray_blur.astype(np.float32)
                 mask = np.zeros_like(gray)
             else:
-                mask = self._motion_mask(gray_blur, threshold, projection, exp_mode == "monitor", dt_cam, recent_gfx_mask)
+                mask = self._motion_mask(gray_blur, threshold, projection, dt_cam, recent_gfx_mask)
             valid_contours = self._candidates(mask, recent_gfx_mask, min_area / area_scale)
 
             flow_gray = cv2.resize(gray, (FLOW_W, FLOW_H), interpolation=cv2.INTER_AREA)

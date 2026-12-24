@@ -24,10 +24,10 @@ log = logging.getLogger(__name__)
 
 SCENE_SLOTS, FRAME_SLOTS = 32, 4
 SETTINGS = (
-    "view_mode", "screen_cam_id", "player_cam_id", "cam_exposure", "calibrating", "scene_id", "track_mode",
+    "view_mode", "screen_cam_id", "player_cam_id", "exposure", "light", "calibrating", "scene_id", "track_mode",
     "threshold", "bright_threshold", "min_area", "smoothing", "flip_h", "floor_rotate_180", "homography", "cam_quad",
 )
-SCENE = np.dtype([("serial", "<i8"), ("stamp", "<f8"), ("luma", "u1", (SCENE_H, SCENE_W))])
+SCENE = np.dtype([("serial", "<i8"), ("stamp", "<f8"), ("rgb", "u1", (SCENE_H, SCENE_W, 3))])
 FRAME = np.dtype([
     ("field", SHARED), ("mirror", "u1", (GRID_H, GRID_W, 3)), ("camera", "u1", (CAM_H, CAM_W, 3)),
 ])
@@ -54,7 +54,7 @@ class _WorkerState(SimpleNamespace):
         fresh.sort(key=lambda s: s["serial"])
         for scene in fresh:
             self._seen = int(scene["serial"])
-            yield float(scene["stamp"]), scene["luma"].copy()
+            yield float(scene["stamp"]), scene["rgb"].copy()
 
     def news(self):
         """Changes whenever there is something to publish. Only a calibration wants the bare camera picture."""
@@ -149,7 +149,7 @@ class VisionProcess(threading.Thread):
         """Tell the worker what the display showed: the 160 x 90 copy of a frame."""
         slot = self._shared["scenes"][self._serial % SCENE_SLOTS]
         slot["serial"] = -1
-        slot["luma"][...] = cv2.cvtColor(rgba, cv2.COLOR_RGBA2GRAY)
+        slot["rgb"][...] = cv2.cvtColor(rgba, cv2.COLOR_RGBA2RGB)
         slot["stamp"] = stamp
         self._serial += 1
         slot["serial"] = self._serial
@@ -202,6 +202,10 @@ class VisionProcess(threading.Thread):
 
     def run(self):
         while self.state.running:
+            if getattr(self.state, "mode", "games") != "games":
+                self.close()  # nobody plays, and the light show needs the processor
+                time.sleep(0.2)
+                continue
             try:
                 if self._process is None or not self._process.is_alive():
                     if self._process is not None:

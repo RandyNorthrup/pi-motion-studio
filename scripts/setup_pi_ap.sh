@@ -65,6 +65,8 @@ wpa=2
 wpa_passphrase=${PASS}
 wpa_key_mgmt=WPA-PSK
 rsn_pairwise=CCMP
+# Phones reach the studio, but not each other.
+ap_isolate=1
 EOF
 chmod 600 /etc/hostapd/hostapd.conf
 # hostapd ends without an error when Wi-Fi is blocked, so it has to be started again in any case.
@@ -85,7 +87,8 @@ echo "[4/7] Writing dnsmasq DHCP + Captive Portal DNS hijack on ${AP_IF} ONLY...
 cat >/etc/dnsmasq.d/motion-studio-captive.conf <<EOF
 interface=${AP_IF}
 bind-interfaces
-dhcp-range=192.168.4.20,192.168.4.120,255.255.255.0,12h
+# Short leases: the addresses of visitors who have left are soon free for the next ones.
+dhcp-range=192.168.4.10,192.168.4.250,255.255.255.0,2h
 dhcp-option=3,${AP_IP}
 dhcp-option=6,${AP_IP}
 # Captive Portal RFC 8910 DHCP option 114 (modern iOS/Android instant portal launch!)
