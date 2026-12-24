@@ -9,19 +9,22 @@ from ..stage import GOLD, GREEN, RAINBOW, STAR, TAU, WHITE, H, Scene, W
 
 class DrumStage(Scene):
     id, name, category = "drum_stage", "Drum Stage", "music"
-    hint = "Hit the drums!"
-    description = "A giant drum kit on a big stage. Every pad sounds, shines and shakes when you hit it."
+    hint = "Hit the drums, or follow the star to play a beat"
+    description = "A giant drum kit on a big stage. Play freely, or follow the star from drum to drum and learn four beats."
     accent = (255, 176, 74)
     music = ""
     # cell, sound, x, y, size, color of the flash
     KIT = ((4, "drum_hihat", 176, 424, 268, GOLD), (5, "drum_crash", 1090, 300, 300, GOLD), (2, "drum_tom_hi", 500, 336, 226, (255, 160, 60)),
            (2, "drum_tom_lo", 770, 336, 250, (255, 160, 60)), (6, "bongo", 208, 170, 250, (200, 130, 255)), (7, "tambourine", 872, 120, 170, (255, 214, 140)),
            (0, "drum_kick", 636, 556, 344, (255, 90, 90)), (1, "drum_snare", 352, 600, 262, (220, 235, 255)), (3, "drum_floor", 956, 586, 306, (80, 230, 210)))
+    # Places in the kit, in the order to hit them.
+    BEATS = ((6, 0, 7, 0, 6, 0, 7, 1), (6, 6, 7, 6, 6, 6, 7, 1), (4, 5, 4, 8, 4, 5, 4, 1), (2, 2, 3, 3, 8, 8, 6, 1))
 
     def build(self):
         self.bg, self.sheet = self.gfx.backdrop("stage"), self.gfx.sheet("drums")
         self.since, self.power = np.full(len(self.KIT), 9.0), np.zeros(len(self.KIT))
         self.energy = 0.0
+        self.beat, self.step, self.star = 0, 0, [W / 2, 300.0]
 
     def update(self, dt, room):
         self.since += dt
@@ -38,6 +41,24 @@ class DrumStage(Scene):
             self.fx.burst(px, py - big * 0.2, color, 12, 420, 34)
             if self.energy > 0.9 and self.rng.random() < 0.25:
                 self.fx.confetti(self.random(100, W - 100), 90, 16)
+            if i == self.BEATS[self.beat][self.step]:
+                self._follow(px, py)
+        _, _, px, py, big, _ = self.KIT[self.BEATS[self.beat][self.step]]
+        for axis, goal in ((0, px), (1, py - big * 0.12)):
+            self.star[axis] += (goal - self.star[axis]) * min(1, 12 * dt)
+
+    def _follow(self, x, y):
+        """The right drum: the star moves on, and a whole beat earns applause."""
+        self.fx.star(x, y, 3)
+        self.step += 1
+        if self.step == len(self.BEATS[self.beat]):
+            self.beat, self.step = (self.beat + 1) % len(self.BEATS), 0
+            self.score += 1
+            self.energy = 1.0
+            self.fx.word("What a beat!", W / 2, 210, GOLD, 100, 1.8)
+            for spot in range(160, W, 240):
+                self.fx.confetti(spot, 120, 22)
+            self.sound.play("win", 0.7)
 
     def draw(self, room):
         self.background(self.bg, room)
@@ -55,6 +76,12 @@ class DrumStage(Scene):
             if t < 0.6:
                 gfx.draw(gfx.glow, x, y, size * 2.1, color=color, alpha=0.8 * (1 - t / 0.6), additive=True)
             self.sheet.draw(cell, x, y + jolt * 12, size * (1 + 0.10 * jolt), size * (1 - 0.12 * jolt), angle=angle)
+        x, y = self.star
+        hop = abs(math.sin(self.age * 4)) * 26
+        gfx.draw(gfx.glow, x, y - hop, 180, color=GOLD, alpha=0.7, additive=True)
+        self.fx.ui.draw(STAR, x, y - hop, 88, angle=math.sin(self.age * 2) * 0.2)
+        for k in range(len(self.BEATS[self.beat])):
+            gfx.draw(gfx.disc, W / 2 + (k - 3.5) * 34, 32, 22, color=GOLD if k < self.step else (74, 52, 110))
 
 
 # Scale steps from middle C. All tunes are in the public domain.

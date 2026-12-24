@@ -33,6 +33,17 @@ def test_push_points_away_from_a_person(person):
     assert vy[2] < -0.05 and vy[3] > 0.05
 
 
+@pytest.mark.parametrize("kind", [np.float32, np.float64, np.int64])
+def test_a_small_touch_counts_all_around_the_middle_of_a_target(kind):
+    target = np.array([640], kind), np.array([360], kind)
+    for dx, dy, inside in ((0, 0, True), (56, 0, True), (-56, 0, True), (0, 56, True), (0, -56, True), (110, 110, False), (-110, -110, False)):
+        field, mask = Field(), np.zeros((90, 160), np.uint8)
+        column, row = (640 + dx) // 8, (360 + dy) // 8
+        mask[row - 1:row + 2, column - 1:column + 2] = 255
+        field.update(mask, None, 1 / 30)
+        assert (field.hit(*target, 90)[0] > 0.5) == inside, (dx, dy)
+
+
 def test_only_a_new_touch_is_a_hit(person):
     field, spot = Field(), at((400, 300))
     mask = person(400, 300)

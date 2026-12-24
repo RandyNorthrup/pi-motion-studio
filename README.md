@@ -9,16 +9,17 @@ Interactive projections for floors and walls, on a Raspberry Pi. A webcam watche
 | | | |
 |---|---|---|
 | ![Planet Earth](docs/screenshots/planet_earth.jpg) | ![World Explorer](docs/screenshots/world_explorer.jpg) | ![Whack-a-Mole](docs/screenshots/whack_a_mole.jpg) |
-| ![Koi Pond](docs/screenshots/koi_pond.jpg) | ![Thin Ice](docs/screenshots/thin_ice.jpg) | ![Crab Beach](docs/screenshots/crab_beach.jpg) |
-| ![Cloud Sweep](docs/screenshots/cloud_sweep.jpg) | ![Picnic Patrol](docs/screenshots/picnic_patrol.jpg) | ![Rainbow Piano](docs/screenshots/rainbow_piano.jpg) |
+| ![Safari](docs/screenshots/safari.jpg) | ![Koi Pond](docs/screenshots/koi_pond.jpg) | ![Thin Ice](docs/screenshots/thin_ice.jpg) |
+| ![Soccer](docs/screenshots/soccer.jpg) | ![The Floor Is Lava](docs/screenshots/lava_floor.jpg) | ![Crab Beach](docs/screenshots/crab_beach.jpg) |
+| ![Above the Clouds](docs/screenshots/cloud_sweep.jpg) | ![Picnic Patrol](docs/screenshots/picnic_patrol.jpg) | ![Rainbow Piano](docs/screenshots/rainbow_piano.jpg) |
 
 ## What is in it
 
-30 scenes, and a test picture for aiming the camera:
+31 scenes, and a test picture for aiming the camera:
 
-- **World:** Planet Earth (a globe to spin, with countries and postcards), World Explorer and Map Quest (a map of the world to discover and to be quizzed on), Cloud Sweep.
-- **Games:** Balloon Party, Sheep Roundup, Sweet Match, Lava Floor, Picnic Patrol, Whack-a-Mole, Fruit Slice, Soccer, Air Hockey, Bowling, Pinball, Robot Boxing. Games run in rounds with a countdown, a score and a result. Some are played by two teams or against the computer.
-- **Nature:** Leaf Scatter, Flower Garden, Crab Beach, Thin Ice, Frosty Window, Koi Pond, Coral Reef, Firefly Glade.
+- **World:** Planet Earth (a globe to spin, with countries and postcards), World Explorer and Map Quest (a map of the world to discover and to be quizzed on), Above the Clouds.
+- **Games:** Balloon Party, Sheep Roundup, Sweet Match, The Floor Is Lava, Picnic Patrol, Whack-a-Mole, Fruit Splash, Soccer, Air Hockey, Bowling, Cosmic Pinball, Robot Boxing. Games run in rounds with a countdown, a score and a result. Seven of them can be played by two teams, and in Soccer, Air Hockey and Robot Boxing the computer takes the place of a missing opponent.
+- **Nature:** Safari, Autumn Leaves, Magic Garden, Crab Beach, Thin Ice, Frosty Window, Koi Pond, Coral Reef, Firefly Glade.
 - **Music:** Drum Stage, Rainbow Piano, Light Trails, Galaxy Dance.
 - **Pets:** Cat and Mouse, Puppy Park.
 

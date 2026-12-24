@@ -1,4 +1,4 @@
-"""Living landscapes that answer to every step: leaves, flowers, beach, ice, frost, pond, reef and glade."""
+"""Living landscapes that answer to every step: savanna, leaves, flowers, beach, ice, frost, pond, reef and glade."""
 
 import math
 
@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from ..engine.render import Texture
-from ..stage import GOLD, GREEN, TAU, WHITE, Flock, H, Scene, W, bounce, ease
+from ..stage import GOLD, GREEN, HEART, TAU, WHITE, Flock, H, Scene, W, bounce, ease
 
 
 class LeafScatter(Scene):
@@ -120,6 +120,201 @@ class LeafScatter(Scene):
             size = self.size[flying] * (1 + z * 0.0016)
             self.leaves.draw(self.cell[flying], self.x[flying], self.y[flying] - z * 0.25, size, size * (0.45 + 0.55 * np.abs(tumble)),
                              angle=self.angle[flying])
+
+
+class Safari(Scene):
+    id, name, category = "safari", "Safari", "nature"
+    hint = "Hold still to feed the animals"
+    description = "Elephants, giraffes, zebras and a lion on the savanna. Calm hands bring treats, fast ones start a stampede."
+    accent = (255, 204, 104)
+    music = "world"
+    # sheet, first cell, width in the foreground, feet below the center, mouth before the center, walking speed, call
+    KINDS = ((0, 0, 390, 0.31, 0.44, 52, "trumpet"), (0, 4, 440, 0.41, 0.26, 58, "gallop"), (0, 8, 270, 0.40, 0.38, 72, "gallop"),
+             (1, 0, 330, 0.26, 0.28, 62, "roar"))
+    HERD = (0, 0, 1, 1, 2, 2, 2, 3)
+    TREATS, BIRDS = 4, 7
+
+    def build(self):
+        self.bg, self.sheets = self.gfx.backdrop("savanna"), (self.gfx.sheet("safari"), self.gfx.sheet("savanna"))
+        n, rng = len(self.HERD), self.rng
+        self.x, self.y = np.linspace(130, W - 130, n), np.zeros(n)
+        rng.shuffle(self.x)
+        for i in range(n):
+            self.x[i], self.y[i] = self._ground(self.x[i], rng.uniform(300, 650))
+        self.goal = np.stack((self.x, self.y), 1)
+        self.face, self.step = rng.choice((-1.0, 1.0), n), rng.uniform(0, 4, n)
+        self.fear, self.meal, self.joy, self.rest = np.zeros((4, n))
+        self.rest += rng.uniform(0, 5, n)
+        self.moving = np.zeros(n, bool)
+        self.wide, self.pace, self.feet, self.mouth = (np.array([self.KINDS[k][c] for k in self.HERD], float) for c in (2, 5, 3, 4))
+        self.treats, self.hearts, self.offer = [], [], 0.0
+        self.bird_x, self.bird_y, self.bird_vy, self.bird_step = np.zeros((4, self.BIRDS))
+        self.way, self.flight = 1, 3.0
+        self.close = self.rush = np.zeros(n)
+
+    @staticmethod
+    def _ground(x, y):
+        """The nearest place on the open grass: neither in the waterhole nor behind the rocks."""
+        x = min(max(x, 90.0), W - 90.0)
+        return x, min(max(y, 392.0 if x > 800 else 296.0), 650.0 if 320 < x < 900 else 530.0)
+
+    def _size(self, y):
+        """How large things look at a place on the ground."""
+        return 0.40 + 0.62 * (y - 290) / 360
+
+    def clear(self):
+        self.treats.clear()
+
+    def _room(self, i, far, away=0):
+        """A place about ``far`` from here with few others around, on the side ``away`` if that is given."""
+        best, spot = -1e9, (W / 2, H / 2)
+        for _ in range(6):
+            side = away or self.rng.choice((-1, 1))
+            x, y = self._ground(self.x[i] + side * self.random(0.4, 1) * far, self.y[i] + self.random(-0.35, 0.35) * far)
+            gaps = np.hypot(self.goal[:, 0] - x, (self.goal[:, 1] - y) * 2)
+            gaps[i] = 1e9
+            worth = min(float(gaps.min()), 260) + min(abs(x - self.x[i]), 200) - 0.25 * abs(x - W / 2)
+            if worth > best:
+                best, spot = worth, (x, y)
+        return spot
+
+    def _startle(self, i, away):
+        """One animal bolts, and those of its kind follow."""
+        if not 170 < self.x[i] + away * 200 < W - 170:
+            away = -away  # there is no way out at the edge, so it dashes past
+        kind = self.HERD[i]
+        for j, other in enumerate(self.HERD):
+            if j == i or other == kind and abs(self.x[j] - self.x[i]) < 420 and self.fear[j] <= 0:
+                self.fear[j], self.meal[j] = self.random(1.5, 2.1), 0.0
+                self.goal[j] = self._room(j, 700, away)
+                self.fx.burst(self.x[j], self.y[j], (214, 168, 96), 9, 260, 46, 120, 0.8)
+        self.sound.play(self.KINDS[kind][6])
+
+    def update(self, dt, room):
+        f, size = room.field, self.wide * self._size(self.y)
+        body = self.y - size * self.feet
+        if room.news:
+            self.close = f.near(self.x, body)
+            vx, vy = f.velocity(self.x, body)
+            self.rush = np.hypot(vx, vy)
+        for i in np.flatnonzero((self.close > 0.22) & (self.rush > 330) & (self.fear <= 0)):
+            if self.fear[i] <= 0:
+                push = float(f.push(self.x[i], body[i])[0])
+                self._startle(i, math.copysign(1, push or self.face[i]))
+        self.fear -= dt
+        self.joy -= dt
+        self._serve(dt, room)
+        self._feed(dt, size)
+        self._walk(dt, size)
+        self._fly(dt, room)
+        self.hearts = [[x + math.sin(life * 7 + x) * 0.6, y - 80 * dt, life - dt] for x, y, life in self.hearts if life > dt]
+
+    def _serve(self, dt, room):
+        """A calm hand drops a treat."""
+        self.offer -= dt
+        if self.offer > 0 or len(self.treats) >= self.TREATS:
+            return
+        for blob in room.blobs:
+            x, y = self._ground(blob.x, blob.y + 50)
+            if blob.speed < 170 and all(math.hypot(t["x"] - x, t["y"] - y) > 130 for t in self.treats):
+                self.treats.append({"x": x, "y": y, "high": max(0.0, y - blob.y), "fall": 0.0, "cell": 8 + int(self.rng.integers(4)), "guest": None, "left": 1.0})
+                self.offer = 1.1
+                self.sound.play("pop")
+                return
+
+    def _feed(self, dt, size):
+        for treat in list(self.treats):
+            treat["fall"] += 1500 * dt
+            treat["high"] = max(0.0, treat["high"] - treat["fall"] * dt)
+            i = treat["guest"]
+            if i is not None and self.fear[i] > 0:
+                i = treat["guest"] = None
+            if i is None:
+                taken = {t["guest"] for t in self.treats}
+                free = [k for k in range(len(self.HERD)) if k not in taken and self.fear[k] <= 0]
+                if not free:
+                    continue
+                i = treat["guest"] = min(free, key=lambda k: math.hypot(self.x[k] - treat["x"], self.y[k] - treat["y"]))
+            side = 1 if treat["x"] > self.x[i] else -1
+            self.goal[i] = treat["x"] - side * size[i] * self.mouth[i], treat["y"] - 4
+            if self.meal[i] > 0:
+                before, self.meal[i] = self.meal[i], self.meal[i] - dt
+                treat["left"] = max(0.0, self.meal[i] / 1.4)
+                if self.meal[i] <= 0:
+                    self.treats.remove(treat)
+                    self.joy[i], self.rest[i] = 1.6, 2.0
+                    self.score += 1
+                    self.sound.play_chime(int(self.rng.integers(8)))
+                    self.hearts += [[self.x[i] + self.random(-40, 40), self.y[i] - size[i] * (0.5 + 0.12 * k), 1.5 + 0.25 * k] for k in range(3)]
+                elif int(before / 0.7) != int(self.meal[i] / 0.7):
+                    self.sound.play("munch")
+            elif np.hypot(*(self.goal[i] - (self.x[i], self.y[i]))) < 16 and treat["high"] <= 0:
+                self.meal[i], self.face[i] = 1.4, side
+
+    def _walk(self, dt, size):
+        way_x, way_y = self.goal[:, 0] - self.x, self.goal[:, 1] - self.y
+        far = np.hypot(way_x, way_y)
+        guests = np.isin(np.arange(len(self.HERD)), [t["guest"] for t in self.treats if t["guest"] is not None])
+        self.rest = np.where(far < 10, self.rest - dt, self.rest)
+        for i in np.flatnonzero((self.rest < 0) & ~guests & (self.fear <= 0)):
+            self.goal[i] = self._room(i, 480)
+            self.rest[i] = self.random(1.5, 6)
+        pace = self.pace * self._size(self.y) * np.where(self.fear > 0, 6.0, np.where(guests, 2.6, 1.0))
+        go = np.minimum(1, pace * dt / np.maximum(far, 1e-3)) * (self.meal <= 0)
+        self.x += way_x * go
+        self.y += way_y * go
+        self.moving = (far > 10) & (self.meal <= 0)
+        self.step += pace * dt / (size * 0.13) * self.moving
+        want = np.where(self.moving & (np.abs(way_x) > 14), np.sign(way_x), np.where(self.face < 0, -1, 1))
+        self.face += np.clip(want - self.face, -8 * dt, 8 * dt)
+
+    def _fly(self, dt, room):
+        """Flamingos cross the sky now and then."""
+        self.flight -= dt
+        if self.flight < 0:
+            self.flight, self.way = self.random(17, 24), int(self.rng.choice((-1, 1)))
+            rank = np.abs(np.arange(self.BIRDS) - self.BIRDS // 2)
+            self.bird_x[:] = (-90 if self.way > 0 else W + 90) - self.way * rank * 86
+            self.bird_y[:] = self.random(120, 170) + (np.arange(self.BIRDS) - self.BIRDS // 2) * 26
+            self.bird_vy[:] = 0
+            self.bird_step[:] = rank * 0.7
+        if room.news:
+            near = room.field.near(self.bird_x, self.bird_y)
+            up = (near > 0.3) & (np.abs(self.bird_x - W / 2) < W / 2) & (self.bird_vy > -60)
+            if up.any():
+                self.bird_vy[up] = -230
+                self.sound.play("whoosh", 0.6)
+                for i in np.flatnonzero(up):
+                    self.fx.confetti(self.bird_x[i], self.bird_y[i], 5, 220, np.array([(255, 150, 180), (255, 190, 205)], np.float32))
+        self.bird_vy *= max(0.0, 1 - 0.8 * dt)
+        self.bird_x += self.way * (150 - 0.5 * self.bird_vy) * dt
+        self.bird_y += self.bird_vy * dt
+        self.bird_step += (5.5 - 0.03 * self.bird_vy) * dt
+
+    def draw(self, room):
+        self.background(self.bg, room)
+        gfx, (_, second) = self.gfx, self.sheets
+        seen = np.flatnonzero((np.abs(self.bird_x - W / 2) < W / 2 + 100) & (self.bird_y > -80))
+        if len(seen):
+            second.draw(4 + (self.bird_step[seen] % 4).astype(int), self.bird_x[seen], self.bird_y[seen], 128.0, flip=np.full(len(seen), self.way < 0))
+        size = self.wide * self._size(self.y)
+        things = [(self.y[i], i, None) for i in range(len(self.HERD))] + [(t["y"] + 1, -1, t) for t in self.treats]
+        for _, i, treat in sorted(things, key=lambda thing: thing[0]):
+            if treat:
+                wide = 118 * self._size(treat["y"]) * (0.35 + 0.65 * treat["left"])
+                gfx.draw(gfx.shadow, treat["x"], treat["y"] + 2, wide * 1.1, wide * 0.3, alpha=0.5, color=(50, 40, 0))
+                second.draw(treat["cell"], treat["x"], treat["y"] - wide * 0.3 - treat["high"], wide)
+                continue
+            sheet, first, _, feet, _, _, _ = self.KINDS[self.HERD[i]]
+            wide, turn = size[i], self.face[i]
+            hop = abs(math.sin(self.joy[i] * 7)) * 20 * min(1, self.joy[i]) if self.joy[i] > 0 else 0.0
+            nod = 0.05 * math.sin(self.meal[i] * 13) if self.meal[i] > 0 else 0.0
+            tilt = nod + (0.05 * math.sin(self.step[i] * 1.57) if self.fear[i] > 0 else 0.0)
+            gfx.draw(gfx.shadow, self.x[i], self.y[i], wide * 0.86, wide * 0.17, alpha=0.55, color=(50, 40, 0))
+            cell = first + (int(self.step[i]) % 4 if self.moving[i] else 1)
+            self.sheets[sheet].draw(cell, self.x[i], self.y[i] - wide * feet - hop, wide * max(0.2, abs(turn)), wide, angle=tilt if turn > 0 else -tilt, flip=turn < 0)
+        for x, y, life in self.hearts:
+            self.fx.ui.draw(HEART, x, y, 62, alpha=min(1, life * 2), angle=math.sin(life * 5) * 0.2)
 
 
 class FlowerGarden(Scene):
@@ -935,4 +1130,4 @@ class FireflyGlade(Scene):
         ren.points(self.gfx.spark, s.x, s.y, 40 * self.size, color=(255, 252, 214), alpha=light * (1 - 0.35 * self.calm))
 
 
-SCENES = (LeafScatter, FlowerGarden, CrabBeach, ThinIce, FrostyWindow, KoiPond, CoralReef, FireflyGlade)
+SCENES = (Safari, LeafScatter, FlowerGarden, CrabBeach, ThinIce, FrostyWindow, KoiPond, CoralReef, FireflyGlade)

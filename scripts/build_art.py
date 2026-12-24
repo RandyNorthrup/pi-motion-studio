@@ -24,7 +24,7 @@ SHEETS = {
     "koi": (4, 3, 320, True), "reef": (4, 3, 256, True), "butterflies": (4, 3, 160, True), "arctic": (4, 3, 256, True),
     "critters": (4, 3, 256, True), "sport": (3, 3, 256, False), "pinball": (3, 3, 256, False), "candies": (3, 3, 224, False),
     "robots": (3, 2, 400, False), "drums": (3, 3, 384, False), "planets": (3, 3, 256, False), "landmarks": (4, 3, 288, False),
-    "animals": (4, 3, 256, False), "ui": (3, 3, 224, False),
+    "animals": (4, 3, 256, False), "ui": (3, 3, 224, False), "safari": (4, 3, 320, True), "savanna": (4, 3, 256, True),
 }
 
 

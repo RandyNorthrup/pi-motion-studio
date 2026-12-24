@@ -23,7 +23,8 @@ from motion_studio.stage import Room
 SIZE = 480, 270
 RATE = 60
 # The most telling moment, in seconds.
-MOMENTS = {"planet_earth": 9.0, "world_explorer": 7.0, "map_quest": 9.0, "bowling": 11.0, "thin_ice": 7.0, "frosty_window": 7.0, "picnic_patrol": 20.0, "light_trails": 42.0}
+MOMENTS = {"safari": 8.6, "planet_earth": 9.0, "world_explorer": 7.0, "map_quest": 9.0, "bowling": 11.0, "thin_ice": 7.0, "frosty_window": 7.0, "picnic_patrol": 20.0, "light_trails": 42.0, "robot_boxing": 7.6}
+AGAINST_THE_COMPUTER = ("soccer",)
 
 
 class Silence:
@@ -32,7 +33,7 @@ class Silence:
 
 
 def capture(gfx, cls, seconds, hud=False):
-    scene, room = cls(gfx, Silence()), Room(players=2)
+    scene, room = cls(gfx, Silence()), Room(players=1 if cls.id in AGAINST_THE_COMPUTER else 2)
     for frame in range(int(seconds * RATE)):
         blobs, mask, flow = players(2, frame / RATE)
         if frame % 2 == 0:

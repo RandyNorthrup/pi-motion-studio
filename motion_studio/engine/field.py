@@ -98,7 +98,8 @@ class Field:
     def hit(self, x, y, radius):
         """Strongest fresh occupancy inside each disc: a stomp, a grab or a slap."""
         r = np.asarray(radius, np.float32) * 0.62
-        spots = self._cells(np.add.outer(_SPOTS_X, np.ones_like(x)) * r + x, np.add.outer(_SPOTS_Y, np.ones_like(y)) * r + y)
+        spots = self._cells(np.multiply.outer(_SPOTS_X, np.ones_like(x, np.float32)) * r + x,
+                            np.multiply.outer(_SPOTS_Y, np.ones_like(y, np.float32)) * r + y)
         return self.fresh[spots].max(0)
 
     def near(self, x, y):

@@ -5,7 +5,7 @@ import math
 import numpy as np
 
 from ..engine.render import Texture
-from ..stage import GOLD, GREEN, RAINBOW, RED, TAU, WHITE, Flock, Game, H, W, bounce, clamp, ease
+from ..stage import CROWN, GOLD, GREEN, RAINBOW, RED, TAU, WHITE, Flock, Game, H, W, bounce, clamp, ease
 
 
 class BalloonParty(Game):
@@ -406,13 +406,15 @@ class LavaFloor(Game):
 class PicnicPatrol(Game):
     id, name = "picnic_patrol", "Picnic Patrol"
     hint = "Chase the bugs away from the cupcake"
-    description = "Hungry bugs march on the picnic from all sides. Shoo them off before they reach the cake."
+    description = "Hungry bugs march on the picnic from all sides. Shoo them off, and stop the giant beetle queen at the end."
     accent = (255, 120, 110)
     medals = (35, 70, 110)
     MOST = 26
+    FINALE, STRENGTH = 26, 12  # when the queen comes, and how many hits she takes
 
     def build(self):
         self.bg, self.bugs, self.toys = self.gfx.backdrop("picnic"), self.gfx.sheet("bugs"), self.gfx.sheet("party")
+        self.queen = None
         n = self.MOST
         self.x, self.y, self.angle, self.speed, self.step, self.away = np.zeros((6, n))
         self.away[:] = -1
@@ -422,7 +424,7 @@ class PicnicPatrol(Game):
     def start(self, room):
         self.away[:] = -1
         self.x[:] = -999
-        self.wait, self.bites = 0.5, 0
+        self.wait, self.bites, self.queen = 0.5, 0, None
 
     def _spawn(self):
         free = np.flatnonzero(self.x < -500)
@@ -455,8 +457,64 @@ class PicnicPatrol(Game):
         gone = here & run & ((np.abs(self.x - W / 2) > 760) | (np.abs(self.y - H / 2) > 480))
         self.x[gone] = -999
 
+    def _reign(self, dt, room):
+        """The queen walks slowly and takes many hits. Every one throws her back a little."""
+        queen = self.queen
+        if queen is None:
+            if self.clock < self.FINALE <= self.clock + dt:
+                side = self.rng.choice((-1, 1))
+                self.queen = {"x": W / 2 + side * 800, "y": H / 2 + self.random(-120, 120), "left": self.STRENGTH, "step": 0.0, "hold": 0.0, "speed": 74.0, "gone": 0.0}
+                self.fx.word("The queen is coming!", W / 2, 190, GOLD, 84, 2.0)
+                self.sound.play("whistle")
+            return
+        if queen["gone"]:
+            queen["gone"] += dt
+            return
+        to_x, to_y = W / 2 - queen["x"], H / 2 - queen["y"]
+        far = math.hypot(to_x, to_y)
+        queen["hold"] -= dt
+        queen["speed"] += (74 - queen["speed"]) * min(1, 5 * dt)
+        queen["x"] += to_x / max(far, 1) * queen["speed"] * dt
+        queen["y"] += to_y / max(far, 1) * queen["speed"] * dt
+        queen["step"] += abs(queen["speed"]) * dt * 0.05
+        x, y = queen["x"], queen["y"]
+        if queen["hold"] < 0 and 0 < x < W and float(room.field.hit(np.array([x]), np.array([y]), 80)[0]) > 0.5:
+            queen["left"] -= 1
+            queen["hold"], queen["speed"] = 0.28, -330.0
+            self.award(2, x, y - 90)
+            self.fx.burst(x, y, GOLD, 16, 460, 34)
+            self.sound.play("bonk")
+            if queen["left"] <= 0:
+                queen["gone"] = 1e-3
+                self.award(20, x, y - 60, text="+20")
+                self.fx.words[-1][4:] = [110, 1.6, 1.6]
+                self.fx.confetti(x, y, 80, 900)
+                self.fx.star(x, y, 12, 640)
+                self.sound.play("win")
+        elif far < 110:
+            queen["gone"], self.shake = 1e-3, 1.0
+            self.bites = min(6, self.bites + 3)
+            self.award(-5, W / 2, H / 2 - 90, text="Yum!  -5")
+            self.sound.play("munch")
+
+    def _draw_queen(self):
+        queen, gfx = self.queen, self.gfx
+        size = 270 * max(0.0, 1 - queen["gone"] * 2.5)
+        if size <= 0:
+            return
+        x, y = queen["x"], queen["y"]
+        angle = math.atan2(H / 2 - y, W / 2 - x) + queen["gone"] * 9
+        gfx.draw(gfx.shadow, x + 14, y + 22, size * 1.02, size * 0.8, angle=angle, alpha=0.45, color=(70, 10, 10))
+        self.bugs.draw(4 + int(queen["step"]) % 4, x, y, size, angle=angle, color=WHITE if queen["hold"] < 0 else (255, 180, 170))
+        self.fx.ui.draw(CROWN, x + math.cos(angle) * size * 0.3, y + math.sin(angle) * size * 0.3 - 18, size * 0.36)
+        width = 150 * queen["left"] / self.STRENGTH
+        gfx.plate(x, y - size * 0.62, 166, 24, self.dark(), 0.9, 12)
+        if width > 8:
+            gfx.plate(x - 75 + width / 2, y - size * 0.62, width, 13, GOLD, 1.0, 6, shadow=False)
+
     def play(self, dt, room):
         self._crawl(dt)
+        self._reign(dt, room)
         self.shake = max(0, self.shake - 2 * dt)
         self.wait -= dt
         if self.wait < 0:
@@ -489,16 +547,19 @@ class PicnicPatrol(Game):
             size = np.array([104, 92, 100])[self.kind[i]] * (1 + 0.25 * np.exp(-self.away[i] * 6) * run)
             self.ren.sprites(gfx.shadow, self.x[i] + 7, self.y[i] + 11, size, size * 0.72, self.angle[i], color=(70, 10, 10), alpha=0.4)
             self.bugs.draw(self.kind[i] * 4 + (self.step[i] % 4).astype(int), self.x[i], self.y[i], size, angle=self.angle[i])
+        if self.queen:
+            self._draw_queen()
 
 
 class WhackAMole(Game):
     id, name = "whack_a_mole", "Whack-a-Mole"
     hint = "Bonk the moles when they pop up"
-    description = "Cheeky moles at the funfair. Golden ones are worth more, helmets need two hits."
+    description = "Cheeky moles at the funfair. Helmets need two hits, golden ones are worth more, and a gold rush ends every round."
     accent = (255, 176, 80)
     versus = True
-    medals = (30, 60, 100)
+    medals = (30, 70, 120)
     SPOTS = ((190, 380), (490, 360), (790, 360), (1090, 380), (150, 600), (440, 610), (840, 610), (1130, 600))
+    FINALE = 14  # seconds at the end when most moles are golden
 
     def build(self):
         self.bg, self.sheet = self.gfx.backdrop("carnival"), self.gfx.sheet("moles")
@@ -516,7 +577,8 @@ class WhackAMole(Game):
         free = np.flatnonzero((self.stay <= 0) & (self.up <= 0.02))
         if len(free):
             i = self.rng.choice(free)
-            self.kind[i] = self.rng.choice((0, 1, 3, 4, 5), p=(0.42, 0.24, 0.1, 0.12, 0.12))
+            rush = self.playing and self.clock < self.FINALE
+            self.kind[i] = self.rng.choice((0, 1, 3, 4, 5), p=(0.2, 0.12, 0.6, 0.04, 0.04) if rush else (0.42, 0.24, 0.1, 0.12, 0.12))
             self.stay[i], self.hits[i], self.dizzy[i] = self.random(1.3, 2.2) * (1 - 0.45 * late), 2 if self.kind[i] > 3 else 1, 0
             self.sound.play("squeak")
 
@@ -538,6 +600,10 @@ class WhackAMole(Game):
     def play(self, dt, room):
         self._move(dt)
         late = 1 - self.clock / self.seconds
+        if self.clock < self.FINALE <= self.clock + dt:
+            self.fx.word("Gold rush!", W / 2, H / 2 - 40, GOLD, 120, 1.8)
+            self.fx.confetti(W / 2, 200, 60, 900, np.array([GOLD], np.float32))
+            self.sound.play("whistle")
         self.wait -= dt
         if self.wait < 0:
             self.wait = self.random(0.3, 0.9) * (1.1 - 0.6 * late)

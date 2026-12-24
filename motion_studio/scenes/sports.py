@@ -30,16 +30,18 @@ class Duel(Game):
 class Soccer(Duel):
     id, name = "soccer", "Soccer"
     hint = "Red shoots to the right, blue to the left"
-    description = "Kick the ball with your feet. Watch out for the goalkeepers, and for the second ball at the end."
+    description = "Kick the ball with your feet. Alone you meet a robot that wants to score as well. A second ball joins at the end."
     accent = (120, 226, 110)
     music = "sport"
     seconds = 120
     LEFT, RIGHT, TOP, BOTTOM, GOAL = 64, 1216, 57, 660, (268, 450)
+    HOME, REACH = 950.0, 76  # where the robot waits, and how far away it kicks
 
     def build(self):
-        self.bg, self.sheet = self.gfx.backdrop("pitch"), self.gfx.sheet("sport")
+        self.bg, self.sheet, self.parts = self.gfx.backdrop("pitch"), self.gfx.sheet("sport"), self.gfx.sheet("robots")
         self.balls = [self._ball()]
         self.keepers = [H / 2, H / 2]
+        self.robot, self.lean, self.kicked = np.array([self.HOME, H / 2]), 0.0, 9.0
         self.cheer = 0.0
 
     def _ball(self):
@@ -48,9 +50,42 @@ class Soccer(Duel):
 
     def start(self, room):
         self.balls = [self._ball()]
+        self.robot[:] = self.HOME, H / 2
 
     def ambient(self, dt, room):
         self._roll(dt, room, False)
+
+    def _run(self, dt):
+        """The computer's striker gets behind the nearest ball and shoots at the left goal."""
+        self.kicked += dt
+        robot = self.robot
+        ball = min(self.balls, key=lambda b: math.hypot(b["x"] - robot[0], b["y"] - robot[1]))
+        spot = np.array([ball["x"], ball["y"]], float)
+        corner = self.GOAL[0] + 34 if self.keepers[0] > H / 2 else self.GOAL[1] - 34
+        aim = (self.LEFT, corner) - spot
+        aim /= max(np.hypot(*aim), 1.0)
+        gap = spot - robot
+        far = np.hypot(*gap)
+        if ball["wait"] > 0 or ball["x"] < W * 0.24 and math.hypot(ball["vx"], ball["vy"]) > 50:  # it leaves a ball in play there to the players
+            goal = np.array([self.HOME, H / 2 + (spot[1] - H / 2) * 0.5])
+        elif gap[0] > 0:  # it must not push the ball towards its own goal
+            goal = spot + (90, 88 if gap[1] < 0 else -88)
+        else:
+            goal = spot - aim * 44
+        # It hurries when it is behind, and takes it easy when it leads.
+        pace = clamp(235 + 28 * (self.points[0] - self.points[1]), 170, 320)
+        way = goal - robot
+        length = np.hypot(*way)
+        step = way * min(1.0, pace * dt / max(length, 1e-3))
+        robot += step
+        robot[0], robot[1] = clamp(robot[0], self.LEFT + 120, self.RIGHT - 110), clamp(robot[1], self.TOP + 60, self.BOTTOM - 40)
+        self.lean += (clamp(step[0] / max(dt, 1e-3) / 900, -0.3, 0.3) - self.lean) * min(1, 8 * dt)
+        if far < self.REACH and gap[0] < 12 and ball["wait"] <= 0 and self.kicked > 0.9:
+            self.kicked = 0.0
+            power = self.random(600, 840) * (1 - 0.12 * clamp(self.points[1] - self.points[0], 0, 3))
+            ball["vx"], ball["vy"] = aim[0] * power, aim[1] * power + self.random(-60, 60)
+            self.sound.play("kick")
+            self.fx.burst(ball["x"], ball["y"], (150, 230, 255), 9, 280, 24)
 
     def play(self, dt, room):
         if self.clock < 30 and len(self.balls) == 1:
@@ -62,10 +97,13 @@ class Soccer(Duel):
     def _roll(self, dt, room, scoring):
         f = room.field
         self.cheer = max(0, self.cheer - dt)
+        if not self.versus_people:
+            self._run(dt)
         for side in (0, 1):
             ahead = min(self.balls, key=lambda b: abs(b["x"] - side * W))
-            pace = 230 if side and not self.versus_people else 170
-            goal = clamp(ahead["y"], self.GOAL[0] + 30, self.GOAL[1] - 30)
+            pace = 130 if self.versus_people or side else 100  # alone, the player defends as well
+            near = abs(ahead["x"] - side * W) < W * 0.4
+            goal = clamp(ahead["y"] if near else H / 2 + 62 * math.sin(self.age * 1.3 + side), self.GOAL[0] + 30, self.GOAL[1] - 30)
             self.keepers[side] += clamp(goal - self.keepers[side], -pace * dt, pace * dt)
         for ball in list(self.balls):
             if ball["wait"] > 0:
@@ -84,6 +122,9 @@ class Soccer(Duel):
                     ball["kick"] = 0.35
                     self.sound.play("kick")
                     self.fx.burst(x, y, (220, 255, 200), 8, 260, 22)
+            wide = y - clamp(y, self.GOAL[0] + 30, self.GOAL[1] - 30)
+            if abs(ball["vx"]) > 350 and abs(x - W / 2) > 120 and (ball["vx"] > 0) == (x > W / 2):
+                ball["vy"] -= wide * 9 * dt  # a hard shot that would miss bends a little towards the goal
             pace = math.hypot(ball["vx"], ball["vy"])
             limit = min(1.0, 1250 / max(pace, 1)) * (1 - 0.55 * dt)
             ball["vx"], ball["vy"] = ball["vx"] * limit, ball["vy"] * limit
@@ -100,7 +141,7 @@ class Soccer(Duel):
             self.sound.play("clack")
         for side, line, sign in ((0, self.LEFT, 1), (1, self.RIGHT, -1)):
             keeper = line + sign * 40
-            if abs(ball["x"] - keeper) < r + 14 and abs(ball["y"] - self.keepers[side]) < 56 and ball["vx"] * sign < 0:
+            if abs(ball["x"] - keeper) < r + 14 and abs(ball["y"] - self.keepers[side]) < 40 and ball["vx"] * sign < 0:
                 ball["vx"] = abs(ball["vx"]) * sign * 0.95 + sign * 160
                 ball["vy"] += (ball["y"] - self.keepers[side]) * 5
                 self.sound.play("bonk")
@@ -130,14 +171,26 @@ class Soccer(Duel):
         gfx = self.gfx
         for side, x in ((0, self.LEFT + 40), (1, self.RIGHT - 40)):
             y, color = self.keepers[side], (RED, BLUE)[side]
-            gfx.draw(gfx.shadow, x + 6, y + 10, 92, 150, alpha=0.45, color=(0, 30, 0))
-            gfx.plate(x, y, 40, 112, color, 1.0, 20)
+            gfx.draw(gfx.shadow, x + 6, y + 10, 88, 122, alpha=0.45, color=(0, 30, 0))
+            gfx.plate(x, y, 40, 84, color, 1.0, 20)
             for hand in (-1, 1):
-                self.fx.ui.draw(HAND, x + (10 if side == 0 else -10), y + hand * 48, 66, angle=(math.pi / 2 if side == 0 else -math.pi / 2), flip=hand > 0)
+                self.fx.ui.draw(HAND, x + (10 if side == 0 else -10), y + hand * 36, 60, angle=(math.pi / 2 if side == 0 else -math.pi / 2), flip=hand > 0)
+        if not self.versus_people:
+            self._draw_robot()
         for ball in self.balls:
             grow = float(bounce(1 - ball["wait"], 0.5)) if ball["wait"] > 0 else 1.0
             gfx.draw(gfx.shadow, ball["x"] + 8, ball["y"] + 14, 92 * grow, 78 * grow, alpha=0.55, color=(0, 30, 0))
             self.sheet.draw(2, ball["x"], ball["y"], 78 * grow, angle=ball["turn"])
+
+    def _draw_robot(self):
+        gfx, (x, y) = self.gfx, self.robot
+        kick = math.sin(min(self.kicked / 0.3, 1) * math.pi)
+        hover = math.sin(self.age * 5) * 4
+        gfx.draw(gfx.shadow, x + 6, y + 20, 130, 84, alpha=0.55, color=(0, 30, 0))
+        gfx.draw(gfx.glow, x, y + 14, 120, 70, color=(90, 230, 255), alpha=0.7, additive=True)  # it floats
+        x -= kick * 20
+        self.parts.draw(4, x, y - 18 + hover, 124, angle=self.lean - kick * 0.25)
+        self.parts.draw(3, x + self.lean * 60 - kick * 10, y - 84 + hover * 1.4, 104, angle=self.lean * 1.4 - kick * 0.35)
 
 
 class AirHockey(Duel):
@@ -260,15 +313,43 @@ class AirHockey(Duel):
             self.sheet.draw(3 + side, x, y, 128)
 
 
+def score_card(rolls):
+    """(marks, total, closed) of every bowling frame begun, and the score so far.
+
+    The total of a frame is None while a strike or spare waits for the next throws to count.
+    """
+    frames, at, score = [], 0, 0
+    for n in range(10):
+        if at >= len(rolls):
+            break
+        strike = rolls[at] == 10
+        bonus = strike or sum(rolls[at:at + 2]) == 10
+        size = (3 if bonus else 2) if n == 9 else 1 if strike else 2
+        own, counted = rolls[at:at + size], rolls[at:at + (3 if bonus else 2)]
+        score += sum(counted)
+        marks, standing = "", 10
+        for pins in own:
+            if pins == standing:
+                marks += "X" if marks[-1:] in ("", "X", "/") else "/"
+                standing = 10
+            else:
+                marks += str(pins or "-")
+                standing -= pins
+        frames.append((marks, score if len(counted) == (3 if bonus else 2) else None, len(own) == size))
+        at += size
+    return frames, score
+
+
 class Bowling(Game):
     id, name = "bowling", "Bowling"
     hint = "Move to aim, swing forward to bowl"
-    description = "Line up the ball by moving left and right, then swing towards the pins. Strikes count double."
+    description = "Ten frames with the real rules for strikes and spares, alone or two teams in turn. Aim by moving, then swing."
     accent = (255, 170, 90)
     music = "sport"
-    seconds = 100
-    medals = (40, 80, 130)
-    noun = "pins"
+    versus = True
+    seconds = 160       # plenty for ten frames, twice that for two teams
+    medals = (70, 110, 160)
+    noun = "points"
     # Perspective of the painted lane: rows above this line are the far wall.
     HORIZON, DEPTH = 247.0, 473.0
     HEAD, BACK = 4.1, 6.0
@@ -276,18 +357,29 @@ class Bowling(Game):
     def build(self):
         self.bg, self.sheet = self.gfx.backdrop("lane"), self.gfx.sheet("sport")
         self.aim = 0.0
+        self.rolls, self.turn = [[], []], 0
+        self._keep_card()
         self._rack()
 
     def _rack(self):
         spots = [((k - row / 2) * 0.305, row * 0.264) for row in range(4) for k in range(row + 1)]
         self.pins = np.array([(x, y, 0.0, 0.0) for x, y in spots])
-        self.fallen = np.full(10, -1.0)
+        self.fallen, self.gone = np.full(10, -1.0), 0
         self.lean = np.zeros(10)
         self.drop = 0.7
-        self.throws, self.ball, self.rest = 0, None, 0.0
+        self.ball, self.rest = None, 0.0
 
     def start(self, room):
+        self.rolls, self.turn = [[], []], 0
+        self._keep_card()
+        if self.teams:
+            self.clock = 2.0 * self.seconds
         self._rack()
+
+    def _keep_card(self):
+        """Work out the score card. It only changes after a throw."""
+        self.cards = [score_card(rolls)[0] for rolls in self.rolls]
+        self.kept_card = None
 
     def place(self, x, z):
         """Screen position and scale of a point on the lane: x in meters, z in depth units."""
@@ -304,12 +396,17 @@ class Bowling(Game):
 
     def play(self, dt, room):
         self.drop = max(0, self.drop - dt)
-        self._tumble(dt)
+        # Small steps of nearly the same length, or a slow frame would leave more pins standing.
+        steps = max(1, math.ceil(dt * 120 - 0.01))
+        for _ in range(steps):
+            self._tumble(dt / steps)
+            if self.ball:
+                self._bowl(dt / steps)
         if self.ball is None:
             if self.rest > 0:
                 self.rest -= dt
-                if self.rest <= 0 and (self.throws >= 2 or (self.fallen >= 0).all()):
-                    self._rack()
+                if self.rest <= 0:
+                    self._next()
                 return
             if room.blobs:
                 blob = max(room.blobs, key=lambda b: b.y + b.speed * 0.3)
@@ -318,13 +415,11 @@ class Bowling(Game):
                 if self.drop <= 0 and blob.speed > 480 and (blob.vy < -300 or room.view_mode != "floor" and blob.speed > 900):
                     self.ball = [self.aim, 1.12, clamp(blob.vx / 5200, -0.11, 0.11), 3.4 + min(2.2, blob.speed / 700), 0.0]
                     self.sound.play("roll")
-        else:
-            self._bowl(dt)
 
     def _bowl(self, dt):
         ball = self.ball
-        for _ in range(4):
-            step = dt / 4
+        for _ in range(2):
+            step = dt / 2
             ball[1] += ball[3] * step
             ball[0] += ball[2] * ball[3] * step
             ball[4] += ball[3] * step * 5
@@ -344,22 +439,38 @@ class Bowling(Game):
                 ball[2] -= normal[0] * 0.05
         if ball[1] > self.BACK + 0.8:
             self.ball = None
-            self.throws += 1
             self.rest = 1.7
-            down = int((self.fallen >= 0).sum())
-            fresh = down - getattr(self, "before", 0) if self.throws == 2 else down
-            self.before = down
-            strike, spare = down == 10 and self.throws == 1, down == 10 and self.throws == 2
-            points = 20 if strike else fresh + 5 if spare else fresh
-            if points:
-                self.award(points, W / 2, 200, text="STRIKE!" if strike else "SPARE!" if spare else f"+{points}")
+            rolls = self.rolls[self.turn]
+            pins = int((self.fallen >= 0).sum()) - self.gone
+            self.gone += pins
+            rolls.append(pins)
+            self._keep_card()
+            mark = self.cards[self.turn][-1][0][-1]
+            strike, spare = mark == "X", mark == "/"
+            if pins:
+                gain = score_card(rolls)[1] - self.points[self.turn]
+                self.award(gain, W / 2, 246, team=self.turn, text="STRIKE!" if strike else "SPARE!" if spare else f"+{pins}")
             else:
-                self.fx.word("So close!", W / 2, 200, (220, 220, 255), 60)
+                self.fx.word("So close!", W / 2, 246, (220, 220, 255), 60)
             if strike or spare:
                 self.fx.words[-1][4:] = [130, 1.8, 1.8]
                 self.fx.confetti(W / 2, 260, 80, 900)
                 self.fx.star(W / 2, 260, 10, 600)
                 self.sound.play("win")
+
+    def _next(self):
+        """Set up the next throw, hand over to the other team, or end the round."""
+        card = self.cards[self.turn]
+        if card[-1][2]:
+            if self.teams:
+                self.turn = 1 - self.turn
+            card = self.cards[self.turn]
+            if len(card) == 10 and card[-1][2]:
+                self.finish()
+                return
+            self._rack()
+        elif self.gone == 10:
+            self._rack()
 
     def _hit(self, i):
         if self.fallen[i] < 0:
@@ -377,7 +488,7 @@ class Bowling(Game):
         for i in moving:
             gap = self.pins[:, :2] - self.pins[i, :2]
             d = np.hypot(gap[:, 0], gap[:, 1])
-            for j in np.flatnonzero((d < 0.19) & (self.fallen < 0)):  # a fallen pin sweeps a wide space
+            for j in np.flatnonzero((d < 0.178) & (self.fallen < 0)):  # a fallen pin sweeps a wide space
                 normal = gap[j] / max(d[j], 1e-3)
                 push = float(self.pins[i, 2:] @ normal)
                 if push > 0.35:
@@ -427,13 +538,42 @@ class Bowling(Game):
 
     def hud(self):
         super().hud()
+        if self.kept_card is None:
+            self.kept_card = self.ren.keep(self._draw_card)
+        else:
+            self.ren.repeat(self.kept_card)
         standing = self.fallen < 0
-        self.gfx.plate(W - 118, 86, 190, 142, self.dark(), 0.88, 34)
+        top = 100 if self.teams else 15
+        self.gfx.plate(W - 100, top + 62, 160, 124, self.dark(), 0.88, 30)
         k = 0
         for row in range(4):
             for c in range(row + 1):
-                self.gfx.draw(self.gfx.disc, W - 118 + (c - row / 2) * 38, 136 - row * 31, 26, color=(250, 248, 255) if standing[k] else (90, 74, 126))
+                self.gfx.draw(self.gfx.disc, W - 100 + (c - row / 2) * 33, top + 104 - row * 27, 23, color=(250, 248, 255) if standing[k] else (90, 74, 126))
                 k += 1
+        if self.teams and self.ball is None and self.rest <= 0:
+            color = (RED, BLUE)[self.turn]
+            self.gfx.plate(W / 2, H - 34, 330, 50, color, 0.95, 25)
+            self.gfx.text(("Red team, your turn!", "Blue team, your turn!")[self.turn], W / 2, H - 34, 30, fit=300)
+
+    def _draw_card(self):
+        """Ten boxes with the marks and the running total, one row for each team."""
+        gfx, wide = self.gfx, 82
+        for team in range(1 + self.teams):
+            y, color = 112 + 58 * team, (RED, BLUE)[team] if self.teams else self.dark()
+            card = self.cards[team]
+            now = len(card) - 1 if card and not card[-1][2] else len(card)
+            gfx.plate(W / 2, y, wide * 10 + 16, 54, color, 0.9, 18)
+            for n in range(10):
+                x = W / 2 + (n - 4.5) * wide
+                mine = n == now and team == self.turn
+                gfx.rect(x - wide / 2 + 2, y - 23, wide - 4, 46, WHITE if mine else (20, 10, 44), 0.30 if mine else 0.38)
+                if n < len(card):
+                    marks, total, _ = card[n]
+                    gfx.text(" ".join(marks), x, y - 11, 22, GOLD, edge=None)
+                    if total is not None:
+                        gfx.text(total, x, y + 10, 26, edge=None)
+                else:
+                    gfx.text(n + 1, x, y, 22, (190, 178, 224), edge=None)
 
 
 class Pinball(Game):
@@ -606,8 +746,8 @@ class Pinball(Game):
 
 class RobotBoxing(Duel):
     id, name = "robot_boxing", "Robot Boxing"
-    hint = "Punch the air and your robot punches too"
-    description = "Two toy robots in the ring. Quick punches on your side knock the other robot's head off its spring."
+    hint = "Punch the air! Hold your hands up to block"
+    description = "Two toy robots in the ring. Punch, block with raised hands, and land three in a row for a mega punch."
     accent = (255, 110, 110)
     music = "sport"
     seconds = 90
@@ -620,9 +760,12 @@ class RobotBoxing(Duel):
         self.landed = [[True, True], [True, True]]
         self.hurt, self.down = [0.0, 0.0], [0.0, 0.0]
         self.cool, self.brain, self.hand = [0.0, 0.0], 1.0, [0, 0]
+        self.guard, self.lift, self.combo = [0.0, 0.0], [0.0, 0.0], [0, 0]
+        self.plan = 0.0  # time until the computer's punch, which it shows beforehand
 
     def start(self, room):
         self.health[:], self.down[:] = [100.0, 100.0], [0.0, 0.0]
+        self.guard[:], self.combo[:], self.plan = [0.0, 0.0], [0, 0], 0.0
 
     def ambient(self, dt, room):
         self._robots(dt, [self.rng.random() < dt * 0.8, self.rng.random() < dt * 0.8], False)
@@ -631,20 +774,37 @@ class RobotBoxing(Duel):
         fists = [False, False]
         for blob in room.blobs:
             side = int(blob.x > W / 2)
-            if blob.speed > 420 and (side == 0 or self.versus_people or blob.x < W * 0.6):
-                fists[side if self.versus_people else 0] = True
+            if side == 0 or self.versus_people or blob.x < W * 0.6:
+                mine = side if self.versus_people else 0
+                if blob.speed > 420:
+                    fists[mine] = True
+                elif blob.y < H * 0.36 and blob.speed < 240:
+                    self.guard[mine] = 0.2
         if not self.versus_people:
-            self.brain -= dt
-            if self.brain < 0:
-                fists[1] = True
-                self.brain = self.random(0.5, 1.5) * (0.75 + 0.4 * self.clock / self.seconds)
+            self._think(dt, fists)
         self._robots(dt, fists, True)
+
+    def _think(self, dt, fists):
+        """The computer winds up in plain sight before it punches, and sometimes blocks."""
+        if self.plan > 0:
+            self.plan -= dt
+            fists[1] = self.plan <= 0
+            return
+        self.brain -= dt
+        if self.brain < 0:
+            self.brain = self.random(0.15, 1.05) * (0.75 + 0.4 * self.clock / self.seconds)
+            if self.rng.random() < 0.22:
+                self.guard[1] = 0.7
+            else:
+                self.plan = 0.45
 
     def _robots(self, dt, fists, scoring):
         for side in (0, 1):
             other = 1 - side
             self.cool[side] -= dt
             self.hurt[side] = max(0, self.hurt[side] - 3 * dt)
+            self.guard[side] = 0.0 if fists[side] else max(0.0, self.guard[side] - dt)
+            self.lift[side] += ((self.guard[side] > 0) - self.lift[side]) * min(1, 14 * dt)
             self.shown[side] += (self.health[side] - self.shown[side]) * min(1, 6 * dt)
             if self.down[side] > 0:
                 self.down[side] += dt
@@ -663,19 +823,24 @@ class RobotBoxing(Duel):
 
     def _land(self, side, other, scoring):
         x, y = self.PLACE[other]
-        blocked = min(self.punch[other]) < 0.16
         spot = (x + (-50 if other else 50), y - 130)
-        if blocked:
-            self.fx.word("Clang!", W / 2, 250, (210, 224, 255), 60, 0.6)
+        if self.guard[other] > 0 or min(self.punch[other]) < 0.16:
+            self.combo[side] = 0
+            self.fx.word("Blocked!" if self.guard[other] > 0 else "Clang!", W / 2, 250, (210, 224, 255), 60, 0.6)
             self.sound.play("clack")
             return
+        self.combo[side], self.combo[other] = (self.combo[side] + 1) % 3, 0
+        mega = scoring and self.combo[side] == 0  # the third hit in a row
         self.hurt[other] = 1.0
-        self.fx.burst(*spot, GOLD, 14, 460, 36)
-        self.fx.ring(*spot, WHITE, 180, 0.25)
+        self.fx.burst(*spot, GOLD, 34 if mega else 14, 760 if mega else 460, 44 if mega else 36)
+        self.fx.ring(*spot, GOLD if mega else WHITE, 420 if mega else 180, 0.4 if mega else 0.25)
         self.sound.play("punch")
         if not scoring:
             return
-        self.health[other] -= self.random(7, 13)
+        if mega:
+            self.fx.word("Mega punch!", x, 250, GOLD, 72, 0.9)
+            self.sound.play("bonk")
+        self.health[other] -= self.random(17, 23) if mega else self.random(6, 11)
         if self.health[other] <= 0:
             self.health[other], self.down[other] = 0.0, 0.01
             self.award(1, x, 170, team=side, color=(RED, BLUE)[side], text="K.O.!")
@@ -710,6 +875,12 @@ class RobotBoxing(Duel):
             out = math.sin(min(p / 0.26, 1) * math.pi) if p < 0.26 else 0.0
             gx = x + sign * (96 + k * 24 + out * 270) - (1 - k) * sign * 150 * (1 - out)
             gy = y - 14 - out * 110 + bob * (1 if k else -1) + down * 30
+            cover = self.lift[side] * (1 - out)  # both gloves in front of the face
+            gx += (x + sign * (70 * k + 10) - gx) * cover
+            gy += (y - 84 - gy) * cover
+            if side and self.plan > 0 and k != self.hand[1]:
+                gx += 34 * (1 - self.plan / 0.45)
+                gfx.draw(gfx.glow, gx, gy, 300, color=GOLD, alpha=0.9, additive=True)
             self.sheet.draw(row + 2, gx, gy, 148 + out * 40, angle=sign * out * 1.1, flip=side == 1)
 
     def hud(self):
