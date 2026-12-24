@@ -5,11 +5,12 @@ import math
 import numpy as np
 
 from ..engine.render import Texture
-from ..stage import CROWN, GOLD, GREEN, RAINBOW, RED, TAU, WHITE, Flock, Game, H, W, bounce, clamp, ease
+from ..stage import GOLD, GREEN, RAINBOW, RED, TAU, WHITE, Flock, Game, H, W, bounce, clamp, ease
 
 
 class BalloonParty(Game):
     id, name = "balloon_party", "Balloon Party"
+    camera = "front"
     hint = "Pop as many balloons as you can"
     description = "Balloons drift up through the clouds. Pop them, catch the golden stars, keep your streak alive."
     accent = (255, 132, 170)
@@ -81,6 +82,7 @@ class BalloonParty(Game):
 
 class SheepRoundup(Game):
     id, name = "sheep_roundup", "Sheep Roundup"
+    camera = "above"
     hint = "Drive the sheep into the pen on the right"
     description = "You are the sheepdog. Work together to steer the whole woolly flock through the gate."
     accent = (150, 224, 110)
@@ -159,8 +161,8 @@ class SheepRoundup(Game):
         self.background(self.bg, room)
         s = self.sheep
         hop = np.abs(np.sin(s.phase * 3)) * np.minimum(1, self.panic * 2) * 9
-        self.ren.sprites(self.gfx.shadow, s.x + 8, s.y + 14, 124, 92, s.heading, color=(10, 44, 6), alpha=0.42)
-        self.animals.draw(self.dark_wool * 4 + (s.phase * 2 % 4).astype(int), s.x, s.y - hop, 128 + hop, angle=s.heading)
+        self.ren.sprites(self.gfx.shadow, s.x + 8 + hop, s.y + 14 + hop, 124, 92, s.heading, color=(10, 44, 6), alpha=0.42)
+        self.animals.draw(self.dark_wool * 4 + (s.phase * 2 % 4).astype(int), s.x, s.y, 128 + hop, angle=s.heading)  # a hop brings it closer
         if self.playing and not self.inside.any() and self.clock > self.seconds - 14:
             x = self.WALL - 60 + math.sin(self.age * 5) * 16
             self.gfx.text("Gate", x - 110, H / 2, 46, GOLD)
@@ -175,6 +177,7 @@ class SheepRoundup(Game):
 
 class SweetMatch(Game):
     id, name = "sweet_match", "Sweet Match"
+    camera = "above"
     hint = "Touch only the sweets shown at the top"
     description = "Look, think and grab: collect only the candy on the sign before it changes."
     accent = (255, 146, 196)
@@ -285,6 +288,7 @@ void main() {
 
 class LavaFloor(Game):
     id, name = "lava_floor", "The Floor Is Lava"
+    camera = "above"
     hint = "Stand on the green stones before the lava rises"
     description = "The classic living room game. Find a safe stone in time, then the floor floods with lava."
     accent = (255, 150, 60)
@@ -305,16 +309,16 @@ class LavaFloor(Game):
         self.rock = self._stone()
 
     def _stone(self):
-        """A chunky stone tile that takes any tint."""
+        """A chunky stone tile, seen from above, that takes any tint."""
         y, x = np.mgrid[-1:1:160j, -1:1:160j]
         d = (np.abs(x) ** 5 + np.abs(y) ** 5) ** 0.2
         wobble = 0.025 * np.sin(np.arctan2(y, x) * 7) + 0.015 * np.sin(np.arctan2(y, x) * 13 + 1)
-        body = np.clip((0.86 + wobble - d) * 40, 0, 1)
-        side = np.clip((0.86 + wobble - (np.abs(x) ** 5 + np.abs(y - 0.13) ** 5) ** 0.2) * 40, 0, 1)
+        body, side = np.clip((0.87 + wobble - d) * 40, 0, 1), np.clip((0.96 + wobble - d) * 40, 0, 1)
         grain = self.rng.normal(0, 1, (20, 20)).repeat(8, 0).repeat(8, 1) * 4
-        light = np.clip(214 - 30 * (x + y) + 30 * np.clip((d - 0.66) * 6, 0, 1) * np.sign(-(x + y)) + grain, 90, 255)
+        light = np.clip(214 - 30 * (x + y) + 30 * np.clip((d - 0.67) * 6, 0, 1) * np.sign(-(x + y)) + grain, 90, 255)
         out = np.zeros((160, 160, 4))
-        out[:, :, :3] = (light * body + 92 * side * (1 - body))[:, :, None]
+        rim = np.clip(104 - 52 * (x + y), 44, 170)  # the light comes from the upper left
+        out[:, :, :3] = (light * body + rim * side * (1 - body))[:, :, None]
         out[:, :, 3] = np.maximum(body, side) * 255
         return Texture.from_array(self.ren, out.astype(np.uint8), mipmap=True)
 
@@ -382,12 +386,12 @@ class LavaFloor(Game):
         warn = self.stage == "show" and self.timer < 1.6
         gray = np.array([[176, 158, 170]]) * (1 - 0.35 * blink * warn)
         tint = np.where(self.safe[order][:, None] & (self.stage != "calm"), [[126, 236, 130]], gray)
-        size = 168 * (1 - 0.12 * sink)
+        size = 168 * (1 - 0.24 * sink)  # it goes down, away from the eye
         seen = depth < 0.98
         if seen.any():
             self.ren.sprites(self.gfx.shadow, self.x[order][seen], self.y[order][seen] + 16, size[seen] * 1.16, size[seen] * 1.02,
                              color=(60, 0, 0), alpha=(1 - sink[seen]) * 0.6)
-            self.ren.sprites(self.rock, self.x[order][seen], self.y[order][seen] + sink[seen] * 26, size[seen], size[seen] * 0.88, self.turn[order][seen],
+            self.ren.sprites(self.rock, self.x[order][seen], self.y[order][seen], size[seen], size[seen] * 0.88, self.turn[order][seen],
                              color=tint[seen] if len(tint) > 1 else tint[0], alpha=1 - sink[seen] ** 3)
         if room.mirror is not None:
             self.gfx.mirror(room.mirror, room.mirror_alpha)
@@ -405,6 +409,7 @@ class LavaFloor(Game):
 
 class PicnicPatrol(Game):
     id, name = "picnic_patrol", "Picnic Patrol"
+    camera = "above"
     hint = "Chase the bugs away from the cupcake"
     description = "Hungry bugs march on the picnic from all sides. Shoo them off, and stop the giant beetle queen at the end."
     accent = (255, 120, 110)
@@ -413,7 +418,7 @@ class PicnicPatrol(Game):
     FINALE, STRENGTH = 26, 12  # when the queen comes, and how many hits she takes
 
     def build(self):
-        self.bg, self.bugs, self.toys = self.gfx.backdrop("picnic"), self.gfx.sheet("bugs"), self.gfx.sheet("party")
+        self.bg, self.bugs, self.meal = self.gfx.backdrop("picnic"), self.gfx.sheet("bugs"), self.gfx.sheet("picnic")
         self.queen = None
         n = self.MOST
         self.x, self.y, self.angle, self.speed, self.step, self.away = np.zeros((6, n))
@@ -505,8 +510,7 @@ class PicnicPatrol(Game):
         x, y = queen["x"], queen["y"]
         angle = math.atan2(H / 2 - y, W / 2 - x) + queen["gone"] * 9
         gfx.draw(gfx.shadow, x + 14, y + 22, size * 1.02, size * 0.8, angle=angle, alpha=0.45, color=(70, 10, 10))
-        self.bugs.draw(4 + int(queen["step"]) % 4, x, y, size, angle=angle, color=WHITE if queen["hold"] < 0 else (255, 180, 170))
-        self.fx.ui.draw(CROWN, x + math.cos(angle) * size * 0.3, y + math.sin(angle) * size * 0.3 - 18, size * 0.36)
+        self.meal.draw(int(queen["step"]) % 4, x, y, size, angle=angle, color=WHITE if queen["hold"] < 0 else (255, 180, 170))
         width = 150 * queen["left"] / self.STRENGTH
         gfx.plate(x, y - size * 0.62, 166, 24, self.dark(), 0.9, 12)
         if width > 8:
@@ -539,8 +543,8 @@ class PicnicPatrol(Game):
         gfx.draw(gfx.shadow, W / 2 + 8, H / 2 + 16, 300, 270, alpha=0.5, color=(70, 10, 10))
         gfx.draw(gfx.disc, W / 2, H / 2, 236, color=(252, 250, 246))
         gfx.draw(gfx.ring, W / 2, H / 2, 214, color=(160, 200, 236), alpha=0.7)
-        cake = 190 - 14 * self.bites
-        self.toys.draw(6, W / 2 + math.sin(self.age * 40) * 9 * self.shake, H / 2 - 8, cake, angle=math.sin(self.age * 2) * 0.03)
+        left = (4, 5, 5, 6, 6, 6, 7)[self.bites]  # whole, bitten, half, crumbs
+        self.meal.draw(left, W / 2 + math.sin(self.age * 40) * 9 * self.shake, H / 2, 176)
         i = np.flatnonzero(self.x > -500)
         if len(i):
             run = self.away[i] >= 0
@@ -553,6 +557,7 @@ class PicnicPatrol(Game):
 
 class WhackAMole(Game):
     id, name = "whack_a_mole", "Whack-a-Mole"
+    camera = "front"
     hint = "Bonk the moles when they pop up"
     description = "Cheeky moles at the funfair. Helmets need two hits, golden ones are worth more, and a gold rush ends every round."
     accent = (255, 176, 80)
@@ -655,6 +660,7 @@ class WhackAMole(Game):
 
 class FruitSlice(Game):
     id, name = "fruit_slice", "Fruit Splash"
+    camera = "front"
     hint = "Slice the fruit, mind the bombs"
     description = "Fruit flies through the air. Swipe through it with a fast hand, and leave the bombs alone."
     accent = (255, 110, 96)

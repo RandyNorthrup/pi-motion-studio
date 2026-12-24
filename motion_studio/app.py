@@ -44,6 +44,7 @@ def catalog():
     return [
         {
             "id": cls.id, "name": cls.name, "category": cls.category, "accent": list(cls.accent), "description": cls.description,
+            "camera": cls.camera, "floor": cls.suits("floor"),
             "game": hasattr(cls, "seconds"), "versus": getattr(cls, "versus", False), "computer": getattr(cls, "computer", False),
             "clears": cls.clear is not Scene.clear, "thumb": f"/thumb/{cls.id}.jpg",
         }
@@ -133,7 +134,7 @@ class Show:
         if not studio.autoplay or studio.paused or self.scene is None:
             self.program.stay = 0.0
             return
-        playlist = studio.playlist or tuple(i for i, cls in SCENES.items() if cls.category != "setup")
+        playlist = studio.playlist or tuple(i for i, cls in SCENES.items() if cls.category != "setup" and cls.suits(studio.view_mode))
         following = self.program.next_scene(dt, studio.scene_id, playlist, studio.autoplay_minutes * 60,
                                             phase=getattr(self.scene, "phase", ""), occupied=room.present > 0)
         if following:

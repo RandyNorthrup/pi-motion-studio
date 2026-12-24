@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-from ..stage import BLUE, GOLD, GREEN, HAND, RED, TAU, WHITE, Game, H, W, bounce, clamp
+from ..stage import BLUE, GOLD, GREEN, RED, TAU, WHITE, Game, H, W, bounce, clamp
 
 
 class Duel(Game):
@@ -29,6 +29,7 @@ class Duel(Game):
 
 class Soccer(Duel):
     id, name = "soccer", "Soccer"
+    camera = "above"
     hint = "Red shoots to the right, blue to the left"
     description = "Kick the ball with your feet. Alone you meet a robot that wants to score as well. A second ball joins at the end."
     accent = (120, 226, 110)
@@ -36,12 +37,13 @@ class Soccer(Duel):
     seconds = 120
     LEFT, RIGHT, TOP, BOTTOM, GOAL = 64, 1216, 57, 660, (268, 450)
     HOME, REACH = 950.0, 76  # where the robot waits, and how far away it kicks
+    KEEPER = 112             # drawn size
 
     def build(self):
-        self.bg, self.sheet, self.parts = self.gfx.backdrop("pitch"), self.gfx.sheet("sport"), self.gfx.sheet("robots")
+        self.bg, self.sheet, self.team = self.gfx.backdrop("pitch"), self.gfx.sheet("sport"), self.gfx.sheet("players")
         self.balls = [self._ball()]
-        self.keepers = [H / 2, H / 2]
-        self.robot, self.lean, self.kicked = np.array([self.HOME, H / 2]), 0.0, 9.0
+        self.keepers, self.shuffle = [H / 2, H / 2], [0.0, 0.0]
+        self.robot, self.heading, self.stride, self.kicked = np.array([self.HOME, H / 2]), math.pi, 0.0, 9.0
         self.cheer = 0.0
 
     def _ball(self):
@@ -68,18 +70,21 @@ class Soccer(Duel):
         far = np.hypot(*gap)
         if ball["wait"] > 0 or ball["x"] < W * 0.24 and math.hypot(ball["vx"], ball["vy"]) > 50:  # it leaves a ball in play there to the players
             goal = np.array([self.HOME, H / 2 + (spot[1] - H / 2) * 0.5])
-        elif gap[0] > 0:  # it must not push the ball towards its own goal
+        elif gap[0] > 12:  # it must not push the ball towards its own goal
             goal = spot + (90, 88 if gap[1] < 0 else -88)
         else:
-            goal = spot - aim * 44
+            goal = spot - aim * 58
         # It hurries when it is behind, and takes it easy when it leads.
         pace = clamp(235 + 28 * (self.points[0] - self.points[1]), 170, 320)
         way = goal - robot
         length = np.hypot(*way)
         step = way * min(1.0, pace * dt / max(length, 1e-3))
         robot += step
-        robot[0], robot[1] = clamp(robot[0], self.LEFT + 120, self.RIGHT - 110), clamp(robot[1], self.TOP + 60, self.BOTTOM - 40)
-        self.lean += (clamp(step[0] / max(dt, 1e-3) / 900, -0.3, 0.3) - self.lean) * min(1, 8 * dt)
+        robot[0], robot[1] = clamp(robot[0], self.LEFT + 60, self.RIGHT - 40), clamp(robot[1], self.TOP + 60, self.BOTTOM - 40)
+        walked = np.hypot(*step)
+        self.stride += walked * 0.045
+        look = aim if self.kicked < 0.3 else way if length > 20 else gap  # where it runs, or else at the ball
+        self.heading += ((math.atan2(look[1], look[0]) - self.heading + math.pi) % TAU - math.pi) * min(1, (20 if self.kicked < 0.3 else 8) * dt)
         if far < self.REACH and gap[0] < 12 and ball["wait"] <= 0 and self.kicked > 0.9:
             self.kicked = 0.0
             power = self.random(600, 840) * (1 - 0.12 * clamp(self.points[1] - self.points[0], 0, 3))
@@ -104,7 +109,9 @@ class Soccer(Duel):
             pace = 130 if self.versus_people or side else 100  # alone, the player defends as well
             near = abs(ahead["x"] - side * W) < W * 0.4
             goal = clamp(ahead["y"] if near else H / 2 + 62 * math.sin(self.age * 1.3 + side), self.GOAL[0] + 30, self.GOAL[1] - 30)
-            self.keepers[side] += clamp(goal - self.keepers[side], -pace * dt, pace * dt)
+            step = clamp(goal - self.keepers[side], -pace * dt, pace * dt)
+            self.keepers[side] += step
+            self.shuffle[side] += abs(step) * 0.08
         for ball in list(self.balls):
             if ball["wait"] > 0:
                 ball["wait"] -= dt
@@ -170,31 +177,27 @@ class Soccer(Duel):
         self.background(self.bg, room)
         gfx = self.gfx
         for side, x in ((0, self.LEFT + 40), (1, self.RIGHT - 40)):
-            y, color = self.keepers[side], (RED, BLUE)[side]
-            gfx.draw(gfx.shadow, x + 6, y + 10, 88, 122, alpha=0.45, color=(0, 30, 0))
-            gfx.plate(x, y, 40, 84, color, 1.0, 20)
-            for hand in (-1, 1):
-                self.fx.ui.draw(HAND, x + (10 if side == 0 else -10), y + hand * 36, 60, angle=(math.pi / 2 if side == 0 else -math.pi / 2), flip=hand > 0)
+            y = self.keepers[side]
+            gfx.draw(gfx.shadow, x + 6, y + 10, 84, 124, alpha=0.45, color=(0, 30, 0))
+            self.team.draw(4 + 4 * side + int(self.shuffle[side]) % 4, x, y, self.KEEPER, angle=side * math.pi)
         if not self.versus_people:
             self._draw_robot()
         for ball in self.balls:
             grow = float(bounce(1 - ball["wait"], 0.5)) if ball["wait"] > 0 else 1.0
             gfx.draw(gfx.shadow, ball["x"] + 8, ball["y"] + 14, 92 * grow, 78 * grow, alpha=0.55, color=(0, 30, 0))
-            self.sheet.draw(2, ball["x"], ball["y"], 78 * grow, angle=ball["turn"])
+            self.sheet.draw(0, ball["x"], ball["y"], 78 * grow, angle=ball["turn"])
 
     def _draw_robot(self):
         gfx, (x, y) = self.gfx, self.robot
-        kick = math.sin(min(self.kicked / 0.3, 1) * math.pi)
-        hover = math.sin(self.age * 5) * 4
-        gfx.draw(gfx.shadow, x + 6, y + 20, 130, 84, alpha=0.55, color=(0, 30, 0))
-        gfx.draw(gfx.glow, x, y + 14, 120, 70, color=(90, 230, 255), alpha=0.7, additive=True)  # it floats
-        x -= kick * 20
-        self.parts.draw(4, x, y - 18 + hover, 124, angle=self.lean - kick * 0.25)
-        self.parts.draw(3, x + self.lean * 60 - kick * 10, y - 84 + hover * 1.4, 104, angle=self.lean * 1.4 - kick * 0.35)
+        lunge = math.sin(min(self.kicked / 0.3, 1) * math.pi) * 20
+        x, y = x + math.cos(self.heading) * lunge, y + math.sin(self.heading) * lunge
+        gfx.draw(gfx.shadow, x + 8, y + 14, 142, 142, alpha=0.5, color=(0, 30, 0))
+        self.team.draw(int(self.stride) % 4, x, y, 146, angle=self.heading)
 
 
 class AirHockey(Duel):
     id, name = "air_hockey", "Air Hockey"
+    camera = "above"
     hint = "Your hand is the mallet. Red left, blue right"
     description = "The fast one from the arcade. Play against the computer or a friend on the other half."
     accent = (120, 200, 255)
@@ -307,10 +310,10 @@ class AirHockey(Duel):
         grow = float(bounce(0.8 - self.wait, 0.5)) if self.wait > 0 else 1.0
         x, y = self.puck
         gfx.draw(gfx.shadow, x + 5, y + 9, 88 * grow, alpha=0.4, color=(20, 40, 90))
-        self.sheet.draw(5, x, y, 92 * grow)
+        self.sheet.draw(3, x, y, 92 * grow)
         for side, (x, y) in enumerate(self.mallets):
             gfx.draw(gfx.shadow, x + 9, y + 16, 156, 148, alpha=0.5, color=(20, 40, 90))
-            self.sheet.draw(3 + side, x, y, 128)
+            self.sheet.draw(1 + side, x, y, 128)
 
 
 def score_card(rolls):
@@ -342,6 +345,7 @@ def score_card(rolls):
 
 class Bowling(Game):
     id, name = "bowling", "Bowling"
+    camera = "front"
     hint = "Move to aim, swing forward to bowl"
     description = "Ten frames with the real rules for strikes and spares, alone or two teams in turn. Aim by moving, then swing."
     accent = (255, 170, 90)
@@ -355,7 +359,7 @@ class Bowling(Game):
     HEAD, BACK = 4.1, 6.0
 
     def build(self):
-        self.bg, self.sheet = self.gfx.backdrop("lane"), self.gfx.sheet("sport")
+        self.bg, self.sheet = self.gfx.backdrop("lane"), self.gfx.sheet("bowling")
         self.aim = 0.0
         self.rolls, self.turn = [[], []], 0
         self._keep_card()
@@ -578,6 +582,7 @@ class Bowling(Game):
 
 class Pinball(Game):
     id, name = "pinball", "Cosmic Pinball"
+    camera = "above"
     hint = "Move left or right to swing that flipper"
     description = "A pinball table the size of a wall. Movement on the left or right half swings the flipper there."
     accent = (190, 140, 255)
@@ -746,6 +751,7 @@ class Pinball(Game):
 
 class RobotBoxing(Duel):
     id, name = "robot_boxing", "Robot Boxing"
+    camera = "front"
     hint = "Punch the air! Hold your hands up to block"
     description = "Two toy robots in the ring. Punch, block with raised hands, and land three in a row for a mega punch."
     accent = (255, 110, 110)

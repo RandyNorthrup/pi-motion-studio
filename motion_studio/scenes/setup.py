@@ -9,6 +9,7 @@ from ..stage import GOLD, GREEN, RED, H, Scene, W
 
 class CameraCheck(Scene):
     id, name, category = "camera_check", "Camera Check", "setup"
+    camera = "any"
     description = "Shows where the camera sees people. Use it to aim the camera, before and after calibration."
     accent = (92, 214, 124)
     music = ""

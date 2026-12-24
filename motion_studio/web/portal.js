@@ -13,6 +13,7 @@ const VIEW_HELP = {
   floor: "The camera looks down at the picture on the floor.",
   mirror: "The camera stands at the screen and looks at the players, who see themselves in the picture.",
 };
+const SURFACES = { above: "Floor", front: "Wall", any: "Floor or wall" };
 const POLL = 1000;
 
 let me = { csrf: "", role: null };
@@ -123,7 +124,9 @@ function card(scene, onclick, mark) {
   picture.loading = "lazy";
   const name = document.createElement("b");
   name.textContent = scene.name;
-  button.append(picture, name);
+  const surface = document.createElement("small");
+  surface.textContent = SURFACES[scene.camera];
+  button.append(picture, name, surface);
   if (mark) {
     const badge = document.createElement("span");
     badge.className = "mark";
@@ -165,13 +168,16 @@ function filter() {
 
 const playable = () => scenes.filter((s) => s.category !== "setup").map((s) => s.id);
 
+// An empty list means every scene that suits the surface.
+const suited = () => playable().filter((id) => status.view_mode !== "floor" || scenes.find((s) => s.id === id).floor);
+const program = () => status.playlist?.length ? status.playlist : suited();
+
 function togglePlaylist(id) {
-  // An empty list means every scene.
-  const chosen = new Set(status.playlist?.length ? status.playlist : playable());
+  const chosen = new Set(program());
   if (chosen.has(id)) chosen.delete(id); else chosen.add(id);
   if (!chosen.size) { toast("Keep at least one scene"); return; }
   const list = playable().filter((s) => chosen.has(s));
-  change({ playlist: list.length === playable().length ? [] : list });
+  change({ playlist: list.join() === suited().join() ? [] : list });
 }
 
 /* ---------- showing the state ---------- */
@@ -236,7 +242,7 @@ function showOutput(input) {
 }
 
 function showAdmin() {
-  const chosen = status.playlist?.length ? status.playlist : playable();
+  const chosen = program();
   all(".scene", $("playlist")).forEach((b) => b.setAttribute("aria-pressed", String(chosen.includes(b.dataset.scene))));
   text("playlist-count", `${chosen.length} of ${playable().length}`);
   $("hours").hidden = status.display !== "hours";

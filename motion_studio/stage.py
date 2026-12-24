@@ -102,8 +102,9 @@ class Particles:
 class Effects:
     """Sparks, confetti, stars, rings and floating text, on top of any scene."""
 
-    def __init__(self, gfx):
-        self.gfx, self.rng = gfx, np.random.default_rng()
+    def __init__(self, gfx, pull=1.0):
+        """``pull`` is how much things fall towards the lower edge: not at all when the camera looks straight down."""
+        self.gfx, self.rng, self.pull = gfx, np.random.default_rng(), pull
         self.sparks, self.paper, self.stars = Particles(700), Particles(400), Particles(120)
         self.rings, self.words = [], []
         self.ui = gfx.sheet("ui")
@@ -115,18 +116,18 @@ class Effects:
     def burst(self, x, y, color=GOLD, count=18, speed=420.0, size=34.0, gravity=300.0, life=0.7):
         vx, vy = self._spray(count, speed)
         self.sparks.add(np.full(count, x), y, vx, vy, color, life=life * self.rng.uniform(0.6, 1.1, count),
-                        size=size * self.rng.uniform(0.5, 1.2, count), gravity=gravity, drag=2.6)
+                        size=size * self.rng.uniform(0.5, 1.2, count), gravity=gravity * self.pull, drag=2.6)
 
     def confetti(self, x, y, count=26, speed=620.0, colors=RAINBOW):
         vx, vy = self._spray(count, speed)
-        self.paper.add(np.full(count, x), y, vx, vy - speed * 0.35, colors[self.rng.integers(len(colors), size=count)],
-                       life=self.rng.uniform(1.0, 1.9, count), size=self.rng.uniform(9, 17, count), gravity=560.0, drag=1.9,
+        self.paper.add(np.full(count, x), y, vx, vy - speed * 0.35 * self.pull, colors[self.rng.integers(len(colors), size=count)],
+                       life=self.rng.uniform(1.0, 1.9, count), size=self.rng.uniform(9, 17, count), gravity=560.0 * self.pull, drag=1.9,
                        spin=self.rng.uniform(-9, 9, count))
 
     def star(self, x, y, count=6, speed=420.0, size=44.0):
         vx, vy = self._spray(count, speed)
-        self.stars.add(np.full(count, x), y, vx, vy - 120, WHITE, life=self.rng.uniform(0.7, 1.1, count),
-                       size=size * self.rng.uniform(0.6, 1.1, count), gravity=500.0, spin=self.rng.uniform(-5, 5, count), cell=STAR)
+        self.stars.add(np.full(count, x), y, vx, vy - 120 * self.pull, WHITE, life=self.rng.uniform(0.7, 1.1, count),
+                       size=size * self.rng.uniform(0.6, 1.1, count), gravity=500.0 * self.pull, spin=self.rng.uniform(-5, 5, count), cell=STAR)
 
     def ring(self, x, y, color=WHITE, size=220.0, life=0.5):
         self.rings.append([x, y, color, size, life, life])
@@ -176,6 +177,9 @@ class Scene:
 
     id = name = hint = ""
     category = "nature"  # nature | world | games | music | pets
+    # Where the picture is seen from. All art of a scene has to share this view, or the illusion breaks:
+    # "above" looks straight down and suits a floor, "front" stands upright and suits a wall, "any" has no up or down.
+    camera = ""
     accent = (90, 200, 240)
     description = ""
     music = "calm"
@@ -183,7 +187,7 @@ class Scene:
     def __init__(self, gfx, sound):
         self.gfx, self.ren, self.sound = gfx, gfx.ren, sound
         self.rng = np.random.default_rng()
-        self.fx = Effects(gfx)
+        self.fx = Effects(gfx, 0.0 if self.camera == "above" else 1.0)
         self.age = 0.0
         self.score = self.best = 0
         self.build()
@@ -225,6 +229,11 @@ class Scene:
     def dark(self):
         """A deep plate color that suits the scene."""
         return tuple(int(c * 0.16 + i * 0.75) for c, i in zip(self.accent, INK, strict=True))
+
+    @classmethod
+    def suits(cls, surface):
+        """Whether the scene looks right there. Things that stand upright look fallen over on a floor."""
+        return surface != "floor" or cls.camera != "front"
 
     # Helpers for scenes.
     def background(self, tex, room):

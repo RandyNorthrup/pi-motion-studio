@@ -22,9 +22,10 @@ SHEETS = {
     "party": (3, 3, 256, False), "pond": (3, 3, 256, False), "flowers": (3, 3, 192, False), "beach": (4, 3, 256, True), "farm": (4, 3, 256, True),
     "moles": (3, 3, 384, False), "bugs": (4, 3, 256, True), "fruit": (3, 3, 256, False), "leaves": (3, 3, 160, False),
     "koi": (4, 3, 320, True), "reef": (4, 3, 256, True), "butterflies": (4, 3, 160, True), "arctic": (4, 3, 256, True),
-    "critters": (4, 3, 256, True), "sport": (3, 3, 256, False), "pinball": (3, 3, 256, False), "candies": (3, 3, 224, False),
+    "critters": (4, 3, 256, True), "sport": (3, 2, 256, False), "bowling": (2, 1, 256, False), "pinball": (3, 3, 256, False), "candies": (3, 3, 224, False),
     "robots": (3, 2, 400, False), "drums": (3, 3, 384, False), "planets": (3, 3, 256, False), "landmarks": (4, 3, 288, False),
     "animals": (4, 3, 256, False), "ui": (3, 3, 224, False), "safari": (4, 3, 320, True), "savanna": (4, 3, 256, True),
+    "players": (4, 3, 256, True), "picnic": (4, 2, 288, True),
 }
 
 

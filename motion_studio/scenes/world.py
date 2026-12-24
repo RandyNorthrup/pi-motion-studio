@@ -70,6 +70,7 @@ void main() {
 
 class PlanetEarth(Scene):
     id, name, category = "planet_earth", "Planet Earth", "world"
+    camera = "front"
     hint = "Swipe to spin the globe, touch a landmark to visit it"
     description = "A globe of the whole Earth. Spin it with a swipe, pause on a country to learn its name, open postcards from twelve landmarks."
     accent = (110, 196, 255)
@@ -344,6 +345,7 @@ WILDLIFE = (("CHN", 0), ("AUS", 1), ("TZA", 2), ("BWA", 3), ("GRL", 4), ("PER", 
 
 class WorldExplorer(Scene):
     id, name, category = "world_explorer", "World Explorer", "world"
+    camera = "any"
     hint = "Step on a country to discover it"
     description = "A giant map of the world for the floor. Every country lights up and tells its name when you step on it."
     accent = (255, 206, 92)
@@ -439,6 +441,7 @@ class WorldExplorer(Scene):
 
 class MapQuest(Game):
     id, name, category = "map_quest", "Map Quest", "world"
+    camera = "any"
     hint = "Find the country and jump on it"
     description = "A geography race: a country is named, everybody looks for it on the giant map. Hints appear if it takes long."
     accent = (120, 220, 170)
@@ -542,6 +545,7 @@ void main() {
 
 class CloudSweep(Scene):
     id, name, category = "cloud_sweep", "Above the Clouds", "world"
+    camera = "front"
     hint = "Sweep the clouds away. Where are we?"
     description = "Twelve famous places hide below the clouds. Sweep the sky clear together and find out where you landed."
     accent = (255, 190, 140)

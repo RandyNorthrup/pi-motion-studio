@@ -208,6 +208,30 @@ def test_safari_animals_come_for_treats_and_run_from_waves(opened):
         assert ((scene.x >= 0) & (scene.x <= W) & (scene.y >= 280) & (scene.y <= 660)).all()
 
 
+def test_safari_animals_walk_on_when_their_meal_is_cleared(opened):
+    scene, room = opened("safari")
+    for _ in range(round(40 / STEP)):
+        step(scene, room, (640, 420))
+        if (scene.meal > 0).any():
+            break
+    assert (scene.meal > 0).any(), "nobody is eating"
+    scene.clear()
+    assert not scene.treats and not (scene.meal > 0).any()
+
+
+def test_the_soccer_robot_gets_the_ball_out_of_every_corner(opened):
+    scene, room = opened("soccer")
+    for x, y in ((99, 92), (99, 625), (125, 540), (640, 625), (1180, 92), (1180, 625)):
+        ball = scene.balls[0]
+        ball.update(x=float(x), y=float(y), vx=0.0, vy=0.0, wait=0.0)
+        for _ in range(round(8 / STEP)):
+            step(scene, room)
+            if math.hypot(ball["vx"], ball["vy"]) > 300:
+                break
+        else:
+            raise AssertionError(f"the ball rests at {x}, {y}")
+
+
 def test_the_star_leads_through_a_drum_beat(opened):
     scene, room = opened("drum_stage")
     first = scene.BEATS[0]

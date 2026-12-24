@@ -81,12 +81,14 @@ details[open] summary::before { content: "–"; }
 .scenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 12px; }
 .scene { display: block; position: relative; padding: 0; border-radius: 20px; overflow: hidden; background: var(--plate); text-align: left; box-shadow: none; }
 .scene img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--deep); }
-.scene b { display: block; padding: 9px 12px 11px; font-size: 1.06rem; line-height: 1.15; }
+.scene b { display: block; padding: 9px 12px 0; font-size: 1.06rem; line-height: 1.15; }
+.scene small { display: block; padding: 2px 12px 10px; color: var(--soft); font-size: .86rem; }
 .scene[aria-pressed=true] { outline: 4px solid var(--gold); outline-offset: -1px; }
 .scene .mark { position: absolute; top: 8px; right: 8px; width: 30px; height: 30px; border-radius: 50%; background: var(--gold); color: #3a2400; display: grid; place-items: center; }
 .scene[aria-pressed=false] .mark { display: none; }
 .scenes.small { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
-.scenes.small b { font-size: .88rem; padding: 6px 9px 8px; }
+.scenes.small b { font-size: .88rem; padding: 6px 9px 0; }
+.scenes.small small { font-size: .76rem; padding: 1px 9px 7px; }
 .scenes.small .scene[aria-pressed=false] { opacity: .5; }
 .view { position: relative; }
 .view img, .view canvas { display: block; width: 100%; border-radius: 16px; }

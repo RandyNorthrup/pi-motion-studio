@@ -9,6 +9,7 @@ from ..stage import GOLD, GREEN, RAINBOW, STAR, TAU, WHITE, H, Scene, W
 
 class DrumStage(Scene):
     id, name, category = "drum_stage", "Drum Stage", "music"
+    camera = "front"
     hint = "Hit the drums, or follow the star to play a beat"
     description = "A giant drum kit on a big stage. Play freely, or follow the star from drum to drum and learn four beats."
     accent = (255, 176, 74)
@@ -96,6 +97,7 @@ SONGS = (
 
 class RainbowPiano(Scene):
     id, name, category = "rainbow_piano", "Rainbow Piano", "music"
+    camera = "any"
     hint = "Walk on the keys, follow the star to play a song"
     description = "A floor piano for everyone. Play freely, or follow the bouncing star through five well-known songs."
     accent = (190, 150, 255)
@@ -219,6 +221,7 @@ void main() {
 
 class LightTrails(Scene):
     id, name, category = "light_trails", "Light Trails", "music"
+    camera = "any"
     hint = "Paint with light"
     description = "Move and draw glowing ribbons in the air. Every now and then the picture turns into a kaleidoscope."
     accent = (130, 180, 255)
@@ -302,6 +305,7 @@ class LightTrails(Scene):
 
 class GalaxyDance(Scene):
     id, name, category = "galaxy_dance", "Galaxy Dance", "music"
+    camera = "any"
     hint = "Stir the stars and roll the planets"
     description = "Thousands of stars swirl around you. Push a planet and it sings while it rolls through space."
     accent = (214, 150, 255)

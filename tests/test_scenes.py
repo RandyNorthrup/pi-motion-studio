@@ -140,3 +140,12 @@ def test_the_show_changes_scenes_and_tells_the_controls(gfx, studio):
     show.program.scene, show.program.stay = "soccer", 100.0
     run(1.5)
     assert studio.scene_id == "pinball" == show.scene.id
+    # Without a playlist, a floor gets no scenes that stand upright.
+    ids = list(SCENES)
+    before = next(i for i, name in enumerate(ids) if SCENES[name].camera != "front" and SCENES[ids[i + 1]].camera == "front")
+    studio.apply({"playlist": [], "view_mode": "floor"})
+    studio.open_scene(ids[before])
+    run(1.5)
+    show.program.scene, show.program.stay = ids[before], 100.0
+    run(1.5)
+    assert studio.scene_id not in ids[before:before + 2] and SCENES[studio.scene_id].camera != "front"

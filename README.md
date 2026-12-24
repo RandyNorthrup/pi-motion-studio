@@ -23,7 +23,15 @@ Interactive projections for floors and walls, on a Raspberry Pi. A webcam watche
 - **Music:** Drum Stage, Rainbow Piano, Light Trails, Galaxy Dance.
 - **Pets:** Cat and Mouse, Puppy Park.
 
-The controls also offer a playlist that changes scenes by itself, opening hours, and a mirror view that shows the players in the picture.
+**Floor or wall:** the controls show for every scene where it looks best. Everything in a floor scene is drawn from directly above, so it looks right from every side. Wall scenes stand upright.
+
+| Surface | Scenes |
+|---|---|
+| Floor or table | Sheep Roundup, Sweet Match, The Floor Is Lava, Picnic Patrol, Soccer, Air Hockey, Cosmic Pinball, Autumn Leaves, Magic Garden, Crab Beach, Thin Ice, Koi Pond, Cat and Mouse, Puppy Park |
+| Wall or screen | Balloon Party, Whack-a-Mole, Fruit Splash, Bowling, Robot Boxing, Safari, Frosty Window, Coral Reef, Firefly Glade, Drum Stage, Planet Earth, Above the Clouds |
+| Both | World Explorer, Map Quest, Rainbow Piano, Light Trails, Galaxy Dance |
+
+The controls also offer a playlist that changes scenes by itself (on a floor it leaves out wall scenes unless you add them), opening hours, and a mirror view that shows the players in the picture.
 
 ## What you need
 

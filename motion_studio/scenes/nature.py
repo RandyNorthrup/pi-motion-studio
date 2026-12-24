@@ -11,6 +11,7 @@ from ..stage import GOLD, GREEN, HEART, TAU, WHITE, Flock, H, Scene, W, bounce, 
 
 class LeafScatter(Scene):
     id, name, category = "leaf_scatter", "Autumn Leaves", "nature"
+    camera = "above"
     hint = "Run through the leaves!"
     description = "Hundreds of leaves swirl away from every step. Who is hiding underneath?"
     accent = (255, 156, 64)
@@ -124,6 +125,7 @@ class LeafScatter(Scene):
 
 class Safari(Scene):
     id, name, category = "safari", "Safari", "nature"
+    camera = "front"
     hint = "Hold still to feed the animals"
     description = "Elephants, giraffes, zebras and a lion on the savanna. Calm hands bring treats, fast ones start a stampede."
     accent = (255, 204, 104)
@@ -164,6 +166,7 @@ class Safari(Scene):
 
     def clear(self):
         self.treats.clear()
+        self.meal[:] = 0  # nobody goes on eating what is gone
 
     def _room(self, i, far, away=0):
         """A place about ``far`` from here with few others around, on the side ``away`` if that is given."""
@@ -319,6 +322,7 @@ class Safari(Scene):
 
 class FlowerGarden(Scene):
     id, name, category = "flower_garden", "Magic Garden", "nature"
+    camera = "above"
     hint = "Flowers grow where you walk"
     description = "Every step makes blossoms spring up, and butterflies come to visit them."
     accent = (255, 128, 178)
@@ -501,6 +505,7 @@ _ALONG = (np.arange(160, dtype=np.float32) + 0.5) / 160
 
 class CrabBeach(Scene):
     id, name, category = "crab_beach", "Crab Beach", "nature"
+    camera = "above"
     hint = "Chase the crabs, but help the baby turtles home"
     description = "Waves roll in, crabs scuttle off sideways, footprints wash away and baby turtles race for the sea."
     accent = (255, 176, 92)
@@ -637,6 +642,7 @@ class CrabBeach(Scene):
 
 class ThinIce(Scene):
     id, name, category = "thin_ice", "Thin Ice", "nature"
+    camera = "above"
     hint = "Step carefully... or stomp!"
     description = "The frozen lake cracks under your feet. Penguins, seals and fish swim below."
     accent = (140, 226, 255)
@@ -798,6 +804,7 @@ void main() {
 
 class FrostyWindow(Scene):
     id, name, category = "frosty_window", "Frosty Window", "nature"
+    camera = "front"
     hint = "Wipe the frost off the window"
     description = "Rub away the ice flowers to find a snowy village behind the glass. They always grow back."
     accent = (170, 220, 255)
@@ -900,6 +907,7 @@ class Water:
 
 class KoiPond(Scene):
     id, name, category = "koi_pond", "Koi Pond", "nature"
+    camera = "above"
     hint = "Wade through the water"
     description = "Real ripples spread from every step. Stand still and the koi come to say hello."
     accent = (255, 168, 120)
@@ -986,6 +994,7 @@ void main() {
 
 class CoralReef(Scene):
     id, name, category = "coral_reef", "Coral Reef", "nature"
+    camera = "front"
     hint = "Say hello to the fish"
     description = "A sunlit reef full of clownfish, blue tangs and turtles that follow slow hands and dart from fast ones."
     accent = (92, 220, 230)
@@ -1065,6 +1074,7 @@ class CoralReef(Scene):
 
 class FireflyGlade(Scene):
     id, name, category = "firefly_glade", "Firefly Glade", "nature"
+    camera = "front"
     hint = "Stand still and the fireflies come to you"
     description = "A moonlit clearing. Calm visitors collect a halo of light, quick ones send sparks flying."
     accent = (214, 246, 120)

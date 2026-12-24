@@ -10,6 +10,7 @@ from ..stage import TAU, WHITE, Flock, H, Scene, W, clamp
 
 class CatAndMouse(Scene):
     id, name, category = "cat_and_mouse", "Cat and Mouse", "pets"
+    camera = "above"
     hint = "For cats: catch the mice"
     description = "Three quick mice scurry over the floor, stop, listen and dash off again. A yarn ball rolls when patted."
     accent = (255, 190, 120)
@@ -97,6 +98,7 @@ class CatAndMouse(Scene):
 
 class PuppyPark(Scene):
     id, name, category = "puppy_park", "Puppy Park", "pets"
+    camera = "above"
     hint = "For dogs: chase the balls"
     description = "Bouncy tennis balls, squeaky bones and waddling ducklings on the lawn for dogs to chase."
     accent = (190, 236, 96)
@@ -104,7 +106,7 @@ class PuppyPark(Scene):
     def build(self):
         self.bg, self.toys, self.animals = self.gfx.backdrop("lawn"), self.gfx.sheet("sport"), self.gfx.sheet("critters")
         n, rng = 7, self.rng
-        self.cell = np.array([6, 6, 6, 6, 7, 7, 2])
+        self.cell = np.array([4, 4, 4, 4, 5, 5, 0])
         self.size = np.array([104, 104, 92, 92, 150, 150, 128.0])
         self.x, self.y = rng.uniform(150, W - 150, n), rng.uniform(150, H - 150, n)
         self.vx, self.vy = rng.uniform(-240, 240, n), rng.uniform(-240, 240, n)
@@ -121,7 +123,7 @@ class PuppyPark(Scene):
         for i in np.flatnonzero((near > 0.3) & (self.quiet < 0) & (self.z < 60)):
             self.quiet[i] = 0.6
             self.vz[i] = self.random(320, 560)
-            self.sound.play("squeak" if self.cell[i] == 7 else "boing")
+            self.sound.play("squeak" if self.cell[i] == 5 else "boing")
             self.fx.burst(self.x[i], self.y[i], WHITE, 7, 240, 22)
             self.score += 1
         pace = np.hypot(self.vx, self.vy)
@@ -161,7 +163,7 @@ class PuppyPark(Scene):
         self.animals.draw(8 + (d.phase % 4).astype(int), d.x, d.y, 136, angle=d.heading + np.sin(d.phase * 1.57) * 0.12)
         self.ren.sprites(gfx.shadow, self.x + 6 + self.z * 0.3, self.y + 14 + self.z * 0.35, self.size * (1.1 + self.z * 0.0014), color=(10, 44, 6),
                          alpha=0.5 / (1 + self.z * 0.006))
-        self.toys.draw(self.cell, self.x, self.y - self.z * 0.3, self.size * (1 + self.z * 0.0016), angle=self.turn)
+        self.toys.draw(self.cell, self.x, self.y, self.size * (1 + self.z * 0.0022), angle=self.turn)
 
 
 SCENES = (CatAndMouse, PuppyPark)
