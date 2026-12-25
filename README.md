@@ -47,6 +47,22 @@ A small app for Windows, macOS and Linux that sends the sound of a computer to t
 
 A cable gives the shortest way. [link/README.md](link/README.md) has details for each system.
 
+## In time with your set
+
+The studio hears the tempo in the music and changes visuals on the first beat of a bar. It gets even closer if something in your set tells it the beat:
+
+- **DJ players and mixers** with Pro DJ Link (Pioneer DJ, AlphaTheta) or StagelinQ (Denon DJ, Numark), over their network
+- **VirtualDJ**, and other programs with OS2L
+- **Ableton Link**, which most music programs have
+- **MIDI clock**, from a cable or from a computer with Motion Studio Link
+- **You**: tap **Tap** in the controls, or <kbd>T</kbd> on a keyboard at the Pi
+
+It takes the best of them by itself. The panel **Beat** shows the tempo and where it comes from.
+
+**TouchOSC** and other programs with OSC can move everything in the show. Switch that on under **System** and download the layout for your tablet or phone there.
+
+[docs/SYNC.md](docs/SYNC.md) explains each of them, the addresses for OSC, and which gear has been tested. Players, controllers, MIDI devices and the TouchOSC app have not been yet, so please tell how it went.
+
 ## Controller, keyboard and mouse
 
 Plug an Xbox or PlayStation controller, a keyboard or a mouse into a USB port of the Raspberry Pi and play the visuals like an instrument. Nothing has to be set up, and all of them work at the same time as the phones.
@@ -65,6 +81,7 @@ Plug an Xbox or PlayStation controller, a keyboard or a mouse into a USB port of
 | Bar with everything | Menu / Options, or the cross pad | Enter | Right click |
 | The same while live | Hold Menu / Options | Hold Enter | Hold the right button |
 | Library | In the bar | L, then type a name | In the bar |
+| Tap the tempo, move the beat | In the bar | T, and [ or ] | In the bar |
 | Hold, Loop, Shuffle | In the bar | O | In the bar |
 | Show this list | In the bar | H | In the bar |
 
