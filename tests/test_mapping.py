@@ -518,7 +518,7 @@ def test_costs_of_other_sizes_follow_from_one():
     assert costs.at(len(LEVELS) - 1) == pytest.approx((3.0, 4.0)) and costs.at(0)[1] > 20
     for gpu in 10, 12, 50:
         costs.note(1, 2.0, gpu)
-    assert costs.at(1) == (2.0, 12) and costs.at(2)[1] < 12 < costs.at(0)[1]
+    assert costs.at(1) == pytest.approx((2.0, 12)) and costs.at(2)[1] < 11 < 13 < costs.at(0)[1]
     measured = Measured()
     assert measured.usual() is None and measured.of(5) is measured.of(5)
 

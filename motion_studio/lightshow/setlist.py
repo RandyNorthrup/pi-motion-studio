@@ -203,12 +203,11 @@ class SetPlayer(Player):
         self._failures += 1
         self._loaded = None
         entries = self.runner.setlist.entries
-        if self._failures > len(entries) + 3:
-            self.problem = "The visuals of this layer are not in the collection."
-            return
         wanted = self.runner.wanted
         if wanted is not None and entries[wanted.at].kind == "visual":
             self.runner.leave_out()
+        if self._failures > len(entries) + 3 or self.runner.wanted is None:
+            self.problem = "This is not in the collection of visuals."
 
     def _may_begin(self):
         return self.now is None or self.runner.due
