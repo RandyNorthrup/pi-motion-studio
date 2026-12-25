@@ -202,14 +202,13 @@ class Library:
 
     def judge(self, number, *, liked=None, hidden=None):
         """Remember what somebody thinks of a picture. Returns False if there is no such picture."""
-        old = self.opinion(number)
-        if old is None:
-            return False
-        with self._lock:
-            self._base.execute(
-                "INSERT OR REPLACE INTO mine.opinions SELECT key, ?, ? FROM pictures WHERE id = ?",
-                (old[0] if liked is None else liked, old[1] if hidden is None else hidden, number))
+        with self._lock:    # in one step, because somebody else may judge it at the same time
+            done = self._base.execute(
+                f"INSERT OR REPLACE INTO mine.opinions SELECT key, coalesce(?, {_LIKED}), coalesce(?, {_HIDDEN}) FROM pictures WHERE id = ?",  # noqa: S608  # nosec B608
+                (liked, hidden, number))
             self._base.commit()
+            if done.rowcount != 1:
+                return False
             self.changes += 1
         self.liked = self._all_liked()
         return True

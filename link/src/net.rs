@@ -79,12 +79,11 @@ impl Studio {
     /// The quickest way, which is the cable if there is one. A little better is not enough to change to it.
     fn best(&mut self, now: Instant) -> Option<&Way> {
         self.ways.retain(|way| now - way.seen < GONE + SEARCH);
-        if self.ways.first().is_some_and(|way| now - way.seen > GONE) {
-            self.ways.rotate_left(1);
-        }
-        let usual = self.ways.first()?.delay;
-        let quick = (1..self.ways.len()).min_by(|&a, &b| self.ways[a].delay.total_cmp(&self.ways[b].delay));
-        if let Some(quick) = quick.filter(|&n| self.ways[n].delay < usual * 0.6 && now - self.ways[n].seen < GONE + SEARCH) {
+        let first = self.ways.first()?;
+        // A way that has fallen silent is replaced by any that has not, however slow that one is.
+        let enough = if now - first.seen > GONE { f32::INFINITY } else { first.delay * 0.6 };
+        let quick = (1..self.ways.len()).filter(|&n| now - self.ways[n].seen <= GONE).min_by(|&a, &b| self.ways[a].delay.total_cmp(&self.ways[b].delay));
+        if let Some(quick) = quick.filter(|&n| self.ways[n].delay < enough) {
             self.ways.swap(0, quick);
         }
         self.ways.first()
@@ -322,7 +321,9 @@ mod tests {
         // Somebody pulls the cable.
         let later = start + GONE + Duration::from_secs(1);
         studio.ways[1].seen = later;
+        studio.ways[1].delay = 3.0;
         assert_eq!(studio.best(later).map(|way| way.to), Some(wifi));
+        assert_eq!(studio.best(later).map(|way| way.to), Some(wifi), "it does not go back to the cable, which was quicker");
         assert!(studio.best(later + GONE * 9).is_none());
     }
 }

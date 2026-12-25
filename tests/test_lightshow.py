@@ -248,6 +248,23 @@ def test_opinions_outlast_a_new_collection(eng, shelf):
     assert later.ids("liked") == []
 
 
+def test_two_people_judge_the_same_visual_at_once(eng, shelf):
+    library, start = Library(eng, shelf), threading.Barrier(2)
+
+    def judge(**opinion):
+        start.wait()
+        library.judge(2, **opinion)
+
+    for _ in range(150):
+        library.judge(2, liked=False, hidden=False)
+        both = [threading.Thread(target=judge, kwargs=opinion) for opinion in ({"liked": True}, {"hidden": True})]
+        for one in both:
+            one.start()
+        for one in both:
+            one.join()
+        assert library.opinion(2) == (True, True), "neither of them undoes what the other one has done"
+
+
 def test_the_same_preset_gets_in_once(eng, tmp_path):
     base = collection.create(tmp_path / "x.db", eng)
     one = simple(eng, "a", 1)
@@ -657,6 +674,16 @@ def test_next_back_and_hidden_ones(stage):
     assert lights._next() == keep and not lights.problem
 
 
+def test_what_strobes_stays_out_even_if_nothing_else_is_left(stage, monkeypatch):
+    lights = begin(stage)
+    everything, asked = lights.library.ids(), lights.library.ids
+    monkeypatch.setattr(lights.library, "ids", lambda pool="best", calm=True: [] if calm else asked(pool, calm))
+    lights._list_of = None
+    assert stage.studio.show_calm and lights._next() is None and "strobe" in lights.problem
+    stage.studio.apply({"show_calm": False})
+    assert lights._next() in everything and not lights.problem
+
+
 def test_a_collection_that_cannot_be_read(stage, monkeypatch):
     lights = begin(stage)
     on = lights.picture.id
@@ -951,6 +978,11 @@ def test_the_audience_never_sees_a_menu_by_accident(stage, player):
     player.type("l", "h", "i", "RETURN")
     player.point(600, 710)
     assert not desk.open and not studio.show_qr_overlay
+    player.send(pygame.MOUSEBUTTONDOWN, pos=(600, 710), button=3)
+    stage.run(0.1)
+    player.send(pygame.MOUSEBUTTONUP, pos=(600, 710), button=3)
+    stage.run(1.3)
+    assert not desk.open, "a short click is not a long one"
     player.press("START", seconds=1.1)
     assert desk.open == "bar"
     desk.focus = next(number for number, button in enumerate(desk.buttons) if button.caption == "Projection")

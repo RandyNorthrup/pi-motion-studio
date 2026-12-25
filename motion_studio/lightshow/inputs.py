@@ -24,7 +24,7 @@ BUTTONS = {
 KEYS = {
     pygame.K_KP_ENTER: "return", pygame.K_KP_PLUS: "+", pygame.K_EQUALS: "+", pygame.K_PLUS: "+", pygame.K_KP_MINUS: "-", pygame.K_MINUS: "-",
 }
-MOUSE = {2: "mouse middle", 3: "mouse right", 6: "mouse back", 7: "mouse forward"}  # SDL counts the wheel as 4 and 5
+MOUSE = {1: "mouse", 2: "mouse middle", 3: "mouse right", 6: "mouse back", 7: "mouse forward"}  # SDL counts the wheel as 4 and 5
 HOLDS = {"up", "down", "left", "right", "pad up", "pad down", "pad left", "pad right", "stick up", "stick down", "stick left", "stick right", "backspace"}
 FIRST, AGAIN = 0.4, 0.11  # seconds until a held button counts again
 REST = 0.16             # how far a stick may be off its middle at rest
@@ -68,7 +68,9 @@ class Inputs:
                 self.drags.append((*event.pos, *event.rel))
         elif kind == pygame.MOUSEBUTTONDOWN:
             self._point(event.pos)
-            self._press("mouse" if event.button == 1 else MOUSE.get(event.button))
+            self._press(MOUSE.get(event.button))
+        elif kind == pygame.MOUSEBUTTONUP:
+            self._release(MOUSE.get(event.button))
         elif kind == pygame.MOUSEWHEEL:
             self.wheel += event.y
             self.moved = 0.0

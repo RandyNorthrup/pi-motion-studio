@@ -15,6 +15,7 @@ FULL = 15.5             # milliseconds that the graphics chip may take for a fra
 DISPLAY = 6.0           # and those of them for the display, until that has been measured
 PAST = 50
 NOTHING = "Every visual is hidden. Bring one back in the controls."
+STROBING = "Only visuals that strobe are left, and they stay out. Bring others back in the controls."
 
 
 class LightShow(Player):
@@ -26,7 +27,7 @@ class LightShow(Player):
         self.past, self.list, self._list_of, self.deck = [], [], None, []
         self._watched, self._took = 0.0, 0.0
         self._probes, self._display = [], []            # milliseconds for a frame of a new visual, and to put a picture on the display
-        self._asked, self._nothing = False, False       # whether somebody waits for the next one, and whether there is none
+        self._asked, self._nothing = False, ""          # whether somebody waits for the next one, and why there is none
         self._bar = None                                # the bar in which the next one has begun to wait
         self._told = self._last = 0.0
 
@@ -48,7 +49,7 @@ class LightShow(Player):
 
     @property
     def problem(self):
-        return self.failed or (NOTHING if self._nothing else "") or self.ears.problem
+        return self.failed or self._nothing or self.ears.problem
 
     @property
     def seconds(self):
@@ -58,7 +59,7 @@ class LightShow(Player):
     def _next(self):
         """The number of the visual that follows. None if there is nothing to show."""
         number = self._choice()
-        self._nothing = number is None
+        self._nothing = "" if number is not None else STROBING if self.studio.show_calm and self.library.ids("all", False) else NOTHING
         return number
 
     def _choice(self):
@@ -68,7 +69,7 @@ class LightShow(Player):
         if wanted != self._list_of:
             self._list_of = wanted
             self._broken.clear()
-            self.list = library.ids(studio.show_pool, studio.show_calm) or library.ids("all", studio.show_calm) or library.ids("all", False)
+            self.list = library.ids(studio.show_pool, studio.show_calm) or library.ids("all", studio.show_calm)
             allowed = set(self.list)
             self.deck = [number for number in self.deck if number in allowed]
         on = self.picture.id if self.picture else None
