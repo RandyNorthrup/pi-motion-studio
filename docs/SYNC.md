@@ -95,7 +95,13 @@ Not every device was there to try. This is what each part has been tested agains
 | OS2L | Made-up messages only | VirtualDJ |
 | MIDI clock | Made-up messages only | Any MIDI device, on the Raspberry Pi and with Motion Studio Link |
 
-If you have one of these, please open an issue and tell whether it works.
+If you have one of these, please open an issue and tell whether it works. This prints everything that gives a beat, for a minute, and without `--listen` what hearing the beat costs on that computer:
+
+```bash
+sudo systemctl stop motion-studio
+python3 scripts/check_sync.py --listen 60
+sudo systemctl start motion-studio
+```
 
 ## Where the descriptions come from
 

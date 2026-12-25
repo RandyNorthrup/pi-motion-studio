@@ -6,6 +6,7 @@ import pytest
 from motion_studio.lightshow.sync.audio import BeatTracker
 from motion_studio.lightshow.sync.clock import Clock
 from rhythms import RATE, frames, music
+from scripts import check_sync
 
 
 def listen(sound, *, clock=None, tracker=None, rate=60, begin=0.0):
@@ -93,3 +94,8 @@ def test_odd_pieces_and_times_do_no_harm():
     tracker.forget()
     tracker.work(60.0)
     assert clock.sources == [] or clock.sources[0]["quality"] < 0.25
+
+
+def test_the_check_for_the_raspberry_pi_hears_its_own_drums(capsys):
+    check_sync.cost()
+    assert "126.0 BPM heard" in capsys.readouterr().out
