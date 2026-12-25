@@ -160,6 +160,10 @@ The PC plays every preset for ten seconds, takes its picture, and grades it, whi
 
 ## Installation
 
+The easy way is the [Pi Store](https://github.com/RandyNorthrup/pi-store), which is a part of [Pi Home](https://github.com/RandyNorthrup/pi-home), a home screen for the Raspberry Pi. [Install Pi Home](https://github.com/RandyNorthrup/pi-home#installation), open the orange bag on the display, pick **Motion Studio** and choose **Get**. Updates come the same way.
+
+Without Pi Home:
+
 ```bash
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends git \
