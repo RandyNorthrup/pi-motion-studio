@@ -43,6 +43,7 @@ const held = new Map();   // settings that are being changed: the studio may lag
 async function get(path) {
   const answer = await fetch(path, { cache: "no-store" });
   if (answer.status === 401) signedOut();
+  if (answer.status === 404 && (path === "/api/status" || path === "/api/me")) location.replace("/");  // the home screen has come back, with a page of its own
   if (!answer.ok) throw new Error(`${path}: ${answer.status}`);
   return answer.json();
 }
@@ -379,6 +380,7 @@ $("change-password").onsubmit = async (e) => {
 };
 let beats = 0;
 setInterval(() => {
+  if (!document.hidden && !csrf && beats++ % 4 === 0) get("/api/me").catch(() => {});
   // The meter wants quicker news than the rest.
   if (!document.hidden && csrf && (document.body.dataset.tab !== "system" || beats++ % 3 === 0)) refresh();
 }, POLL);
