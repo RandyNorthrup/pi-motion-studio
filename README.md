@@ -36,11 +36,7 @@ Put visuals on the things in your room: a wall seen from the side, a screen, a d
 
 Everything can be undone, and a mapping can be saved for each place where you play.
 
-**Find shapes** does the first part of the work. With a camera at the Raspberry Pi the projector shows stripes for half a minute, and the studio works out what stands where. Without one, take a photo of the projection with your phone: that is enough for a flat wall and what hangs on it. The studio then proposes zones on a picture of your room, and you choose. This, and films, need one more package on the Raspberry Pi:
-
-```bash
-sudo apt-get install -y --no-install-recommends python3-opencv
-```
+**Find shapes** does the first part of the work. With a camera at the Raspberry Pi the projector shows stripes for half a minute, and the studio works out what stands where. Without one, take a photo of the projection with your phone: that is enough for a flat wall and what hangs on it. The studio then proposes zones on a picture of your room, and you choose.
 
 **How many layers?** That depends on the visuals, so the studio measures it all the time and shows it as **Load**. If it gets close to the limit, layers get fewer points before any frame is late, and one layer too many is refused with the reason. Pictures, colors and masks cost very little, and so does one layer on many zones.
 
@@ -139,7 +135,7 @@ The PC plays every preset for ten seconds, takes its picture, and grades it, whi
 ```bash
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends git \
-  python3-pygame python3-numpy python3-pil python3-qrcode gcc \
+  python3-pygame python3-numpy python3-pil python3-qrcode python3-opencv gcc \
   alsa-utils bluez-alsa-utils libasound2-plugin-bluez \
   hostapd dnsmasq iptables rfkill
 git clone https://github.com/RandyNorthrup/pi-motion-studio.git
