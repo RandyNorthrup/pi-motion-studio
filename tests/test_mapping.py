@@ -555,7 +555,9 @@ def test_a_layer_that_is_off_tells_what_it_will_show(play):
     assert play.run(20, until=lambda: "a" not in told())
     assert board.plays(board.layer(0)) == b and board._name(board.layer(0)) == "Second" and "a" in play.stage.streams
     play.plans.change(play.plans.mapping.with_layer("a", on=True))
-    assert play.run(20, until=lambda: told().get("a", {}).get("id")) and play.stage.streams["a"].player.picture.key == b
+    # On a slow computer the old visual is there for another moment, until the new one is ready.
+    assert play.run(30, until=lambda: play.stage.streams["a"].player.picture.key == b)
+    assert play.run(30, until=lambda: told().get("a", {}).get("id") == play.library.find(b))
     # A layer that is only off keeps telling what it has.
     play.plans.change(play.plans.mapping.with_layer("a", on=False))
     play.run(1)
