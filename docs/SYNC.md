@@ -140,7 +140,7 @@ Not every device was there to try. This is what each part has been tested agains
 | Ableton Link | The test program of Ableton's own library, two at once: within 0.5 ms in the middle and 6.2 ms at worst | Several programs over Wi-Fi |
 | mDNS | python-zeroconf. TouchOSC and VirtualDJ for Windows found the studio on the same computer. | Beside avahi on the Raspberry Pi |
 | OSC | python-osc, both ways | |
-| TouchOSC layouts | TouchOSC 1.5.5 for Windows, on the same computer as the studio: every control of both layouts was moved and compared with what the studio received, except the places of favorites after the sixth. Also what comes back, reconnecting and browsing. | The app on a tablet or a phone, and over Wi-Fi |
+| TouchOSC layouts | TouchOSC 1.5.5 for Windows, on the same computer as the studio: every control of both layouts was moved and compared with what the studio received, except the places of favorites after the sixth. Also what comes back, reconnecting and browsing. And a Raspberry Pi 3 Model B+ over Wi-Fi, with a script in place of the app: 6 layers, 12 zones and 72 favorites, everything answered after a third of a second, most of which is on purpose. | The app on a tablet or a phone |
 | Pro DJ Link | Made-up packets only | Any player or mixer |
 | StagelinQ | Made-up packets only | Any player or controller |
 | OS2L | VirtualDJ 2026 for Windows, on the same computer as the studio, at 128 and 200 BPM: tempo, beat up to 17 ms off in the middle, bar, pause, the next track, and finding the studio again after a restart | Between two computers, and other programs |

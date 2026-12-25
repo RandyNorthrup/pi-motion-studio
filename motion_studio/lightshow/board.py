@@ -119,7 +119,7 @@ class Board:
         """What a layer shows now."""
         content = layer.content
         if content.kind in ("show", "visual", "setlist"):
-            return self.report(layer).get("visual") or content.name
+            return self.report(layer).get("visual") or (self.studio.show.get("name", "") if content.kind == "show" else content.name)
         return content.name or content.key or content.kind.capitalize()
 
     def line(self):

@@ -453,8 +453,11 @@ class Stage:
         if now - self._told < 0.25:
             return
         self._told = now
+        # A layer that is off keeps its stream. Once it is to show something else, that one tells the wrong thing.
+        contents = {layer.id: (layer.content.kind, layer.content.key, layer.content.color) for layer in self.studio.plans.mapping.layers}
         self.studio.stage_report = {
-            "load": round(self.load, 2), "crowded": self.crowded, "layers": {number: stream.report() for number, stream in self.streams.items()},
+            "load": round(self.load, 2), "crowded": self.crowded,
+            "layers": {number: stream.report() for number, stream in self.streams.items() if self._of[number][:3] == contents.get(number)},
             "tempo": self.clock.tempo, "beat": round(self.clock.place % self.clock.bar_beats, 2),
         }
 

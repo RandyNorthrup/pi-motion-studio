@@ -544,6 +544,26 @@ def test_several_visuals_at_once(play):
     assert first.now.frames == frames[0] and second.now.frames > frames[1] + 20 and play.seen()[:, :500].max() == 0
 
 
+def test_a_layer_that_is_off_tells_what_it_will_show(play):
+    a, b, *_ = keys(play)
+    play.plans.change(Mapping((Layer("a", content=Content("visual", a, "First")),), (Zone("l", points=LEFT, layers=("a",)),)))
+    told, board = lambda: play.studio.stage_report["layers"], play.studio.board
+    assert play.run(20, until=lambda: told().get("a", {}).get("id")) and board.plays(board.layer(0)) == told()["a"]["id"]
+    # Somebody prepares the next visual while nobody can see it: the names and the lamps show it at once.
+    play.plans.change(play.plans.mapping.with_layer("a", on=False))
+    play.plans.change(play.plans.mapping.with_layer("a", content=Content("visual", b, "Second")))
+    assert play.run(20, until=lambda: "a" not in told())
+    assert board.plays(board.layer(0)) == b and board._name(board.layer(0)) == "Second" and "a" in play.stage.streams
+    play.plans.change(play.plans.mapping.with_layer("a", on=True))
+    assert play.run(20, until=lambda: told().get("a", {}).get("id")) and play.stage.streams["a"].player.picture.key == b
+    # A layer that is only off keeps telling what it has.
+    play.plans.change(play.plans.mapping.with_layer("a", on=False))
+    play.run(1)
+    time.sleep(0.3)
+    play.run(0.1)
+    assert told()["a"]["id"]
+
+
 def test_the_show_as_a_layer_and_alone_again(play):
     play.run(5, until=lambda: play.show.lights.picture)
     play.run(1)
