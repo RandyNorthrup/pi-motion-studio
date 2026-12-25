@@ -308,7 +308,8 @@ def synced(studio):
     studio.sync.close()
 
 
-def test_nobody_has_to_follow_the_beat(artist):
+def test_nobody_has_to_follow_the_beat(studio, artist):
+    studio.parameters = None
     assert artist.get("/api/status").json["sync"] is None
     assert artist.post("/api/sync", {"action": "tap"}).code == 409 and artist.get("/api/touchosc").code == 404
 

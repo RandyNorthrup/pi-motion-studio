@@ -259,6 +259,7 @@ def test_somebody_can_say_where_the_bar_begins(name):
     clock.downbeat()
     play(clock, 5.0, 8.0, each)     # beat 26, four bars later
     assert min(clock.bar_position, 4 - clock.bar_position) < 0.1
+    assert clock.place == pytest.approx(clock.bar * 4 + clock.bar_position), "0, 4, 8 and so on begin a bar"
 
 
 def test_titles_come_from_the_source_in_use():

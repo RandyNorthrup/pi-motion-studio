@@ -206,14 +206,19 @@ class Clock:
         return self._rate * 60 if self._known else None
 
     @property
+    def place(self):
+        """Beats, counted so that 0, 4, 8 and so on begin a bar. Unlike ``beat`` this may go back a little, when it turns out where the bars are."""
+        return self.beat - self._one
+
+    @property
     def bar(self):
         """The number of the bar, a whole number that changes with each one."""
-        return math.floor((self.beat - self._one) / self.bar_beats)
+        return math.floor(self.place / self.bar_beats)
 
     @property
     def bar_position(self):
         """Beats since the bar has begun, from 0 to ``bar_beats``."""
-        return (self.beat - self._one) % self.bar_beats
+        return self.place % self.bar_beats
 
     @property
     def track(self):
