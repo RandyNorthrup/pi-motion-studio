@@ -138,6 +138,7 @@ def test_the_beat_is_found_beside_the_show(studio):
 
 def test_a_studio_without_a_table_still_has_a_clock():
     studio = Studio()
+    studio.parameters = None
     sync = Sync(studio, network=False)
     sync.tick(time.monotonic())
     assert sync.status()["osc"] is None and sync.osc is None
