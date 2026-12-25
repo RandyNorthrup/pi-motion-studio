@@ -155,10 +155,16 @@ FOLDER="$(dirname "$HERE")"
 sed "s|@USER@|${STUDIO_USER}|g; s|@FOLDER@|${FOLDER}|g" "$HERE/motion-studio.service" >/etc/systemd/system/motion-studio.service
 systemctl daemon-reload
 systemctl unmask hostapd 2>/dev/null || true
-systemctl enable motion-studio-ap-net hostapd dnsmasq motion-studio
+systemctl enable motion-studio-ap-net hostapd dnsmasq
 systemctl restart motion-studio-ap-net
 systemctl restart hostapd
 systemctl restart dnsmasq
-systemctl restart motion-studio
+if systemctl is-enabled --quiet pi-home 2>/dev/null; then
+  systemctl disable motion-studio 2>/dev/null || true
+  systemctl restart pi-home  # a home screen starts the studio when somebody chooses it
+else
+  systemctl enable motion-studio
+  systemctl restart motion-studio
+fi
 
 echo "AP_READY SSID=${SSID} IP=${AP_IP}"

@@ -1,0 +1,6 @@
+{
+  "name": "Motion Studio",
+  "about": "Visuals that move to your music",
+  "cover": "docs/cover.jpg",
+  "command": ["python3", "-u", "-m", "motion_studio.app"]
+}
