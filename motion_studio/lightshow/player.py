@@ -29,7 +29,15 @@ DARK, PATIENCE, REST = 10, 3, 20  # the light of 255 that counts as none, how of
 SIZES = (1024, 576), (768, 432), (640, 360), (512, 288)  # of the picture. The smaller ones are for what the graphics chip cannot draw in time.
 SMALL = (384, 216)          # one more for a layer among others
 COSTS = 100, 240, 420       # calculations for a point of the picture, up to which the first sizes are tried
+FIXED = 0.16                # share of the time for the largest picture that does not depend on its size. Measured with 150 visuals on a Pi 3.
 UNREADABLE = "The collection of visuals cannot be read. Copy it to the studio again and restart."
+
+
+def scaled(took, size, measured):
+    """How long the graphics chip takes for a picture of another ``size``, if it ``took`` so long for one that was ``measured``."""
+    full = SIZES[0][0] * SIZES[0][1]
+    effort, known = (FIXED + (1 - FIXED) * w * h / full for w, h in (size, measured))
+    return took * effort / known
 
 
 class House:

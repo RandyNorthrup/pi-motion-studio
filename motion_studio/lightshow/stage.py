@@ -15,7 +15,7 @@ from time import monotonic, perf_counter
 from ..engine.render import Texture
 from . import media
 from .compose import Compositor
-from .player import SIZES, SMALL
+from .player import SIZES, SMALL, scaled
 from .setlist import Metronome, SetPlayer
 
 log = logging.getLogger(__name__)
@@ -52,9 +52,7 @@ class Costs:
         """(processor, graphics chip). For a size that has not been measured, what another one says about it."""
         known = min(self.samples, key=lambda other: abs(other - level), default=len(LEVELS) - 1)
         cpu, gpu = (statistics.median(values) for values in zip(*self.samples.get(known, (self.guess,)), strict=True))
-        (w, h), (w0, h0) = LEVELS[level], LEVELS[known]
-        # A part of the work does not depend on the size.
-        return cpu, gpu * (0.2 + 0.8 * w * h / (w0 * h0))
+        return cpu, scaled(gpu, LEVELS[level], LEVELS[known])
 
 
 class Measured:

@@ -27,6 +27,7 @@ from motion_studio.lightshow.mapping import Mapping
 from motion_studio.lightshow.eel import EelError
 from motion_studio.lightshow.library import Entry, Library
 from motion_studio.lightshow.native import EngineError, Look, engine
+from motion_studio.lightshow.player import SIZES, scaled
 from motion_studio.lightshow.show import LightShow
 from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.steer import Steer
@@ -449,6 +450,36 @@ def test_the_show_begins_and_moves(stage):
     second = stage.gfx.ren.screenshot().astype(int)
     assert first.max() > 60 and np.abs(first - second).mean() > 0.2
     assert stage.studio.show["id"] == lights.picture.id and stage.studio.show["own"]
+
+
+def test_the_size_of_a_picture_is_measured_and_not_guessed(stage, monkeypatch):
+    lights, costs = begin(stage), {}
+    monkeypatch.setattr(lights, "_watch", lambda now: None)     # the chip of whoever runs this test does not matter
+
+    def measure(work, *arguments):
+        act = lights.now
+        work(*arguments)
+        return 5.0 if work == lights.show else scaled(costs.get(act.picture.id, 5.0), act.canvas.size, SIZES[0])
+
+    monkeypatch.setattr(lights, "_measure", measure)
+    lights.house.heavy.clear()
+    lights._display.clear()
+    light, medium, heavy = [number for number in lights.library.ids() if number != lights.picture.id][:3]
+    # Milliseconds for the largest size. The guess before says the opposite.
+    costs.update({light: 8.0, medium: 15.0, heavy: 90.0})
+    monkeypatch.setattr(collection.Picture, "cost", property(lambda picture: 9999 if picture.id == light else 0))
+    for number, first, level in (light, 3, 0), (medium, 0, 1), (heavy, 0, 3):
+        stage.studio.show_wish = number
+        assert stage.run(10, until=lambda number=number: lights.picture.id == number)
+        assert lights.now.level == first
+        assert stage.run(2, until=lambda number=number: number in lights.house.heavy) and lights.change < 1, "while it is still faint"
+        assert lights.now.level == level and lights.now.canvas.size == SIZES[level] and lights.house.heavy[number] == level
+        stage.run(6)
+    # Once it is known, nothing is measured again.
+    monkeypatch.setattr(lights, "_measure", None)
+    stage.studio.show_wish = light
+    assert stage.run(10, until=lambda: lights.picture.id == light) and lights.now.level == 0
+    stage.run(1)
 
 
 def test_one_visual_stays_for_good_and_after_a_restart(stage):
