@@ -12,7 +12,7 @@ The studio looks for all of these at the same time and takes the best one that i
 | **Tapped** | Tap **Tap** or <kbd>T</kbd> along with the music, the first time on the first beat of a bar. | Tempo, beat and bar, until you choose another source. |
 | **Pro DJ Link**: players and mixers of Pioneer DJ and AlphaTheta | Bring the Raspberry Pi into the wired network of the players, see [below](#a-network-with-players). | Tempo, beat and bar of the player that is on the air. No titles. |
 | **StagelinQ**: players and controllers with Engine DJ, of Denon DJ and Numark | The same. | Tempo, beat, bar and title of the loudest deck. |
-| **OS2L**: VirtualDJ and others | Bring the computer and the Raspberry Pi into the same network. VirtualDJ finds the studio by itself. If it does not, switch on its option `os2l` and set `os2lDirectIp` to the address of the studio with port 9996, such as `192.168.4.1:9996`. | Tempo, beat and bar. |
+| **OS2L**: VirtualDJ and others | Bring the computer and the Raspberry Pi into the same network. In VirtualDJ, open **Settings**, **Options**, and set `os2l` to `yes`. It then finds the studio by itself. If it does not, set `os2lDirectIp` to the address of the studio with port 9996, such as `192.168.4.1:9996`. | Tempo, beat and bar. |
 | **MIDI clock**: drum machines, mixers, music programs | Plug the USB MIDI cable or the device into the Raspberry Pi. Or let [Motion Studio Link](../link/README.md) pass on the clock of a computer. | Tempo and beat, and the bar if the device sends *Start*. |
 | **Ableton Link**: Live, Traktor, Serato, rekordbox and many apps | Switch on Link in the program, in the same network. | Tempo, beat and bar of the session. |
 
@@ -45,13 +45,37 @@ The studio does not disturb a set. With Pro DJ Link it only listens and never ta
 OSC has no passwords, so it is off at first.
 
 1. In the controls, open **System**, **TouchOSC and other OSC**, and choose **Chosen devices**.
-2. In [TouchOSC](https://hexler.net/touchosc), open **Connections**, **OSC**, switch on a connection with **UDP**, and enter the **Host** that the controls show, **Send Port** 8000 and **Receive Port** 9000. The app also lists the studio when it browses the network.
-3. Download the layout for a tablet or a phone from the same place, open it in TouchOSC and press play.
-4. Move anything. The device appears in the controls: tap **Let in**. From then on it is known.
+2. Get the layout for your device: [for a tablet](touchosc/Motion-Studio-tablet.tosc) or [for a phone](touchosc/Motion-Studio-phone.tosc). The controls offer the same files. Open it in [TouchOSC](https://hexler.net/touchosc).
+3. In TouchOSC, open **Connections**, **OSC**, and switch on connection 1 with **UDP**. Tap **Browse** and choose the studio, or enter the **Host** that the controls show and **Send Port** 8000. **Receive Port** is 9000 in both cases.
+4. Press play. The layout says that the studio does not know this device yet. In the controls, tap **Let in**. From then on it is known.
 
 **Everybody** leaves out step 4. Use it only in a network that nobody else is in.
 
-The layout has pages for the show, the layers, the zones, the setlist and the beat. Faders and buttons follow the studio, whoever moves them.
+TouchOSC on a computer asks whether to save the layout when it is closed, because the names of the studio are in it by then. Choose **Don't Save**.
+
+### The layouts
+
+![The page Show on a tablet](screenshots/touchosc-tablet.jpg)
+
+Nothing has to be made or changed. One file fits every studio, because the names of layers, zones, setlists, scenes and favorites come from the studio.
+
+| Page | What is on it |
+|---|---|
+| On every page | What plays, for how long, the tempo and the beat, **Fade out** and **Blackout**. The amber line tells what the studio does and why it refuses something. |
+| **Show** | Next, back, random, favorite, splash, live, brightness, sensitivity and the level of the music, the time for each visual, Hold, Loop and Shuffle, what to play from, the transition, and a field that pushes, turns, zooms and swirls the picture. On a phone the field has a page of its own, **Hands**. |
+| **Visuals** | Choose where, then what: up to 72 favorites and 12 setlists, for the show or for a layer. The one that is on is lit. |
+| **Layers** | A mixer with eight layers: opacity, on, blend, back and next |
+| **Zones** | Opacity and on for sixteen zones, and which layers each of them shows |
+| **Setlists**, on a phone **Sets** | What each layer plays, what follows, back, pause and go, and twelve scenes |
+| **Beat** | Tap, the first beat of the bar, half and double tempo, where the beat comes from, and how far the show is ahead of the music |
+
+Colors mean something: amber is a level or a choice, green is on, red makes the projection dark or says that something is missing, blue is what a list is for, and gray happens once.
+
+![The pages Visuals, Layers, Setlists and Beat on a phone](screenshots/touchosc-phone.jpg)
+
+Faders and buttons follow the studio, whoever moves them. A fader moves with the finger and does not jump to it. If the studio is out of reach for a few seconds, the layout says so and what to do, and catches up by itself as soon as it is back. Several tablets and phones may take part at the same time.
+
+Favorites come in the order in which you have chosen them, so each keeps its place. Setting up stays in the controls: the shapes of zones, new layers and setlists, files, audio inputs and the filter for strobes.
 
 ### Addresses
 
@@ -64,7 +88,34 @@ Any program that sends OSC 1.0 over UDP can move the show. Each control of the s
 | Choice | Its name, or press the address with the name | `/show/sequence loop`, `/show/sequence/loop 1` |
 | Button | Anything but 0 | `/show/next 1`, `/sync/tap 1` |
 
-Whoever has sent something gets every change back for the next minutes, on the port it sends from and on port 9000. `/feedback/port 9001` chooses another one. Beside the values there are `<path>/label` with the name of a control, `/sync/bpm`, `/sync/beat`, `/sync/beat/1` to `/sync/beat/4`, `/sync/now` and `/sync/track` for displays.
+Whoever has sent something gets every change back for the next minutes, on the port it sends from and on port 9000. `/feedback/port 9001` chooses another one.
+
+| Send | What it does |
+|---|---|
+| `/show/next`, `/back`, `/random`, `/splash` | Buttons of the show |
+| `/show/liked 1` | Makes the visual of the show a favorite |
+| `/show/blackout`, `/show/fade` | Dark at once, or within five seconds. 0 brings the light back in the same way. |
+| `/show/brightness`, `/live`, `/seconds`, `/sensitivity` | 0 to 1, a switch, 5 to 600 seconds, 25 to 400 percent |
+| `/show/sequence`, `/show/pool`, `/show/change` | `one`, `loop`, `shuffle`; `all`, `best`, `liked`; `melt`, `fade`, `cut`, `black` |
+| `/show/play 3` | The third favorite |
+| `/hand/push_x`, `/push_y`, `/turn`, `/zoom`, `/swirl` | −1 to 1 |
+| `/layer/1/opacity`, `/on`, `/blend`, `/next`, `/back`, `/pause`, `/entry` | For layers 1 to 8. `/entry 4` goes to the fourth part of a setlist. |
+| `/layer/1/play 3`, `/setlist 2`, `/show 1` | A favorite, a setlist or the show on this layer |
+| `/zone/1/opacity`, `/on`, `/soft`, `/zone/1/layer/2` | For zones 1 to 16. The last one switches a layer in a zone on or off. |
+| `/mapping/on`, `/undo`, `/redo`, `/load/1` | The mapping, and its scenes by their place in the alphabet |
+| `/sync/tap`, `/downbeat`, `/half`, `/double`, `/earlier`, `/later`, `/source`, `/offset`, `/tempo` | The beat |
+
+Beside the values there is something to show:
+
+| Hear | What it is |
+|---|---|
+| `<path>/label`, `<path>/text` | The name of a control, and its value for people, such as `80%` |
+| `/show/visual`, `/show/left`, `/studio/line`, `/sound/level`, `/sound/input` | What plays, for how long, what the studio does, and the music |
+| `/sync/bpm`, `/sync/beat`, `/sync/beat/1` to `/4`, `/sync/now`, `/sync/track` | The beat |
+| `/layer/1/name`, `/visual`, `/left`, `/content`, `/coming`, `/place`, `/passed` | A layer and its setlist |
+| `/zone/1/name`, `/setlist/1/name`, `/mapping/load/1/name`, `/favorite/1/name` | What there is to choose from. The same with `/there` is 1 if this place is taken. |
+
+A program that wants to know whether the studio is there sends `/hello 1` to learn everything, and then `/hello 0` every two seconds. The studio answers with `/studio/alive`, also once a second without a question, or with `/studio/ask` if somebody has to let the device in.
 
 ## Ports
 
@@ -87,13 +138,13 @@ Not every device was there to try. This is what each part has been tested agains
 |---|---|---|
 | Audio | 120 made-up rhythms, straight and swung, from 70 to 180 BPM: 102 right, the others at half or twice the tempo | Records with a live drummer. The load on a Raspberry Pi 3. |
 | Ableton Link | The test program of Ableton's own library, two at once: within 0.5 ms in the middle and 6.2 ms at worst | Several programs over Wi-Fi |
-| mDNS | python-zeroconf | Beside avahi on the Raspberry Pi |
+| mDNS | python-zeroconf. TouchOSC and VirtualDJ for Windows found the studio on the same computer. | Beside avahi on the Raspberry Pi |
 | OSC | python-osc, both ways | |
-| TouchOSC layout | Descriptions of the format, and drawn from the file | The app itself |
+| TouchOSC layouts | TouchOSC 1.5.5 for Windows, on the same computer as the studio: every control of both layouts was moved and compared with what the studio received, except the places of favorites after the sixth. Also what comes back, reconnecting and browsing. | The app on a tablet or a phone, and over Wi-Fi |
 | Pro DJ Link | Made-up packets only | Any player or mixer |
 | StagelinQ | Made-up packets only | Any player or controller |
-| OS2L | Made-up messages only | VirtualDJ |
-| MIDI clock | Made-up messages only | Any MIDI device, on the Raspberry Pi and with Motion Studio Link |
+| OS2L | VirtualDJ 2026 for Windows, on the same computer as the studio, at 128 and 200 BPM: tempo, beat up to 17 ms off in the middle, bar, pause, the next track, and finding the studio again after a restart | Between two computers, and other programs |
+| MIDI clock | A clock at 124 BPM that TouchOSC made, through a virtual MIDI port and Motion Studio Link for Windows, over the network: tempo within 0.2 BPM, beat 10 ms off in the middle and 27 ms at worst, *Start* and *Stop* | Any MIDI device, and any clock at the Raspberry Pi itself |
 
 If you have one of these, please open an issue and tell whether it works. This prints everything that gives a beat, for a minute, and without `--listen` what hearing the beat costs on that computer:
 
