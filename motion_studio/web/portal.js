@@ -116,20 +116,33 @@ async function start() {
   }
 }
 
+/* How another phone gets here. The hotspot of the Raspberry Pi may come and go. */
+async function ways() {
+  const wifi = await get("/api/wifi");
+  $("join").hidden = !wifi.hotspot;
+  text("wifi-name", wifi.ssid);
+  text("wifi-password", wifi.password);
+  text("wifi-address", wifi.address.replace("http://", ""));
+  const other = !wifi.hotspot ? `The phone has to be in the same ${wifi.wifi ? `Wi-Fi: ${wifi.wifi}` : "network"}.`
+    : wifi.other ? `Already in ${wifi.other[0]}? Open ${wifi.other[1]}` : "";
+  $("other-way").hidden = !other;
+  text("other-way", other);
+  const now = encodeURIComponent(`${wifi.hotspot} ${wifi.address}`); // another picture for another way
+  if (wifi.hotspot) $("code-wifi").src = `/api/qr/wifi.png?${now}`;
+  $("code-address").src = `/api/qr/address.png?${now}`;
+}
+
+function loadWays() {
+  ways().catch(() => { /* they come with the next look at this page */ });
+}
+
 async function enter(token) {
   csrf = token;
   $("gate").hidden = true;
   $("studio").hidden = false;
   list.asked = 0;
   await refresh();
-  try {
-    const wifi = await get("/api/wifi");
-    text("wifi-name", wifi.ssid);
-    text("wifi-password", wifi.password);
-    text("wifi-address", wifi.address.replace("http://", ""));
-    $("code-wifi").src = "/api/qr/wifi.png";
-    $("code-address").src = "/api/qr/address.png";
-  } catch { /* the codes come with the next sign-in */ }
+  loadWays();
 }
 
 /* ---------- showing the state ---------- */
@@ -319,6 +332,7 @@ function openTab(name) {
   all("#tabs button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.tab === name)));
   scrollTo(0, 0);
   if (name === "mapping" && csrf) loadMapping();
+  if (name === "system" && csrf) loadWays();
 }
 all("#tabs button").forEach((b) => { b.onclick = () => openTab(b.dataset.tab); });
 all("[data-live]").forEach((b) => { b.onclick = () => change({ live: b.dataset.live === "true" }); });

@@ -161,6 +161,8 @@ sudo pi-motion-studio/scripts/setup_pi_ap.sh
 
 The script turns the Wi-Fi chip of the Pi into a hotspot, lets phones find it as a loudspeaker, and starts the studio with every boot. The wired network stays as it is. The script can be run again at any time and keeps the Wi-Fi password. `MS_WIFI_SSID` and `MS_WIFI_PASS` choose a name and a password.
 
+With [Pi Home](https://github.com/RandyNorthrup/pi-home), the hotspot belongs to the home screen: it can be on together with a Wi-Fi or a cable, or be off. The script then leaves the network alone, and the codes on the picture show the way that works at the moment.
+
 At its first start the studio shows two codes to scan and the password of the controls:
 
 1. Join the Wi-Fi **MotionStudio** with the first code.

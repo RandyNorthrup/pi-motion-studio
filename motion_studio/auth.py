@@ -62,14 +62,34 @@ def network_address() -> str:
             return f"{socket.gethostname()}.local"
 
 
+def _from_pi_home() -> dict | None:
+    """What Pi Home says about the network, if it has started this program and looks after the network. None if not."""
+    path = os.environ.get("PI_HOME_NETWORK")
+    if not path:
+        return None
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    data = data if isinstance(data, dict) else {"ap_enabled": False}
+    addresses = [address for address in data.pop("addresses", None) or [] if isinstance(address, str)]
+    # Without any other network this is the only guess, and nobody sees it while the hotspot is on.
+    return {**data, "addresses": addresses, "eth_url": addresses[0] if addresses else f"http://{socket.gethostname()}.local"}
+
+
 def load_wifi_info() -> dict:
-    """The hotspot of the setup script, if there is one, and the addresses of the controls."""
+    """The hotspot, if there is one, and the addresses of the controls. Pi Home may change them at any time."""
     default = {
         "ssid": os.environ.get("MS_WIFI_SSID", "MotionStudio"),
         "password": os.environ.get("MS_WIFI_PASS", ""),
         "portal_url": os.environ.get("MS_PORTAL_URL", "http://192.168.4.1"),
         "ap_enabled": False,
+        "wifi": "",         # the name of the Wi-Fi that the Raspberry Pi has joined, if anybody knows it
+        "addresses": [],    # of the controls in the networks of others
     }
+    managed = _from_pi_home()
+    if managed is not None:
+        return default | managed
     for path in (WIFI_META_FILE, LOCAL_WIFI_META_FILE):
         if path.exists():
             try:

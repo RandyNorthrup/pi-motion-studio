@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlparse
 from ..auth import SESSION_COOKIE, SESSION_TTL_SEC, load_wifi_info
 from ..lightshow.library import POOLS
 from ..lightshow.touchosc import layout
-from ..overlays import portal_address
+from ..overlays import other_way, portal_address
 from ..qr_util import build_wifi_qr_payload, make_qr_png
 from ..studio import SETTINGS
 from . import mapping
@@ -129,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
             # The controls are open. An iPhone then offers "Done" and stays on this Wi-Fi.
             self.send(APPLE_SUCCESS, "text/html")
             return True
-        target = load_wifi_info()["portal_url"].rstrip("/") + "/?captive=1"
+        target = portal_address(load_wifi_info()).rstrip("/") + "/?captive=1"
         self.send(f'<a href="{target}">Open Motion Studio</a>'.encode(), "text/html; charset=utf-8", 302, headers=[("Location", target)])
         return True
 
@@ -193,7 +193,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_wifi(self, _query):
         wifi = load_wifi_info()
-        self.json({"ssid": wifi["ssid"], "password": wifi.get("password", ""), "address": portal_address(wifi)})
+        self.json({"ssid": wifi["ssid"], "password": wifi.get("password", ""), "address": portal_address(wifi),
+                   "hotspot": bool(wifi.get("ap_enabled")), "wifi": wifi.get("wifi", ""), "other": other_way(wifi)})
 
     def _code(self, text):
         picture = make_qr_png(text, 280)

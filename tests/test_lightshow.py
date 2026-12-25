@@ -17,6 +17,7 @@ from PIL import Image
 import pygame
 import pytest
 
+from motion_studio import overlays
 from motion_studio.app import Show
 from motion_studio.engine.render import Texture
 from motion_studio.lightshow import download, ears, finder, inputs, library as collection, presets, shaders, shapes
@@ -494,9 +495,10 @@ def test_an_audience_sees_no_notes(stage):
 
 
 @pytest.mark.parametrize("hotspot", [True, False])
-def test_the_card_for_phones(stage, hotspot):
+def test_the_card_for_phones(stage, hotspot, monkeypatch):
     begin(stage)
-    stage.show.connect.wifi["ap_enabled"] = hotspot
+    network = {"ssid": "TestNet", "password": "example-password", "portal_url": "http://192.168.4.1", "eth_url": "http://192.168.1.20", "ap_enabled": hotspot}
+    monkeypatch.setattr(overlays, "load_wifi_info", lambda: dict(network))
     stage.studio.first_password, stage.studio.show_qr_overlay = "abc-def", True
     stage.run(0.1)
     seen = stage.gfx.ren.screenshot().astype(int)
@@ -508,6 +510,29 @@ def test_the_card_for_phones(stage, hotspot):
     stage.studio.first_password = ""
     stage.run(0.1)
     assert stage.show.connect.picture is card and stage.show.connect.shown == ""
+
+
+def test_the_card_follows_the_network(stage, monkeypatch):
+    begin(stage)
+    network = {"ssid": "TestNet", "password": "example-password", "portal_url": "http://192.168.4.1", "eth_url": "http://192.168.1.20", "ap_enabled": True}
+    monkeypatch.setattr(overlays, "load_wifi_info", lambda: dict(network))
+    card, words = stage.show.connect, []
+    monkeypatch.setattr(card, "LOOK", 0.0)
+    text = card.gfx.text
+    monkeypatch.setattr(card.gfx, "text", lambda line, *rest, **more: (words.append(line), text(line, *rest, **more)))
+    stage.studio.show_qr_overlay = True
+    stage.run(0.1)
+    assert "TestNet" in words and "192.168.4.1" in words and not any("192.168.1.20" in word for word in words)
+    words.clear()
+    stage.run(0.1)
+    assert "TestNet" not in words, "it is painted once"
+    network |= {"wifi": "Home", "addresses": ["http://192.168.1.20"]}
+    stage.run(0.1)
+    assert "In Home:  192.168.1.20" in words and "192.168.4.1" in words
+    words.clear()
+    network["ap_enabled"] = False
+    stage.run(0.1)
+    assert "Home" in words and "192.168.1.20" in words and "TestNet" not in words and "In Home:  192.168.1.20" not in words
 
 
 def test_new_visuals_are_used_without_a_restart(stage, monkeypatch):
