@@ -1,14 +1,18 @@
 """Runs the light show: chooses visuals from the collection and lets them follow each other."""
 
 import random
+import statistics
 import time
 
-from .player import SHORT, SIZES, House, Player
+from .player import SHORT, SIZES, House, Player, scaled
 
 MELT = 4.5              # seconds from one visual to the next, if nobody has asked for it
 PART = 0.6              # share of the time of a visual that a change may take
 SLOW, BUSY = 1 / 54, 0.015  # seconds for a frame, and of them for the engine
 WATCH = 1.5             # seconds until it is clear how quick a picture is
+PROBES = 3, 5, 7        # frames of a new visual that are measured, while it is still faint
+FULL = 15.5             # milliseconds that the graphics chip may take for a frame
+DISPLAY = 6.0           # and those of them for the display, until that has been measured
 PAST = 50
 NOTHING = "Every visual is hidden. Bring one back in the controls."
 
@@ -21,6 +25,7 @@ class LightShow(Player):
         self.studio, self.ears, self.steer = studio, ears, self.house.steer
         self.past, self.list, self._list_of, self.deck = [], [], None, []
         self._watched, self._took = 0.0, 0.0
+        self._probes, self._display = [], []            # milliseconds for a frame of a new visual, and to put a picture on the display
         self._asked, self._nothing = False, False       # whether somebody waits for the next one, and whether there is none
         self._bar = None                                # the bar in which the next one has begun to wait
         self._told = self._last = 0.0
@@ -124,6 +129,7 @@ class LightShow(Player):
         self.studio.remember_visual(picture.key)
         self.past = [*self.past[-PAST:], picture.id]
         self._watched = self._took = self._engine_took = 0.0
+        self._probes = []
         self._told = 0.0
 
     # -- frames ----------------------------------------------------------------------
@@ -147,10 +153,39 @@ class LightShow(Player):
         self.house.time += dt
         self._watch(now)
         self.steer.advance(dt)
-        self.move(self.steer)
-        self.show()
+        act = self.now
+        if act.frames in PROBES and act.picture.id not in self.house.heavy:
+            took = self._measure(self.move, self.steer)
+            if act.frames - 1 in PROBES:    # and not the visual that is leaving
+                self._probes.append(took)
+                self._fit(act)
+        else:
+            self.move(self.steer)
+        if self.change >= 1 and len(self._display) < len(PROBES):
+            self._display.append(self._measure(self.show))
+        else:
+            self.show()
         self._light_up(now, self._seen)
         return True
+
+    def _measure(self, work, *arguments):
+        """How many milliseconds the graphics chip takes for something. Waiting for it costs a moment, so this is rare."""
+        self.ren.finish()
+        work(*arguments)
+        began = time.perf_counter()
+        self.ren.finish()
+        return (time.perf_counter() - began) * 1000
+
+    def _fit(self, act):
+        """Once a new visual has been measured, give it the largest size that the graphics chip draws in time."""
+        if len(self._probes) < len(PROBES):
+            return
+        took, room = statistics.median(self._probes), FULL - (statistics.median(self._display) if self._display else DISPLAY)
+        level = next((level for level, size in enumerate(SIZES) if scaled(took, size, act.canvas.size) <= room), len(SIZES) - 1)
+        self.house.heavy[act.picture.id] = level
+        if level != act.level:
+            act.level = level
+            act.canvas.resize(SIZES[level])
 
     def _seen(self):
         seen = self.ren.sample_scene()

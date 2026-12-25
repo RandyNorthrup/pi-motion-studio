@@ -135,6 +135,64 @@ def test_the_camera_finds_poster_plate_and_box(room):
     assert len(found) <= 8
 
 
+class Reader:
+    """A camera as OpenCV shows it. Its picture is half as bright as its exposure, and ``right`` is the exposure that suits the room."""
+
+    modes, right, stale = (1, 3), 150, True
+
+    def __init__(self, *_):
+        self.automatic, self.exposure, self.told, self.white, self.log = 1, 332.0, 332.0, 0, []
+        Reader.last = self
+
+    def set(self, key, value):
+        if key == cv2.CAP_PROP_AUTO_EXPOSURE:
+            if value not in self.modes:
+                return False
+            self.automatic = value
+        elif key == cv2.CAP_PROP_EXPOSURE:
+            if self.automatic != 1:
+                return False
+            self.exposure = self.told = value
+        elif key == cv2.CAP_PROP_AUTO_WB:
+            if not self.modes:
+                return False
+            self.white = value
+        return True
+
+    def get(self, key):
+        return -1.0 if not self.modes else self.told if key == cv2.CAP_PROP_EXPOSURE else self.automatic
+
+    def isOpened(self):
+        return True
+
+    def read(self):
+        if self.automatic == 3:
+            self.exposure += (self.right - self.exposure) / 2
+            self.told = self.told if self.stale else self.exposure
+        self.log.append((self.automatic, self.white))
+        return True, np.full((4, 4, 3), min(255, self.exposure / 2), np.uint8)
+
+    def release(self):
+        self.log.append("released")
+
+
+@pytest.mark.parametrize("facts", [{}, {"stale": False}, {"modes": ()}, {"modes": (0.25, 0.75)}, {"modes": (3,)}], ids=["does not tell", "tells", "no controls", "other numbers", "always automatic"])
+def test_a_camera_adapts_before_it_is_fixed(monkeypatch, facts):
+    monkeypatch.setattr(cv2, "VideoCapture", type("Reader", (Reader,), facts))
+    camera = finder.Camera("0")
+    reader = Reader.last
+    for _ in range(12):
+        camera.take(0)
+    assert {entry[0] for entry in reader.log} == ({3} if 3 in reader.modes else {0.75} if reader.modes else {1}), "not what the last program has left"
+    monkeypatch.setattr(finder.Camera.take, "__defaults__", (0,))
+    camera.fix()
+    if 1 in reader.modes:
+        assert (reader.automatic, reader.white) == (1, 0) and abs(reader.exposure - reader.right) < 0.2 * reader.right, "as bright as it has been"
+    assert camera.take(0).shape == (4, 4, 3)
+    camera.close()
+    assert reader.log[-1] == "released" and (not reader.modes or (reader.automatic in (3, 0.75) and reader.white == 1))
+
+
 def test_a_camera_that_looks_elsewhere(room):
     class Blind:
         def __init__(self, _number):

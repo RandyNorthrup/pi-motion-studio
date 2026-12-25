@@ -20,14 +20,15 @@ import pytest
 from motion_studio import overlays
 from motion_studio.app import Show
 from motion_studio.engine.render import Texture
-from motion_studio.lightshow import download, ears, finder, inputs, library as collection, presets, shaders, shapes
+from motion_studio.lightshow import download, ears, finder, inputs, library as collection, player as lightshow_player, presets, shaders, shapes
 from motion_studio.lightshow.canvas import Canvas, Effects, noise
 from motion_studio.lightshow.desk import Desk
 from motion_studio.lightshow.mapdesk import ROW, STRIP
 from motion_studio.lightshow.mapping import Mapping
 from motion_studio.lightshow.eel import EelError
 from motion_studio.lightshow.library import Entry, Library
-from motion_studio.lightshow.native import EngineError, Look, engine
+from motion_studio.lightshow.native import EngineError, Look, Sheet, engine
+from motion_studio.lightshow.player import SIZES, scaled
 from motion_studio.lightshow.show import LightShow
 from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.steer import Steer
@@ -452,6 +453,62 @@ def test_the_show_begins_and_moves(stage):
     assert stage.studio.show["id"] == lights.picture.id and stage.studio.show["own"]
 
 
+def test_hard_visuals_are_computed_on_another_core(stage, monkeypatch):
+    monkeypatch.setattr(lightshow_player, "HARD", 0.0)
+    lights = begin(stage)
+    assert not lights.now.ahead
+    stage.run(1)
+    first = lights.now
+    assert first.ahead and first._next is not None and lights.computed > 0
+    before = stage.gfx.ren.screenshot().astype(int)
+    stage.run(1)
+    assert np.abs(before - stage.gfx.ren.screenshot().astype(int)).mean() > 0.2, "it still moves"
+    for _ in range(3):      # two of them at once, and one is dropped while a frame of it is still computed
+        number = lights.picture.id
+        stage.studio.show_wish = "next"
+        assert stage.run(10, until=lambda number=number: lights.picture.id != number)
+        stage.run(0.3)
+    stage.run(4)
+    assert lights.old is None and not lights._broken
+
+    def damaged(*_):
+        raise EngineError("damaged")
+
+    monkeypatch.setattr(lights.house.engine, "_frame", damaged)
+    with pytest.raises(EngineError):
+        stage.run(1)
+
+
+def test_the_size_of_a_picture_is_measured_and_not_guessed(stage, monkeypatch):
+    lights, costs = begin(stage), {}
+    monkeypatch.setattr(lights, "_watch", lambda now: None)     # the chip of whoever runs this test does not matter
+
+    def measure(work, *arguments):
+        act = lights.now
+        work(*arguments)
+        return 5.0 if work == lights.show else scaled(costs.get(act.picture.id, 5.0), act.canvas.size, SIZES[0])
+
+    monkeypatch.setattr(lights, "_measure", measure)
+    lights.house.heavy.clear()
+    lights._display.clear()
+    light, medium, heavy = [number for number in lights.library.ids() if number != lights.picture.id][:3]
+    # Milliseconds for the largest size. The guess before says the opposite.
+    costs.update({light: 8.0, medium: 15.0, heavy: 90.0})
+    monkeypatch.setattr(collection.Picture, "cost", property(lambda picture: 9999 if picture.id == light else 0))
+    for number, first, level in (light, 3, 0), (medium, 0, 1), (heavy, 0, len(SIZES) - 1):
+        stage.studio.show_wish = number
+        assert stage.run(10, until=lambda number=number: lights.picture.id == number)
+        assert lights.now.level == first
+        assert stage.run(2, until=lambda number=number: number in lights.house.heavy) and lights.change < 1, "while it is still faint"
+        assert lights.now.level == level and lights.now.canvas.size == SIZES[level] and lights.house.heavy[number] == level
+        stage.run(6)
+    # Once it is known, nothing is measured again.
+    monkeypatch.setattr(lights, "_measure", None)
+    stage.studio.show_wish = light
+    assert stage.run(10, until=lambda: lights.picture.id == light) and lights.now.level == 0
+    stage.run(1)
+
+
 def test_one_visual_stays_for_good_and_after_a_restart(stage):
     lights = begin(stage)
     stage.studio.show_wish = number = lights.library.ids()[3]
@@ -636,6 +693,23 @@ def test_a_broken_collection_is_reported(gfx, studio, tmp_path):
         time.sleep(0.02)
     assert "cannot be opened" in lights.problem and not lights.frame(1 / 60)
     lights.close()
+
+
+def test_a_frame_from_another_core_is_the_same(eng):
+    data = presets.translate((collection.OWN / "Petal Clock.milk").read_text(), eng.names, eng.operations).data
+    expected = perform(eng, data, 3)
+    eng.start(5)
+    running, sheet, room = eng.open(data), Sheet(eng.columns, eng.rows, ROOM), np.zeros((ROOM, 20), np.float32)
+    jobs = [eng.ahead(sheet, running, 1.5 + i / 60, 60, 0, ROOM) for i in range(3)]
+    eng.hear(bytes(4096), 1, 60)                    # nobody hears anything before all of them are done
+    assert all(job.done() and job.result() > 0 for job in jobs) and sheet.time == 1.5 + 2 / 60
+    np.testing.assert_array_equal(sheet.grid, expected.grid)
+    sheet.lay(room.ctypes.data, ROOM)
+    np.testing.assert_array_equal(room[:sheet.look.quads], expected.quads)
+    drawn = sheet.look.quads
+    assert drawn > 9 and sum(draw.count for draw in sheet.draws[:sheet.look.draws]) == drawn
+    sheet.lay(room.ctypes.data, 5)
+    assert sum(draw.count for draw in sheet.draws[:sheet.look.draws]) == 5
 
 
 def test_a_damaged_picture_is_left_out(gfx, studio, eng, tmp_path):

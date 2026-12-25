@@ -40,7 +40,18 @@ class GfxEngine:
         parts = [[(c + i % 2, r + i // 2) for i in range(4)] for r in range(3) for c in range(3)]
         rows = [[(half[c], inset[c], half[r], inset[r], at[c], at[r]) for c, r in part] for part in parts]
         self._nine_spots = np.array(rows, np.float32).transpose(2, 0, 1)
-        self._plates = {}
+        self._plates, self._kept = {}, {}
+
+    def keep(self, name, key, paint):
+        """Draw a menu. ``paint`` does it, but only if ``key`` is new: until then the last one is repeated, which takes a tenth of the time.
+
+        ``key`` holds everything that the menu shows. That also keeps its images alive.
+        """
+        kept = self._kept.get(name)
+        if kept is None or kept[0] != key:
+            self._kept[name] = key, self.ren.record(paint)
+        else:
+            self.ren.repeat(kept[1])
 
     def draw(self, tex, x, y, w, h=None, *, color=WHITE, alpha=1.0):
         """Draw one image around its center."""

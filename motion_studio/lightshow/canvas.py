@@ -290,22 +290,22 @@ class Canvas:
         address, room = self.ren.lend(MOST_QUADS)
         return address, room // sharing
 
-    def draw(self, engine, time, *, age=0.0, fps=60.0, frame=0, progress=0.0):
-        """Draw the frame that ``engine`` has just computed."""
-        ren, look, wrap, effects = self.ren, engine.look, engine.look.wrap > 0.5, self.effects
+    def draw(self, sheet, time, *, age=0.0, fps=60.0, frame=0, progress=0.0):
+        """Draw the frame that the engine has computed on a ``sheet``. The engine itself is one, too."""
+        ren, look, wrap, effects = self.ren, sheet.look, sheet.look.wrap > 0.5, self.effects
         warp, comp = (effects.warp, effects.comp) if effects else (None, None)
         k = effects.numbers(look, self.size, time, age, fps, frame, progress) if effects else None
         if effects and effects.blurs:
             self._blur(effects.blurs, look.blur)
         ren.draw_to(self.next)
-        points = engine.grid.copy()  # another visual may use the engine before this one is drawn
+        points = sheet.grid.copy()  # another frame may be on the sheet before this one is drawn
         if warp:
             compiled, shader = warp
-            ren.grid(compiled, points, engine.columns, *self._images(shader), k=k, **effects.rotated(shader, time))
+            ren.grid(compiled, points, sheet.columns, *self._images(shader), k=k, **effects.rotated(shader, time))
         else:
             fade = look.decay, 0.5 / 255 if look.decay < 0.9999 else 0.0
-            ren.grid(self.bend[wrap], points, engine.columns, self.last, u_fade=fade)
-        for draw in engine.draws[:look.draws]:
+            ren.grid(self.bend[wrap], points, sheet.columns, self.last, u_fade=fade)
+        for draw in sheet.draws[:look.draws]:
             ren.taken(draw.count, self.last, self.brushes[wrap][draw.textured])
         self.last, self.next = self.next, self.last
         if comp:

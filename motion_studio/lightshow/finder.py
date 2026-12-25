@@ -335,7 +335,7 @@ def cameras():
 
 
 class Camera:
-    """Takes pictures of what is there now."""
+    """Takes pictures of what is there now. Many cameras lack some of the controls, and then simply go on without them."""
 
     def __init__(self, number):
         self.reader = cv2.VideoCapture(int(number), cv2.CAP_V4L2 if sys.platform.startswith("linux") else cv2.CAP_ANY)
@@ -343,17 +343,29 @@ class Camera:
             self.reader.set(key, value)
         if not self.reader.isOpened():
             raise OSError("The camera cannot be opened. Perhaps another program uses it.")
+        self._adapt()       # the last program may have left it with a brightness of its own
+
+    def _adapt(self):
+        """Let the camera choose brightness and white balance. Each kind of camera and system has another number for that."""
+        exposure = any(self.reader.set(cv2.CAP_PROP_AUTO_EXPOSURE, automatic) for automatic in (3, 0.75))
+        return exposure, self.reader.set(cv2.CAP_PROP_AUTO_WB, 1)
 
     def fix(self):
         """Keep the brightness as it is now. A camera that adapts to every pattern would hide them."""
-        automatic, exposure = self.reader.get(cv2.CAP_PROP_AUTO_EXPOSURE), self.reader.get(cv2.CAP_PROP_EXPOSURE)
-        log.info("camera: automatic %s, exposure %s", automatic, exposure)
-        for manual in 1, 0.25:
-            if self.reader.set(cv2.CAP_PROP_AUTO_EXPOSURE, manual):
+        usual, exposure = self.take().mean(), self.reader.get(cv2.CAP_PROP_EXPOSURE)
+        fixed = any(self.reader.set(cv2.CAP_PROP_AUTO_EXPOSURE, manual) for manual in (1, 0.25))
+        balanced = self.reader.set(cv2.CAP_PROP_AUTO_WB, 0)
+        log.info("camera: exposure %s, fixed: %s, white balance fixed: %s", exposure, fixed, balanced)
+        if not fixed or exposure <= 0 or not self.reader.set(cv2.CAP_PROP_EXPOSURE, exposure):
+            return
+        # Some cameras do not tell which exposure they have chosen, but the last one that somebody has set.
+        for _ in range(4):
+            seen = self.take().mean()
+            if abs(seen - usual) < 0.15 * usual + 2:
                 break
-        if exposure > 0:
+            exposure = max(1.0, exposure * min(4.0, max(0.25, usual / max(seen, 1.0))))
+            log.info("camera: brightness %.0f instead of %.0f, now exposure %.0f", seen, usual, exposure)
             self.reader.set(cv2.CAP_PROP_EXPOSURE, exposure)
-        self.reader.set(cv2.CAP_PROP_AUTO_WB, 0)
 
     def take(self, wait=SETTLE):
         """A picture that is at least ``wait`` seconds younger than this call, as RGB."""
@@ -368,8 +380,7 @@ class Camera:
 
     def close(self):
         # Leave it as other programs expect it.
-        self.reader.set(cv2.CAP_PROP_AUTO_EXPOSURE, 3)
-        self.reader.set(cv2.CAP_PROP_AUTO_WB, 1)
+        self._adapt()
         self.reader.release()
 
 
@@ -472,7 +483,7 @@ class Finder:
         camera = self.camera(number)
         try:
             self._show(np.full((GRID[1], GRID[0]), 128, np.uint8))
-            camera.take(self.settle * 5)    # the usual brightness of what follows
+            camera.take(self.settle * 6)    # until the camera has adapted to the usual brightness of what follows
             camera.fix()
             for place, pattern in enumerate(steps):
                 self._show(pattern)

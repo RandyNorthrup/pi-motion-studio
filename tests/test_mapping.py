@@ -14,12 +14,12 @@ import pytest
 
 from motion_studio.app import Show
 from motion_studio.engine.render import Texture
-from motion_studio.lightshow import library as collection, media, shapes
+from motion_studio.lightshow import library as collection, masks, media, shapes
 from motion_studio.lightshow.compose import Compositor
 from motion_studio.lightshow.mapping import MOST_LAYERS, Content, Entry, Layer, Mapping, Mistake, Plans, Setlist, Zone, edited
 from motion_studio.lightshow.parameters import Parameter, Registry
 from motion_studio.lightshow.setlist import Metronome, Runner, Step
-from motion_studio.lightshow.stage import FRAME, LEVELS, Costs, Measured, Stage
+from motion_studio.lightshow.stage import FRAME, SIZES, Costs, Measured, Stage
 
 
 # -- geometry -----------------------------------------------------------------------------------
@@ -215,13 +215,20 @@ def test_a_setlist_may_be_edited_while_it_plays():
 
 
 # -- zones on the display -----------------------------------------------------------------------------------
+def settled(compositor, zones):
+    """The places of zones as soon as they are all there in full size."""
+    for _ in range(1000):
+        places = compositor.places(zones)
+        if len(places) == len(zones) and all(place.holds(zone) and (place.mask is None or place.mask.done) for zone, place in places):
+            return places
+    raise AssertionError("some outlines are never painted")
+
+
 def painted(gfx, picture, *zones, ground=(0, 0, 0), much=1.0, blend="normal"):
     ren, compositor = gfx.ren, Compositor(gfx.ren)
     ren.clear((*ground, 255))
-    places = [compositor.place(zone) for zone in zones]
-    for place in places:
-        compositor.outline(place)
-    for place in places:
+    places = settled(compositor, zones)
+    for _, place in places:
         compositor.draw(place, picture, much, blend)
     seen = ren.screenshot().astype(int)
     assert ren.gl.glGetError() == 0
@@ -306,6 +313,160 @@ def test_ways_to_mix(gfx, blend, much, result):
     assert near(masked[300, 300], result, 2) and near(masked[20, 20], (50, 100, 100))
 
 
+# -- masks ---------------------------------------------------------------------------------------------------------
+def star(corners=32, middle=(640, 360), size=(576, 324), inner=0.6, turn=0.0):
+    way = np.arange(corners) * 2 * math.pi / corners + turn
+    far = np.where(np.arange(corners) % 2, inner, 1.0)
+    return np.c_[middle[0] + size[0] * far * np.cos(way), middle[1] + size[1] * far * np.sin(way)]
+
+
+def cover(points, box, soft, outside):
+    """How much of a zone is at each place, from the distance to every side."""
+    x, y = np.meshgrid(np.arange(box[0], box[2]) + 0.5, np.arange(box[1], box[3]) + 0.5)
+    near, inside = np.full(x.shape, np.inf), np.zeros(x.shape, bool)
+    for (ax, ay), (bx, by) in zip(points, np.roll(points, -1, 0), strict=True):
+        ex, ey = bx - ax, by - ay
+        along = np.clip(((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey), 0, 1)
+        near = np.minimum(near, np.hypot(x - ax - along * ex, y - ay - along * ey))
+        inside ^= ((ay > y) != (by > y)) & (x < ex * (y - ay) / (ey or 1) + ax)
+    much = np.clip(near / soft, 0, 1) * inside if soft else np.clip(0.5 + np.where(inside, near, -near), 0, 1)
+    much = much * much * (3 - 2 * much) if soft else much
+    return 255 * (1 - much if outside else much)
+
+
+def seen_through(ren, mask):
+    """The image of a mask in the size of its zone."""
+    ren.flush()
+    pixels = Image.fromarray(ren.read(mask.image)[:, :, 3])
+    return np.asarray(pixels.resize(mask.size, Image.Resampling.BILINEAR), float)
+
+
+SMALL_STAR, HOOK = star(12, (200, 150), (150, 110)), np.array(((60, 40), (340, 40), (340, 260), (230, 260), (230, 120), (60, 120)), float)
+
+
+@pytest.mark.parametrize("outside", [False, True])
+@pytest.mark.parametrize("soft", [0, 5, 20, 60])
+@pytest.mark.parametrize("points", [SMALL_STAR, SMALL_STAR[::-1], HOOK, masks.ellipse(((50, 60), (330, 30), (350, 250), (90, 230)))], ids=["star", "backward", "hook", "ellipse"])
+def test_a_mask_is_what_the_distances_say(gfx, points, soft, outside):
+    ren, box = gfx.ren, (0.0, 0.0, 400.0, 300.0) if outside else shapes.box(points, 1)
+    wanted, mask = cover(points, box, soft, outside), masks.Mask(points, box, soft, outside)
+    ren.clear()
+    mask.begin(ren, math.inf)
+    off = np.abs(seen_through(ren, mask) - wanted)
+    assert mask.done and off.mean() < 0.6 and (off > 12).mean() < 2e-4
+    mask.begin(ren, 0)      # as small as it may be
+    off = np.abs(seen_through(ren, mask) - wanted)
+    assert mask.image.tex.width <= 50 and off.mean() < 12 and (off > 128).mean() < 0.03, "only a strip along the edge differs"
+    assert ren.gl.glGetError() == 0
+
+
+def test_soft_edges_need_no_extension(gfx, monkeypatch):
+    monkeypatch.setattr(gfx.ren, "compares", False)
+    row = painted(gfx, WHITE, Zone("z", points=BOX, soft=0.5))[360, :, 0]
+    assert row[322] < 10 and 100 < row[365] < 156 and row[415] > 250
+
+
+def filled(quads, size, rows):
+    """How many points of an image quads fill in some of its rows, counted row by row."""
+    ring = quads[:, (0, 1, 3, 2), :2].astype(float) * (size[0] / 1280, size[1] / 720)
+    y = np.arange(*(rows or (0, size[1])))[:, None, None] + 0.5
+    a, b = ring[None], np.roll(ring, -1, 1)[None]
+    crossed = (a[..., 1] > y) != (b[..., 1] > y)
+    x = a[..., 0] + (y - a[..., 1]) / np.where(crossed, b[..., 1] - a[..., 1], 1) * (b[..., 0] - a[..., 0])
+    left, right = np.where(crossed, x, np.inf).min(2), np.where(crossed, x, -np.inf).max(2)
+    return np.clip(np.minimum(right, size[0]) - np.maximum(left, 0), 0, None).sum()
+
+
+@pytest.fixture()
+def work(gfx, monkeypatch):
+    """A function that paints the masks of zones for one frame, and tells how many points that has filled."""
+    ren, compositor, counted, onto = gfx.ren, Compositor(gfx.ren), [], []
+    quads, draw_to = ren.quads, ren.draw_to
+    monkeypatch.setattr(ren, "draw_to", lambda target, clear=None: (onto.append(target), draw_to(target, clear)))
+
+    def counting(shader, corners, *more, blend, rows=None, **facts):
+        size = onto[-1].tex.width, onto[-1].tex.height
+        if shader is ren.grid_shader(masks._SMOOTH) and blend == "empty" or rows is None and blend == "invert" and len(corners) > 1:
+            counted.append(size[0] * (rows[1] - rows[0] if rows else size[1]) * masks.TOUCH)    # the first one for this part of the image
+        counted.append(filled(corners, size, rows))
+        quads(shader, corners, *more, blend=blend, rows=rows, **facts)
+
+    monkeypatch.setattr(ren, "quads", counting)
+
+    def frame(zones):
+        counted.clear()
+        ren.clear()
+        places = compositor.places(zones)
+        assert all(place.mask.image is not None for _, place in places), "what is there can be shown"
+        ren.present()
+        return sum(counted), [place.mask for _, place in places]
+    return frame
+
+
+def polygon(number, points, **facts):
+    return Zone(f"z{number}", "", "polygon", points=tuple(map(tuple, points / shapes.STAGE)), **facts)
+
+
+def test_a_mapping_that_is_turned_on_does_not_stop_the_show(gfx, work):
+    zones = [polygon(i, star(turn=i / 20), soft=(0, 0, 0.02, 0.3)[i % 4], outside=i % 5 == 4) for i in range(10)]
+    frames, there, found = [], [], []
+    while (len(found) < 10 or not all(mask.done for mask in found)) and len(frames) < 200:
+        took, found = work(zones)
+        frames.append(took)
+        there.append(len(found))
+    assert there[:6] == [2, 4, 6, 8, 10, 10], "some of them in each frame"
+    assert max(frames[:5]) < 1.1 * masks.BUDGET and max(frames[5:]) < 1.25 * masks.SPARE and len(frames) < 110
+    assert work(zones)[0] == 0, "and then there is nothing left to do"
+    for zone, mask in zip(zones, found, strict=True):
+        at_once = masks.Mask(shapes.pixels(zone.points), mask.box, mask.soft, zone.outside)
+        at_once.begin(gfx.ren, math.inf)
+        gfx.ren.flush()
+        np.testing.assert_array_equal(gfx.ren.read(mask.image), gfx.ren.read(at_once.image), "nobody sees that it was painted in parts")
+
+
+def test_a_corner_that_is_dragged(gfx, work):
+    points = star()
+    for _ in range(20):
+        points[0] += (2, -3)
+        took, (mask,) = work([polygon(1, points)])
+        assert took < masks.BUDGET / 5 and mask.image.tex.width < 400
+    assert np.abs(seen_through(gfx.ren, mask) - cover(points, mask.box, 0, False)).mean() < 6, "it follows the hand"
+    small = star(32, (300, 300), (100, 100))
+    assert work([polygon(2, small)])[1][0].done, "a small zone is painted in full size at once"
+    frames = 0
+    while not mask.done:
+        took, (mask,) = work([polygon(1, points)])
+        frames += 1
+        assert took < 1.25 * masks.SPARE
+    assert masks.REST < frames < masks.REST + 15 and mask.image.tex.width == mask.size[0]
+
+
+def test_a_fader_does_not_paint_the_outline_again(work):
+    zone = polygon(1, star(size=(100, 100)))
+    _, (mask,) = work([zone])
+    for change in {"opacity": 0.4}, {"layers": ("l1", "l2")}, {"fit": "stretch"}, {"name": "Wall"}:
+        zone = replace(zone, **change)
+        assert work([zone]) == (0, [mask])
+    assert work([replace(zone, soft=0.5)])[1] != [mask]
+
+
+def test_zones_that_wait_for_a_new_outline_stay_as_they_were(gfx):
+    compositor, zones = Compositor(gfx.ren), [polygon(i, star(8, (200, 200), (90, 90))) for i in range(5)]
+    before = {zone.id: place for zone, place in settled(compositor, zones)}
+    seen = []
+    for i in range(1, 6):       # all of them move all the time
+        zones = [polygon(number, star(8, (200 + 9 * i, 200), (90, 90)), opacity=0.5) for number in range(5)]
+        places = compositor.places(zones)
+        assert [zone for zone, _ in places] == zones and all(place.mask.image is not None for _, place in places)
+        new = {zone.id for zone, place in places if place is not before[zone.id]}
+        assert len(new) == Compositor.NEW
+        seen += new
+        before = {zone.id: place for zone, place in places}
+    assert set(seen[:6]) == {"z0", "z1", "z2", "z3", "z4"}, "each has its turn"
+    compositor.forget(zones[:1])
+    assert [zone.id for zone, _ in compositor.places(zones[:1])] == ["z0"] and len(compositor._places) == 1
+
+
 # -- the stage ---------------------------------------------------------------------------------------------------
 @pytest.fixture()
 def play(gfx, studio, tmp_path, monkeypatch):
@@ -379,7 +540,7 @@ def test_the_show_as_a_layer_and_alone_again(play):
     assert play.run(5, until=lambda: lights.picture.id != number)
     play.plans.switch(False)
     play.run(0.1)
-    assert not play.stage.streams and lights.now.canvas.size == LEVELS[lights.now.level] and play.seen().max() > 30
+    assert not play.stage.streams and lights.now.canvas.size == SIZES[lights.now.level] and play.seen().max() > 30
 
 
 def test_a_setlist_on_a_layer(play):
@@ -441,14 +602,14 @@ class Fake:
 
     moving = calm = True
 
-    def __init__(self, cpu, gpu, level=1, kind=0):
-        self.real, self.level, self.turns, self.phase, self.costs = (cpu, gpu), level, 1, 0, Costs()
+    def __init__(self, cpu, gpu, level=1, kind=0, other=0):
+        self.real, self.level, self.turns, self.phase, self.costs = (cpu, gpu, other), level, 1, 0, Costs()
         self.player = SimpleNamespace(now=SimpleNamespace(level=kind))
 
     def cost(self, level=None, turns=None):
         level, turns = self.level if level is None else level, turns or self.turns
-        share = LEVELS[level][0] * LEVELS[level][1] / (LEVELS[0][0] * LEVELS[0][1])
-        return self.real[0] / turns, self.real[1] * share / turns
+        share = SIZES[level][0] * SIZES[level][1] / (SIZES[0][0] * SIZES[0][1])
+        return self.real[0] / turns, self.real[1] * share / turns, self.real[2] / turns
 
 
 def balance(studio, streams, seconds=60, frame=None):
@@ -473,6 +634,18 @@ def test_a_smaller_picture_does_not_help_the_processor(studio):
     streams = [Fake(10, 3), Fake(9, 3)]
     stage = balance(studio, streams)
     assert stage.load <= 0.97 and {stream.level for stream in streams} <= {0, 1} and any(stream.turns == 2 for stream in streams)
+    streams = [Fake(2, 3, other=11), Fake(3, 3, other=9)]
+    stage = balance(studio, streams)
+    assert stage.load <= 0.97 and streams[0].turns == 2 and streams[1].turns == 1, "nor another core"
+
+
+def test_with_too_much_to_do_one_layer_moves_in_each_frame(studio):
+    streams = [Fake(3, 100, level=4), Fake(3, 120, level=4), Fake(3, 100, level=4)]
+    stage = balance(studio, streams)
+    assert [stream.turns for stream in streams] == [3, 3, 3] and sorted(stream.phase for stream in streams) == [0, 1, 2] and stage.load <= 0.97
+    streams = [Fake(3, 130, level=4), Fake(3, 130, level=4)]
+    stage = balance(studio, streams)
+    assert [stream.turns for stream in streams] == [2, 2] and stage.crowded, "with two layers a third frame would be empty"
 
 
 def test_layers_grow_when_there_is_room(studio):
@@ -500,25 +673,25 @@ def test_a_slow_display_is_no_load(studio):
 
 
 def test_one_layer_too_many_is_refused_with_a_reason(studio):
-    streams = [Fake(8, 8, level=4), Fake(9, 8, level=4), Fake(9, 8, level=4)]
+    streams = [Fake(13, 8, level=4), Fake(13, 8, level=4), Fake(13, 8, level=4)]
     stage = balance(studio, streams)
     mapping = Mapping(tuple(Layer(f"l{i}", content=Content("visual", "k")) for i in range(3)), (Zone("z", layers=("l0", "l1", "l2")),))
     studio.plans.change(mapping)
     studio.plans.switch(True)
     more = Mapping((*mapping.layers, Layer("new", content=Content("visual", "k"))), (Zone("z", layers=("l0", "l1", "l2", "new")),))
     assert stage.refusal(more) == "", "nobody has measured anything yet, so nobody can know"
-    stage.measured.typical.append((9, 6))
+    stage.measured.typical.append((13, 6, 0))
     assert "one layer too many" in stage.refusal(more) and " 78 %" in stage.refusal(more)
     assert stage.refusal(mapping) == "" and stage.refusal(more.with_layer("new", content=Content("color"))) == ""
     assert stage.refusal(more.with_layer("new", on=False)) == ""
 
 
 def test_costs_of_other_sizes_follow_from_one():
-    costs = Costs((3.0, 4.0))
-    assert costs.at(len(LEVELS) - 1) == pytest.approx((3.0, 4.0)) and costs.at(0)[1] > 20
+    costs = Costs((3.0, 4.0, 1.0))
+    assert costs.at(len(SIZES) - 1) == pytest.approx((3.0, 4.0, 1.0)) and 12 < costs.at(0)[1] < 18
     for gpu in 10, 12, 50:
-        costs.note(1, 2.0, gpu)
-    assert costs.at(1) == pytest.approx((2.0, 12)) and costs.at(2)[1] < 11 < 13 < costs.at(0)[1]
+        costs.note(1, 2.0, gpu, 5.0)
+    assert costs.at(1) == pytest.approx((2.0, 12, 5.0)) and costs.at(2)[1] < 11 < 13 < costs.at(0)[1]
     measured = Measured()
     assert measured.usual() is None and measured.of(5) is measured.of(5)
 
@@ -528,7 +701,7 @@ def test_layers_are_measured_while_they_play(play):
     play.plans.change(Mapping((Layer("a", content=Content("visual", a)), Layer("b", content=Content("visual", b))), (Zone("z", layers=("a", "b")),)))
     assert play.run(30, until=lambda: play.stage.measured.usual())
     report = play.studio.stage_report["layers"]["a"]
-    assert play.run(10, until=lambda: play.studio.stage_report["layers"]["a"]["gpu"] > 0) and report["size"] in LEVELS and play.stage.output.count(0)
+    assert play.run(10, until=lambda: play.studio.stage_report["layers"]["a"]["gpu"] > 0) and report["size"] in SIZES and play.stage.output.count(0)
 
 
 # -- parameters ----------------------------------------------------------------------------------------------------------
