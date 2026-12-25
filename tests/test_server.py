@@ -191,9 +191,19 @@ def test_settings(artist, studio):
 
 
 def test_the_ways_to_connect(artist):
-    assert artist.get("/api/wifi").json == {"ssid": "TestNet", "password": "example-password", "address": "http://192.168.4.1"}
+    assert artist.get("/api/wifi").json == {"ssid": "TestNet", "password": "example-password", "address": "http://192.168.4.1", "hotspot": True, "wifi": "", "other": None}
     for code in ("wifi", "address"):
         assert artist.get(f"/api/qr/{code}.png").content.startswith(b"\x89PNG")
+
+
+def test_without_a_hotspot_everything_leads_to_the_other_address(artist, phone, monkeypatch):
+    network = {"ssid": "TestNet", "password": "example-password", "portal_url": "http://192.168.4.1", "eth_url": "http://192.168.1.20", "addresses": ["http://192.168.1.20"], "wifi": "Home"}
+    monkeypatch.setattr(web, "load_wifi_info", lambda: {**network, "ap_enabled": True})
+    assert artist.get("/api/wifi").json["other"] == ["Home", "192.168.1.20"]
+    monkeypatch.setattr(web, "load_wifi_info", lambda: {**network, "ap_enabled": False})
+    ways = artist.get("/api/wifi").json
+    assert (ways["hotspot"], ways["address"], ways["wifi"], ways["other"]) == (False, "http://192.168.1.20", "Home", None)
+    assert phone().get("/", host="studio.lan").headers["Location"] == "http://192.168.1.20/?captive=1"
 
 
 def test_leading_the_show(artist, studio):
