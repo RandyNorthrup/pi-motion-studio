@@ -22,6 +22,7 @@ from motion_studio.gfx import GfxEngine
 from motion_studio.lightshow.desk import Desk
 from motion_studio.lightshow.ears import Ears
 from motion_studio.lightshow.show import LightShow
+from motion_studio.lightshow.sync.hub import Sync
 from motion_studio.overlays import ConnectCard, Messages
 from motion_studio.studio import Studio
 from motion_studio.web.server import start_studio_server
@@ -132,6 +133,8 @@ def main(arguments=None):
     log.info("renderer: %s", gfx.ren.description)
     Telemetry(studio).start()
     studio.ears = ears = Ears(studio, invent=options.demo)
+    studio.sync = sync = Sync(studio)
+    studio.clock, ears.beat = sync.clock, sync.tracker
     server = start_studio_server(studio, auth, port=options.port)
     show = Show(studio, gfx, ears)
 
@@ -147,6 +150,7 @@ def main(arguments=None):
                 studio.running = False
             else:
                 show.desk.inputs.handle(event)
+        sync.tick(now)
         show.frame(dt, now)
         gfx.ren.present()
         frames += 1
@@ -157,6 +161,7 @@ def main(arguments=None):
     server.shutdown()
     studio.save()
     show.close()
+    sync.close()
     ears.close()
     pygame.quit()
 

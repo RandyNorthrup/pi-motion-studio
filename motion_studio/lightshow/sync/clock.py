@@ -116,6 +116,14 @@ class Clock:
             self.report("tap", (now - began) / apart, 60 / apart, now=now, bar=True)
             self.pin = "tap"
 
+    def hold(self, tempo):
+        """Go on from here with a tempo that somebody has set."""
+        with self._lock:
+            if self.source != "tap":
+                self._shift = 0
+            self.report("tap", self.bar_position - self.offset * tempo / 60, tempo, now=self._now, bar=True)
+            self.pin = "tap"
+
     def nudge(self, seconds):
         """Move the show against the music. More than nothing makes it earlier."""
         with self._lock:

@@ -59,6 +59,7 @@ class Ears:
         self.source, self._music, self._failed = None, None, {}  # inputs that did not work, and until when they are left alone
         self.found, self.speakers = [], []
         self.bluetooth = self.link = None
+        self.beat = None                # somebody who finds the beat in the sound, with ``hear`` and ``forget``
         self._asked, self._over, self._cards = threading.Event(), False, None
         if not invent:
             self.bluetooth, self.link = Bluetooth(), Link(known=studio.computers, identity=studio.identity)
@@ -134,6 +135,8 @@ class Ears:
             log.info("listening to %s", best.name)
             self.link.chosen = best.id
             self.loudness = Loudness()
+            if self.beat is not None:
+                self.beat.forget()
 
     def listen(self, engine, dt, fps, sensitivity=1.0):
         """Give the newest sound to the engine."""
@@ -148,6 +151,8 @@ class Ears:
         if self.source is None:
             self._music = self._music or Music()
         sound = (self.source or self._music).listen(dt)
+        if self.beat is not None and (self.source is not None or self.invent):
+            self.beat.hear(sound, now)
         engine.hear(sound, self.loudness.gain(engine.loudness(sound), dt), fps, sensitivity)
 
     def leave(self):

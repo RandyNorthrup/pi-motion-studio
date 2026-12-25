@@ -9,6 +9,7 @@ import time
 from . import config
 from .gfx import AMBER, GREEN, SOFT
 from .lightshow.download import Download
+from .lightshow.sync.clock import KINDS
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,9 @@ SETTINGS = {
     "live": Switch(False),                      # nothing but the show appears on the projection
     "blackout": Switch(False, keep=False),
     "show_qr_overlay": Switch(False, keep=False),
+    "sync_source": Choice("auto", ("auto", *KINDS)),        # who gives the beat
+    "sync_offset": Number(0, -500, 500),        # milliseconds by which the show is ahead of the music
+    "osc": Choice("off", ("off", "paired", "open")),        # who may move the show over OSC: nobody, devices that have been let in, or everybody
 }
 MOST_COMPUTERS = 20
 TOAST_COLORS = {"info": SOFT, "good": GREEN, "bad": AMBER}
@@ -63,6 +67,10 @@ TOAST_COLORS = {"info": SOFT, "good": GREEN, "bad": AMBER}
 def _table(value):
     """What a settings file holds may have been changed by hand."""
     return value if isinstance(value, dict) else {}
+
+
+def _list(value):
+    return value if isinstance(value, list) else []
 
 
 class Studio:
@@ -91,6 +99,8 @@ class Studio:
         # What is on, what the controls ask for ("next", "back" or the number of a visual), and the collection.
         self.show, self.show_wish, self.library = {}, None, None
         self.ears = None
+        self.sync = self.clock = None       # who follows the beat, see lightshow/sync
+        self.osc_paired = [str(address) for address in _list(saved.get("osc_paired"))]
         self.download = Download()
         self.first_password = ""  # on display until somebody has signed in with it
         self.fps, self.temperature, self.power_ok, self.problem = 0.0, "n/a", True, ""
@@ -149,6 +159,11 @@ class Studio:
             self.speaker = device
         config.update(speaker=device)
 
+    def keep_paired(self, addresses):
+        """The devices that may move the show over OSC."""
+        self.osc_paired = addresses
+        config.update(osc_paired=addresses)
+
     def save(self):
         """Write changed settings. Called every few seconds, to spare the memory card."""
         with self.lock:
@@ -170,5 +185,5 @@ class Studio:
             return {
                 **{name: getattr(self, name) for name in SETTINGS}, "show": self.show, "audio": self.ears.status() if self.ears else {}, "download": self.download.report(),
                 "problem": self.problem, "note": [self.notes, self.toast[0]], "fps": round(self.fps, 1), "temperature": self.temperature,
-                "power_ok": self.power_ok, "home": self.home,
+                "power_ok": self.power_ok, "home": self.home, "sync": self.sync.status() if self.sync else None,
             }
