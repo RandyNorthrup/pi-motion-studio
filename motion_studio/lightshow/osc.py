@@ -343,9 +343,9 @@ class Osc:
         elif found[0] is None:  # one button for each choice
             path, _, option = address.rpartition("/")
             found = [self.registry.get(path)]
-            if found[0] is None or found[0].kind != "choice" or option not in found[0].choices or not value or isinstance(value, str):
+            if found[0] is None or found[0].kind != "choice" or option not in found[0].choices or isinstance(value, str):
                 return
-            value = option
+            value = option if value else None   # a button that is let go goes dark, and has to learn whether it should be lit
         for parameter in found:
             yield parameter, value
 
@@ -404,5 +404,5 @@ class Osc:
         """For the controls."""
         return {
             "mode": self.mode, "port": self.port, "addresses": [network.address for network in networks()] if self._socket is not None else [],
-            "devices": sorted(self.clients), "asking": sorted(self.asking), "paired": sorted(self.paired), "problem": self._problem,
+            "devices": sorted(self.clients), "asking": sorted(set(self.asking) - set(self.paired)), "paired": sorted(self.paired), "problem": self._problem,
         }

@@ -150,6 +150,18 @@ def test_moving_things():
     assert values["/show/next"] == 3 and values["/show/back"] == 1
 
 
+def test_buttons_for_a_choice_stay_lit_after_they_are_let_go():
+    stage = Stage()
+    stage.settle()
+    stage.send(message("/show/sequence/one", 1.0))      # it was on before
+    stage.wait(1)
+    stage.socket.sent.clear()
+    stage.send(message("/show/sequence/one", 0.0))
+    stage.wait(0.1)
+    assert stage.values["/show/sequence"] == "one"
+    assert stage.socket.take(("10.0.0.5", 5000))["/show/sequence/one"] == 1.0
+
+
 @pytest.mark.parametrize("part", [
     message("/nothing", 1.0), message("/show/pool/worst", 1.0), message("/show/pool", "worst"), message("/layer/1/opacity", "loud"), message("/layer/1/opacity", math.nan),
     message("/layer/1/opacity", math.inf), message("/layer/1/opacity", b"\1"), message("/[", 1.0), message("/show/blackout/on", 1.0), message("/show/blackout"), b"\0\0\0\0",
