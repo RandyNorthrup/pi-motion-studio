@@ -285,9 +285,10 @@ class Canvas:
         self._finished, self._stale, self._blurs = None, True, []
         self.feed(old)
 
-    def lend(self):
-        """Memory for the quads of the coming frame, as address and number."""
-        return self.ren.lend(MOST_QUADS)
+    def lend(self, sharing=1):
+        """Memory for the quads of the coming frame, as address and number. ``sharing`` visuals still want some in this frame."""
+        address, room = self.ren.lend(MOST_QUADS)
+        return address, room // sharing
 
     def draw(self, engine, time, *, age=0.0, fps=60.0, frame=0, progress=0.0):
         """Draw the frame that ``engine`` has just computed."""
@@ -297,12 +298,13 @@ class Canvas:
         if effects and effects.blurs:
             self._blur(effects.blurs, look.blur)
         ren.draw_to(self.next)
+        points = engine.grid.copy()  # another visual may use the engine before this one is drawn
         if warp:
             compiled, shader = warp
-            ren.grid(compiled, engine.grid, engine.columns, *self._images(shader), k=k, **effects.rotated(shader, time))
+            ren.grid(compiled, points, engine.columns, *self._images(shader), k=k, **effects.rotated(shader, time))
         else:
             fade = look.decay, 0.5 / 255 if look.decay < 0.9999 else 0.0
-            ren.grid(self.bend[wrap], engine.grid, engine.columns, self.last, u_fade=fade)
+            ren.grid(self.bend[wrap], points, engine.columns, self.last, u_fade=fade)
         for draw in engine.draws[:look.draws]:
             ren.taken(draw.count, self.last, self.brushes[wrap][draw.textured])
         self.last, self.next = self.next, self.last

@@ -7,7 +7,8 @@ the end of the frame the buffer is sent in one piece and the commands run:
 * ``quad`` places a single image. ``patches`` and ``lend`` put hundreds of
   them into one draw call.
 * ``fullscreen`` runs a shader over the whole picture, and ``grid`` over a net
-  of points that may bend an image.
+  of points that may bend an image. ``patch`` draws a rectangle that looks at
+  an image in perspective, with one of several ways to mix it with what is there.
 * ``draw_to`` directs drawing to an offscreen image. These run before anything
   on the display, because the Pi pays dearly for every change of target.
 
@@ -36,7 +37,11 @@ UNITS = 8                # images that a shader can use at once, as t0 to t7
 
 _QUAD = struct.Struct("<" + "4f4B" * 4)
 _WHITE = (255, 255, 255)
-_QUADS, _FULL, _GRID = range(3)  # kinds of commands
+_QUADS, _FULL, _GRID, _PATCH = range(4)  # kinds of commands
+BLENDS = {               # how the colors of a patch and those behind it are weighed
+    "normal": (G.ONE, G.ONE_MINUS_SRC_ALPHA), "add": (G.ONE, G.ONE), "screen": (G.ONE, G.ONE_MINUS_SRC_COLOR),
+    "multiply": (G.DST_COLOR, G.ONE_MINUS_SRC_ALPHA),
+}
 
 _SPRITE_VS = """
 attribute vec2 a_pos; attribute vec2 a_uv; attribute vec4 a_rgba;
@@ -57,6 +62,14 @@ void main() {
 _GRID_VS = """
 attribute vec2 a_pos; attribute vec2 a_uv; uniform vec4 u_view; varying vec2 uv; varying vec2 spot;
 void main() { uv = a_uv; spot = a_pos / vec2(1280.0, 720.0); gl_Position = vec4(a_pos * u_view.xy + u_view.zw, 0.0, 1.0); }
+"""
+_PATCH_VS = """
+attribute vec2 a_pos; uniform vec4 u_view; uniform vec4 u_box; uniform vec3 u_x; uniform vec3 u_y; uniform vec3 u_1;
+varying vec2 uv; varying vec3 spot;
+void main() {
+  uv = a_pos * 0.5 + 0.5; vec2 at = mix(u_box.xy, u_box.zw, uv);
+  spot = u_x * at.x + u_y * at.y + u_1; gl_Position = vec4(at * u_view.xy + u_view.zw, 0.0, 1.0);
+}
 """
 _COPY_FS = """
 precision mediump float; varying vec2 uv; uniform sampler2D t0; uniform vec3 u_tint;
@@ -271,6 +284,12 @@ class Renderer:
             self._effects[fragment] = self._compile(_GRID_VS, fragment, ("a_pos", "a_uv"))
         return self._effects[fragment]
 
+    def patch_shader(self, fragment):
+        """Compile an effect for ``patch``. It receives ``uv`` in the rectangle and ``spot``, the place in the image times its z."""
+        if fragment not in self._effects:
+            self._effects[fragment] = self._compile(_PATCH_VS, fragment, ("a_pos",))
+        return self._effects[fragment]
+
     def own_shader(self, fragment, *, grid=False):
         """Compile an effect for ``fullscreen`` or ``grid`` that is not kept for others. For a grid, ``spot`` is the place in the picture."""
         return self._compile(_GRID_VS if grid else _FULL_VS, fragment, ("a_pos", "a_uv") if grid else ("a_pos",), owner=self)
@@ -396,13 +415,18 @@ class Renderer:
         """Run a full-screen effect over up to eight textures, or only between two ``rows`` (0 top, 1 bottom)."""
         self._note(_FULL, shader, self._sources(textures), blend, {**uniforms, "u_rows": rows})
 
+    def patch(self, shader, box, warp, *textures, blend="normal", **uniforms):
+        """Draw the rectangle ``box`` (left, top, right, bottom). ``warp`` is the 3 x 3 matrix from places on the display to places in an image."""
+        columns = {name: tuple(map(float, column)) for name, column in zip(("u_x", "u_y", "u_1"), np.transpose(warp), strict=True)}
+        self._note(_PATCH, shader, self._sources(textures), BLENDS[blend], {**uniforms, **columns, "u_box": tuple(map(float, box))})
+
     def backdrop(self, tex, tint=(1.0, 1.0, 1.0), rows=(0.0, 1.0)):
         """Copy an opaque image over the frame without blending."""
         self.fullscreen(self._copy, tex, rows=rows, u_tint=tint)
 
     @staticmethod
     def _sources(textures):
-        return tuple((tex.tex if isinstance(tex, Target) else tex).name for tex in textures)
+        return tuple(0 if tex is None else (tex.tex if isinstance(tex, Target) else tex).name for tex in textures)
 
     # -- drawing -----------------------------------------------------------------
     def flush(self):
@@ -423,6 +447,11 @@ class Renderer:
                 self._clear(clear)
                 self._run(commands)
                 self._shown += commands
+
+    def finish(self):
+        """Run everything and wait for the graphics chip, to learn how long it takes."""
+        self.flush()
+        self.gl.glFinish()
 
     def _clear(self, color):
         if color is not None:
@@ -445,7 +474,7 @@ class Renderer:
                 gl.glDrawElements(G.TRIANGLES, count * 6, G.UNSIGNED_SHORT, first * 12)
             else:
                 ready = False
-                (self._run_fullscreen if kind == _FULL else self._run_grid)(*command[1:])
+                (self._run_fullscreen if kind == _FULL else self._run_grid if kind == _GRID else self._run_patch)(*command[1:])
 
     def _begin(self, effect):
         """Set up the state shared by all quads."""
@@ -472,6 +501,20 @@ class Renderer:
         self._arrays(0b001)
         gl.glVertexAttribPointer(0, 2, G.FLOAT, 0, 0, None)
         gl.glDrawArrays(G.TRIANGLE_STRIP, 0, 4)
+
+    def _run_patch(self, shader, textures, blend, uniforms):
+        gl = self.gl
+        self._use(shader)
+        shader.set(u_view=self._view, **uniforms)
+        for unit, texture in enumerate(textures):
+            self.bind(unit, texture)
+        gl.glEnable(G.BLEND)
+        gl.glBlendFunc(*blend)
+        gl.glBindBuffer(G.ARRAY_BUFFER, self._full_vbo)
+        self._arrays(0b001)
+        gl.glVertexAttribPointer(0, 2, G.FLOAT, 0, 0, None)
+        gl.glDrawArrays(G.TRIANGLE_STRIP, 0, 4)
+        gl.glBlendFunc(*BLENDS["normal"])
 
     def _run_grid(self, shader, points, columns, textures, uniforms):
         gl = self.gl
