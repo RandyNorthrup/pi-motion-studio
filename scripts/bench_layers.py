@@ -241,8 +241,8 @@ def outlines(ren, frames):
         compositor = Compositor(ren)
         zones, costs, places = [Zone(f"z{i}", "", "polygon", star(i / 7)) for i in range(count)], [], []
         while len(places) < count or not all(place.mask.done for _, place in places):
-            costs.append(timed(lambda: compositor.places(zones)))
-            places = costs[-1][2]
+            *cost, places = timed(lambda: compositor.places(zones))
+            costs.append(cost)
         return costs
 
     for count in 1, 10, 32:
