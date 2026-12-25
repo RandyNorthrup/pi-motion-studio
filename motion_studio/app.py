@@ -135,6 +135,8 @@ def main(arguments=None):
     studio.ears = ears = Ears(studio, invent=options.demo)
     studio.sync = sync = Sync(studio)
     studio.clock, ears.beat = sync.clock, sync.tracker
+    if ears.link:
+        ears.link.ticks = sync.relay.hear
     server = start_studio_server(studio, auth, port=options.port)
     show = Show(studio, gfx, ears)
 

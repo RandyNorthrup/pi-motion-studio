@@ -5,6 +5,7 @@ mod app;
 mod capture;
 #[cfg(any(windows, target_os = "macos", test))]
 mod convert;
+mod midi;
 mod net;
 mod settings;
 mod wire;
@@ -46,7 +47,9 @@ fn main() -> eframe::Result {
     let (events, inbox) = channel();
     let (capture, orders) = channel();
     capture::run(orders, events.clone());
-    let net = Net::new(settings::Settings::load(), title(), Arc::clone(&view), capture, &events);
+    let (midi, ports) = channel();
+    midi::run(ports, events.clone());
+    let net = Net::new(settings::Settings::load(), title(), Arc::clone(&view), capture, midi, &events);
     thread::spawn(move || net.run(&inbox));
     if window {
         return app::run(view, events);
