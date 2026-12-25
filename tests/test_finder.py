@@ -23,7 +23,8 @@ class Room:
     ``column`` and ``row`` say for each point of the camera picture which point of the projector lights it.
     """
 
-    def __init__(self):
+    def __init__(self, box=(225, 225, 215), blur=0.8):
+        self.blur = blur
         width, height = CAMERA
         y, x = np.mgrid[0:height, 0:width].astype(np.float32)
         whole = np.float32([[0, 0], [SCREEN_W, 0], [SCREEN_W, SCREEN_H], [0, SCREEN_H]])
@@ -41,7 +42,7 @@ class Room:
         color = np.full((height, width, 3), (150, 140, 130), np.float32)
         color[self._inside(self.poster, on_wall)] = (235, 90, 60)
         color[np.hypot(on_wall[:, :, 0] - self.plate[0], on_wall[:, :, 1] - self.plate[1]) < self.plate_size] = (60, 110, 230)
-        color[self.in_box] = (225, 225, 215)
+        color[self.in_box] = box
         self.color, self.noise = color / 255, np.random.default_rng(3)
 
     @staticmethod
@@ -59,7 +60,7 @@ class Room:
         full = cv2.resize(pattern, (SCREEN_W, SCREEN_H), interpolation=cv2.INTER_NEAREST).astype(np.float32)
         light = cv2.remap(full, self.place[:, :, 0], self.place[:, :, 1], cv2.INTER_LINEAR, borderValue=0) * self.lit
         seen = self.color * (22 + light[:, :, None] * 0.75) + self.noise.normal(0, 2.0, self.color.shape)
-        return cv2.GaussianBlur(np.clip(seen, 0, 255).astype(np.uint8), (3, 3), 0)
+        return cv2.GaussianBlur(np.clip(seen, 0, 255).astype(np.uint8), (0, 0), self.blur)
 
 
 @pytest.fixture(scope="module")
@@ -104,7 +105,8 @@ def wait(finding, room, screen):
     assert time.monotonic() < until
 
 
-def test_the_camera_finds_poster_plate_and_box(room):
+def look(room):
+    """Let a finder look at a room with a camera. Returns it when it is done."""
     screen, closed = {"now": np.zeros((180, 320), np.uint8)}, []
 
     class Eye:
@@ -124,6 +126,11 @@ def test_the_camera_finds_poster_plate_and_box(room):
     assert finding.start("0") and not finding.start("0")
     wait(finding, room, screen)
     assert not finding.problem and closed and finding._screen is None and finding.revision == 1
+    return finding
+
+
+def test_the_camera_finds_poster_plate_and_box(room):
+    finding = look(room)
     assert Image.open(BytesIO(finding.picture)).size == (SCREEN_W, SCREEN_H)
     found = finding.proposals
     for number, proposal in enumerate(found):
@@ -133,6 +140,24 @@ def test_the_camera_finds_poster_plate_and_box(room):
     x, y, r = *room.plate, room.plate_size
     assert max(overlap(zone, [(x - r, y - r), (x + r, y - r), (x + r, y + r), (x - r, y + r)]) for zone in found if zone["shape"] == "ellipse") > 0.85
     assert len(found) <= 8
+
+
+@pytest.mark.parametrize("blur", [0.8, 2.2], ids=["sharp", "blurred"])
+def test_a_box_of_the_same_color_as_the_wall_stands_out(blur):
+    """Only its distance tells that it is there. A blurred camera does not see the finest stripes."""
+    room = Room(box=(150, 140, 130), blur=blur)
+    found = look(room).proposals
+    assert max(overlap(zone, room.box) for zone in found if zone["shape"] == "rectangle") > 0.9
+    assert max(overlap(zone, room.poster) for zone in found) > 0.9 and len(found) <= 5
+
+
+def test_an_empty_wall_has_no_things(room):
+    cells = np.stack(np.meshgrid(np.arange(finder.GRID[0]), np.arange(finder.GRID[1])), -1).reshape(-1, 1, 2).astype(np.float32) * finder.CELL
+    seen = cv2.perspectiveTransform(cells, room.wall).reshape(finder.GRID[1], finder.GRID[0], 2)
+    seen += np.random.default_rng(2).normal(0, 0.5, seen.shape).astype(np.float32)
+    whole = np.ones((SCREEN_H, SCREEN_W), bool)
+    assert finder.things([seen[:, :, 0], seen[:, :, 1]], whole) == []
+    assert finder.things([seen[:, :, 0], seen[:, :, 1]], ~whole) == []
 
 
 class Reader:

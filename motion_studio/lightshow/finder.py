@@ -30,10 +30,12 @@ log = logging.getLogger(__name__)
 
 CELL = 4                        # points of the projector that share a number
 GRID = SCREEN_W // CELL, SCREEN_H // CELL
+FINE = 2                        # sizes of stripes that may be too fine for the camera
 CONTRAST = 14                   # levels of 255 by which the projector has to brighten a point of the camera picture
 SETTLE = 0.28                   # seconds until a camera shows what is on the wall
 PATIENCE = 600                  # seconds that the markers wait for a photo
 MOST = 16                       # zones that are proposed
+STANDS_OUT = 2.5                # points of the camera picture by which it sees something elsewhere than on the wall
 SMALLEST, LARGEST = 0.004, 0.85  # share of the projection that a proposal may cover
 MARKERS = 5, 4                  # across and down, only along the border: a marker hides what is under it
 MARKER = 96                     # points of the side of a marker
@@ -85,10 +87,11 @@ def decode(photos):
     place, result = 2, []
     for count in GRID:
         code = np.zeros(lit.shape, np.int32)
-        for _ in range(_bits(count)):
+        for bit in reversed(range(_bits(count))):
             difference = photos[place] - photos[place + 1]
             code = code << 1 | (difference > 0)
-            known &= np.abs(difference) > lit * 0.12  # on the edge of a stripe nobody knows
+            if bit >= FINE:     # A mistake in the finer stripes moves a point by three cells at most, which ``rectify`` evens out.
+                known &= np.abs(difference) > lit * 0.12
             place += 2
         number, shift = code.copy(), code >> 1
         while shift.any():
@@ -100,53 +103,88 @@ def decode(photos):
 
 
 def rectify(photo, column, row, known):
-    """The room as the projector sees it. Returns (the picture of the projection, which part of it the camera sees)."""
+    """The room as the projector sees it. Returns (the picture of the projection, which part of it the camera sees, where in the photo each cell is)."""
     height, width = known.shape
     at = (row * GRID[0] + column)[known]
-    count = np.bincount(at, minlength=GRID[0] * GRID[1]).astype(np.float32)
+    count = np.bincount(at, minlength=GRID[0] * GRID[1])
     y, x = np.nonzero(known)
     place = [(np.bincount(at, weights=values, minlength=len(count)) / np.maximum(count, 1)).reshape(GRID[1], GRID[0]).astype(np.float32) for values in (x, y)]
     there = count.reshape(GRID[1], GRID[0]) > 0
     # Points that lie far from those around them were read wrongly.
-    usual = [cv2.medianBlur(values, 5) for values in place]
-    there &= np.hypot(place[0] - usual[0], place[1] - usual[1]) < max(width, height) * 0.02
-    share = there.astype(np.float32)
-    near = cv2.blur(share, (5, 5))
-    filled = [np.where(there, values, cv2.blur(values * share, (5, 5)) / np.maximum(near, 1e-6)) for values in place]
-    seen = there | (near > 0.3)
-    maps = [cv2.resize(values.astype(np.float32), (SCREEN_W, SCREEN_H), interpolation=cv2.INTER_LINEAR) for values in filled]
-    mask = cv2.resize(seen.astype(np.uint8), (SCREEN_W, SCREEN_H), interpolation=cv2.INTER_NEAREST) > 0
+    usual = [cv2.medianBlur(values, 5) for values in _fill(place, there, 5)[0]]
+    there &= np.hypot(place[0] - usual[0], place[1] - usual[1]) < max(width, height) * 0.01
+    place, there = _fill(place, there, 5)
+    place, there = _fill([cv2.medianBlur(values, 5) for values in place], there, 9)
+    maps = [cv2.resize(values, (SCREEN_W, SCREEN_H), interpolation=cv2.INTER_LINEAR) for values in place]
+    mask = cv2.resize(there.astype(np.uint8), (SCREEN_W, SCREEN_H), interpolation=cv2.INTER_NEAREST) > 0
     picture = cv2.remap(photo, *maps, cv2.INTER_LINEAR)
     picture[~mask] = 0
-    return picture, mask, filled
+    return picture, mask, place
 
 
-def jumps(filled, mask):
-    """Edges between things that stand at different distances: there the place in the camera picture jumps."""
-    # How far neighbors usually are from each other tells what a jump is.
-    steps = [np.abs(np.diff(values, axis=axis, append=np.take(values, [-1], axis))) for values in filled for axis in (0, 1)]
-    step = np.maximum.reduce(steps)
-    small = cv2.resize(mask.astype(np.uint8), GRID, interpolation=cv2.INTER_NEAREST) > 0
-    usual = float(np.median(step[small])) if small.any() else 1.0
-    edge = cv2.resize(((step > max(3.0, usual * 3.5)) & small).astype(np.uint8), (SCREEN_W, SCREEN_H), interpolation=cv2.INTER_NEAREST)
-    # What stands in front hides a part of the wall: there the picture has a hole.
-    hole = cv2.morphologyEx(np.pad(mask, 1, mode="edge").astype(np.uint8), cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))[1:-1, 1:-1]
-    return (edge | hole) * 255
+def _fill(place, there, size):
+    """Give cells that nobody has seen the mean of those around them, if there are enough. Returns (the places, which cells have one now)."""
+    share = there.astype(np.float32)
+    near = cv2.blur(share, (size, size))
+    filled = [np.where(there, values, cv2.blur(values * share, (size, size)) / np.maximum(near, 1e-6)).astype(np.float32) for values in place]
+    small = cv2.morphologyEx(np.pad(there, size, mode="edge").astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))[size:-size, size:-size] > 0
+    return filled, there | (small & (near > 0.12))
+
+
+def things(place, mask):
+    """What stands in front of the wall or sticks out of it, as proposals.
+
+    A flat wall is seen by the camera in a way that a few of its points tell for all.
+    Whatever is nearer than the wall appears somewhere else.
+    """
+    there = cv2.resize(mask.astype(np.uint8), GRID, interpolation=cv2.INTER_NEAREST) > 0
+    y, x = np.nonzero(there)
+    cells, seen = np.stack((x, y), 1).astype(np.float32), np.stack([values[there] for values in place], 1)
+    some = np.random.default_rng(1).permutation(len(x))[:4000]
+    wall = cv2.findHomography(cells[some], seen[some], cv2.RANSAC, STANDS_OUT)[0] if len(some) > 100 else None
+    if wall is None:
+        return []
+    off = np.zeros((GRID[1], GRID[0], 2), np.float32)
+    off[there] = seen - cv2.perspectiveTransform(cells[:, None], wall)[:, 0]
+    far = np.hypot(off[:, :, 0], off[:, :, 1])
+    least = max(STANDS_OUT, 4 * float(np.median(far[there])))
+    # Where the distance changes suddenly, one thing ends and another begins.
+    square = np.ones((5, 5), np.uint8)
+    sudden = (cv2.dilate(off, square) - cv2.erode(off, square)).max(2) > least
+    count, parts, facts, _ = cv2.connectedComponentsWithStats((there & (far > least) & ~sudden).astype(np.uint8), connectivity=4)
+    if count < 2:
+        return []
+    # What lies between belongs to the nearest one.
+    distance, nearest = cv2.distanceTransformWithLabels((parts == 0).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+    owner = np.zeros(nearest.max() + 1, np.int32)
+    owner[nearest[parts > 0]] = parts[parts > 0]
+    owner = np.where(distance < 5, owner[nearest], 0)
+    found = []
+    for part in range(1, count):
+        if facts[part, cv2.CC_STAT_AREA] < SMALLEST * far.size / 2:
+            continue
+        own = there & (owner == part) & (far > np.median(far[parts == part]) / 2)
+        if not SMALLEST * far.size < own.sum() < LARGEST * far.size:
+            continue
+        large = cv2.GaussianBlur(cv2.resize(own.astype(np.float32), (SCREEN_W, SCREEN_H), interpolation=cv2.INTER_LINEAR), (0, 0), 4)
+        contour = max(cv2.findContours((large > 0.5).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=cv2.contourArea)
+        border = np.zeros((SCREEN_H, SCREEN_W), np.uint8)
+        cv2.drawContours(border, [contour], -1, 1, 15)
+        found += [{**proposal, "thing": True} for proposal in _shapes(contour, cv2.convexHull(contour), border > 0)]
+    return found
 
 
 # -- outlines -------------------------------------------------------------------------------------------------
-def outlines(picture, mask=None, more_edges=None):
-    """Flat things in a picture of the projection, as zones without a number: {"shape", "points"}, the largest first."""
+def outlines(picture, mask=None, known=()):
+    """Flat things in a picture of the projection, as zones without a number: {"shape", "points"}, the largest first. ``known`` are proposals from elsewhere."""
     whole = SCREEN_W * SCREEN_H
     across, down = _slopes(cv2.bilateralFilter(picture, 7, 40, 7))
     if mask is not None:    # the end of what the camera sees is not the edge of a thing
         inside = cv2.erode(mask.astype(np.uint8), np.ones((9, 9), np.uint8), borderValue=1) > 0
         across, down = across * inside, down * inside
-    proposals = []
+    proposals = list(known)
     for low, high in ((60, 150), (30, 75), (15, 35)):
         edges = cv2.Canny(across, down, low, high, L2gradient=True)
-        if more_edges is not None:
-            edges |= more_edges
         near = cv2.dilate(edges, np.ones((15, 15), np.uint8)) > 0
         for gap in 7, 21:   # small gaps keep things apart that are close together, large ones hold a faint outline together
             closed = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, np.ones((gap, gap), np.uint8))
@@ -178,8 +216,8 @@ def _slopes(picture):
 
 
 def _quality(proposal):
-    """Four corners are worth more than an ellipse, and that more than many corners."""
-    return {"rectangle": 2, "ellipse": 1, "polygon": 0}[proposal["shape"]]
+    """Four corners are worth more than an ellipse, and that more than many corners. What stands out is surely a thing."""
+    return {"rectangle": 2, "ellipse": 1, "polygon": 0}[proposal["shape"]] + proposal.get("thing", False) * 0.5
 
 
 def _shapes(contour, hull, near):
@@ -482,8 +520,8 @@ class Finder:
         steps, photos, color = patterns(), [], None
         camera = self.camera(number)
         try:
-            self._show(np.full((GRID[1], GRID[0]), 128, np.uint8))
-            camera.take(self.settle * 6)    # until the camera has adapted to the usual brightness of what follows
+            self._show(steps[1])
+            camera.take(self.settle * 6)    # until the camera has adapted to all the light, so that white things are not too bright for it
             camera.fix()
             for place, pattern in enumerate(steps):
                 self._show(pattern)
@@ -497,17 +535,17 @@ class Finder:
         column, row, known = decode(photos)
         if known.mean() < 0.005:
             raise ValueError("The camera does not see the projection. Point it at the wall, and make the room darker.")
-        picture, mask, filled = rectify(color, column, row, known)
-        self._finish(picture, mask, jumps(filled, mask))
+        picture, mask, place = rectify(color, column, row, known)
+        self._finish(picture, mask, things(place, mask))
 
     def _work_out(self, data):
         picture, mask = flatten(read_photo(data))
         self._finish(picture, mask)
 
-    def _finish(self, picture, mask, more=None):
+    def _finish(self, picture, mask, known=()):
         light = float(np.percentile(picture[mask], 97)) if mask.any() else 255.0
         bright = np.clip(picture.astype(np.float32) * (235 / max(light, 20)), 0, 255).astype(np.uint8)
-        self.proposals = outlines(bright, mask, more)
+        self.proposals = outlines(bright, mask, known)
         file = BytesIO()
         Image.fromarray(bright).save(file, "JPEG", quality=82)
         self.picture, self.progress = file.getvalue(), 1.0
