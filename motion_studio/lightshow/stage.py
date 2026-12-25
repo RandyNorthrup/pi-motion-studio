@@ -339,9 +339,7 @@ class Stage:
     def _compose(self, mapping, shown):
         """Put the streams on the zones, layer by layer."""
         compositor, images = self.compositor, {number: stream.image() for number, stream in shown.items()}
-        zones = [(zone, compositor.place(zone)) for zone in mapping.zones if zone.on and zone.opacity > 0]
-        for _, place in zones:
-            compositor.outline(place)
+        zones = compositor.places([zone for zone in mapping.zones if zone.on and zone.opacity > 0])
         measured = self.number % (SOON if self.output.count(0) < 3 else SELDOM) == SOON // 2
         if measured:
             self.ren.finish()

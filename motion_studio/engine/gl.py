@@ -17,7 +17,8 @@ TEXTURE_2D, TEXTURE0, RGB, RGBA, LUMINANCE, LUMINANCE_ALPHA = 0x0DE1, 0x84C0, 0x
 MAG_FILTER, MIN_FILTER, WRAP_S, WRAP_T = 0x2800, 0x2801, 0x2802, 0x2803
 NEAREST, LINEAR, LINEAR_MIPMAP_NEAREST, CLAMP, REPEAT = 0x2600, 0x2601, 0x2701, 0x812F, 0x2901
 FRAMEBUFFER, COLOR_ATTACHMENT0, FRAMEBUFFER_COMPLETE = 0x8D40, 0x8CE0, 0x8CD5
-BLEND, ONE, ONE_MINUS_SRC_COLOR, ONE_MINUS_SRC_ALPHA, DST_COLOR, COLOR_BUFFER_BIT = 0x0BE2, 1, 0x0301, 0x0303, 0x0306, 0x4000
+BLEND, ZERO, ONE, SRC_COLOR, ONE_MINUS_SRC_COLOR, ONE_MINUS_SRC_ALPHA, DST_COLOR, ONE_MINUS_DST_COLOR = 0x0BE2, 0, 1, 0x0300, 0x0301, 0x0303, 0x0306, 0x0307
+FUNC_ADD, MIN, SCISSOR_TEST, COLOR_BUFFER_BIT = 0x8006, 0x8007, 0x0C11, 0x4000
 VERTEX_SHADER, FRAGMENT_SHADER, COMPILE_STATUS, LINK_STATUS = 0x8B31, 0x8B30, 0x8B81, 0x8B82
 FRAMEBUFFER_SRGB = 0x8DB9
 UNPACK_ALIGNMENT, PACK_ALIGNMENT, RENDERER, EXTENSIONS = 0x0CF5, 0x0D05, 0x1F01, 0x1F03
@@ -28,7 +29,7 @@ _uptr, _iptr = C.POINTER(C.c_uint), C.POINTER(C.c_int)
 _SIGNATURES = {
     "glGetString": (C.c_char_p, _e), "glGetError": (_e,), "glViewport": (None, _i, _i, _i, _i),
     "glClearColor": (None, _f, _f, _f, _f), "glClear": (None, _u), "glFinish": (None,),
-    "glEnable": (None, _e), "glDisable": (None, _e), "glBlendFunc": (None, _e, _e),
+    "glEnable": (None, _e), "glDisable": (None, _e), "glBlendFunc": (None, _e, _e), "glBlendEquation": (None, _e), "glScissor": (None, _i, _i, _i, _i),
     "glPixelStorei": (None, _e, _i), "glReadPixels": (None, _i, _i, _i, _i, _e, _e, _p),
     "glGenTextures": (None, _i, _uptr), "glDeleteTextures": (None, _i, _uptr), "glBindTexture": (None, _e, _u),
     "glTexParameteri": (None, _e, _e, _i),

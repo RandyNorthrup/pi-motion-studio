@@ -1,45 +1,19 @@
 """Puts pictures on the zones of a mapping.
 
-The outline of a zone is painted once into an image of its own, with smooth or
-soft edges. After that a zone costs one rectangle that looks up two images, no
-matter how many corners it has.
+The outline of a zone is painted once into an image of its own, see ``masks``.
+After that a zone costs one rectangle that looks up two images, no matter how
+many corners it has.
 """
+
+from functools import cached_property
 
 import numpy as np
 
 from ..engine.gl import RGBA
 from ..engine.render import SCREEN_H, SCREEN_W, Texture
+from . import masks
 from .shapes import WHOLE, box, perspective, pixels, proportion, rectangle
 
-EDGES = 4, 8, 16, 32            # sizes of the shader for outlines, which has to know the number of corners
-
-_SOFT = """
-  float cover = u_soft > 1.0 ? smoothstep(0.0, 1.0, clamp(-far / u_soft, 0.0, 1.0)) : clamp(0.5 - far, 0.0, 1.0);
-  gl_FragColor = vec4(u_outside > 0.5 ? 1.0 - cover : cover);
-}
-"""
-# How far a place is from the outline. Inside it is below zero.
-_POLYGON = """
-precision highp float; varying vec2 uv; uniform vec4 u_box; uniform float u_soft; uniform float u_outside; uniform vec4 u_side[SIDES];
-void main() {
-  vec2 p = mix(u_box.xy, u_box.zw, uv); float near = 1.0e9; float sign = 1.0;
-  for (int i = 0; i < SIDES; i++) {
-    vec2 a = u_side[i].xy; vec2 b = u_side[i].zw; vec2 e = b - a; vec2 w = p - a;
-    vec2 r = w - e * clamp(dot(w, e) / max(dot(e, e), 1.0e-6), 0.0, 1.0);
-    near = min(near, dot(r, r));
-    bvec3 c = bvec3(p.y >= a.y, p.y < b.y, e.x * w.y > e.y * w.x);
-    if (all(c) || all(not(c))) sign = -sign;
-  }
-  float far = sign * sqrt(near);
-""" + _SOFT
-_ELLIPSE = """
-precision highp float; varying vec2 uv; uniform vec4 u_box; uniform float u_soft; uniform float u_outside;
-uniform vec3 u_x; uniform vec3 u_y; uniform vec3 u_1;
-float out_of(vec2 p) { vec3 q = u_x * p.x + u_y * p.y + u_1; return length(q.xy / q.z - 0.5) * 2.0 - 1.0; }
-void main() {
-  vec2 p = mix(u_box.xy, u_box.zw, uv); float o = out_of(p);
-  float far = o / max(length(vec2(out_of(p + vec2(1.0, 0.0)) - o, out_of(p + vec2(0.0, 1.0)) - o)), 1.0e-6);
-""" + _SOFT
 _PLACE = """
 precision highp float; varying vec2 uv; varying vec3 spot; uniform float u_much;
 #ifdef COLOR
@@ -82,23 +56,49 @@ def _middle(wide, high):
 
 
 class Place:
-    """A zone on the display, ready to be drawn. It is made again when the zone changes."""
+    """The geometry of a zone on the display, and the image of its outline."""
 
-    def __init__(self, zone):
-        self.zone = zone
-        self.points = pixels(zone.points)
-        corners = self.points if zone.shape != "polygon" else pixels(zone.frame) if zone.frame else pixels(rectangle(*self._around(zone.points)))
-        self.corners, self.proportion = corners, proportion(corners)
-        self.from_stage = np.linalg.inv(perspective(corners))
-        left, top, right, bottom = box(self.points, 1)
+    def __init__(self, zone, before=None):
+        self.zone, self.facts, self.made = zone, self._facts(zone), 0
+        self.points = points = pixels(zone.points)
+        left, top, right, bottom = box(points, 1)
         self.box = WHOLE if zone.outside else (left, top, right, bottom)
-        self.soft = zone.soft * min(right - left, bottom - top) / 2
-        plain = zone.shape == "rectangle" and not zone.soft and not zone.outside and self._upright(corners)
-        self.mask = None
-        if plain:
-            self.box = tuple(float(round(value)) for value in (*corners[0], *corners[2]))
-        self.masked = not plain
+        self.masked, self.mask = True, None
+        if zone.shape == "rectangle" and not zone.soft and not zone.outside and self._upright(points):
+            self.masked, self.box = False, tuple(float(round(value)) for value in (*points[0], *points[2]))
+        elif before is not None and before.facts[0] == self.facts[0]:
+            self.mask = before.mask     # the outline is still the same
+        elif self.visible:
+            outline = masks.ellipse(points) if zone.shape == "ellipse" else points
+            self.mask = masks.Mask(outline, self.box, zone.soft * min(right - left, bottom - top) / 2, zone.outside)
         self._warps = {}
+
+    @staticmethod
+    def _facts(zone):
+        """What this depends on: first the outline, then how the picture lies in it."""
+        return (zone.shape, zone.points, zone.soft, zone.outside), (zone.frame, zone.fit, zone.turn, zone.flip)
+
+    def holds(self, zone):
+        """Whether this is right for a zone. Then it takes over the rest of it, such as a fader."""
+        if self.zone is not zone and self.zone != zone:
+            if self.facts != self._facts(zone):
+                return False
+            self.zone = zone
+        return True
+
+    @cached_property
+    def corners(self):
+        """Where the corners of the picture are."""
+        zone = self.zone
+        return self.points if zone.shape != "polygon" else pixels(zone.frame) if zone.frame else pixels(rectangle(*self._around(zone.points)))
+
+    @cached_property
+    def proportion(self):
+        return proportion(self.corners)
+
+    @cached_property
+    def from_stage(self):
+        return np.linalg.inv(perspective(self.corners))
 
     @staticmethod
     def _around(points):
@@ -129,40 +129,31 @@ class Place:
 
 
 class Compositor:
-    def __init__(self, ren):
-        self.ren, self._places = ren, {}
+    NEW = 2     # geometries that are made in one frame. Each takes a Raspberry Pi 3 some milliseconds.
 
-    def place(self, zone):
-        """The place of a zone, from the last time if it has not changed."""
-        place = self._places.get(zone.id)
-        if place is None or place.zone is not zone and place.zone != zone:
-            place = self._places[zone.id] = Place(zone)
-        return place
+    def __init__(self, ren):
+        self.ren, self._places, self._frame = ren, {}, 0
+
+    def places(self, zones):
+        """[(zone, place)] for all zones that can be drawn, with their masks. Call it before anything is drawn on the display.
+
+        If many zones change at once, this takes some frames. Until then a zone stays where it was, or is not there yet.
+        """
+        self._frame += 1
+        places = self._places
+        changed = [zone for zone in zones if zone.id not in places or not places[zone.id].holds(zone)]
+        changed.sort(key=lambda zone: places[zone.id].made if zone.id in places else 0)    # who waits longest comes first
+        for zone in changed[:self.NEW]:
+            places[zone.id] = Place(zone, places.get(zone.id))
+            places[zone.id].made = self._frame
+        ready = [(zone, places[zone.id]) for zone in zones if zone.id in places]
+        masks.paint(self.ren, [place.mask for _, place in ready if place.mask is not None])
+        return ready
 
     def forget(self, zones):
         """Drop the places of all zones but these."""
         kept = {zone.id for zone in zones}
         self._places = {key: place for key, place in self._places.items() if key in kept}
-
-    def outline(self, place):
-        """Paint the mask of a place. Call it before anything is drawn on the display."""
-        if not place.masked or place.mask is not None or not place.visible:
-            return
-        ren, zone = self.ren, place.zone
-        left, top, right, bottom = place.box
-        place.mask = ren.target(int(right - left), int(bottom - top))
-        common = {"u_box": place.box, "u_soft": place.soft, "u_outside": float(zone.outside)}
-        ren.draw_to(place.mask)
-        if zone.shape == "ellipse":
-            columns = {name: tuple(map(float, column)) for name, column in zip(("u_x", "u_y", "u_1"), place.from_stage.T, strict=True)}
-            ren.fullscreen(ren.shader(_ELLIPSE), **common, **columns)
-        else:
-            sides = np.c_[place.points, np.roll(place.points, -1, 0)].astype(np.float32)
-            most = next(count for count in EDGES if count >= len(sides))
-            # Sides without a length change nothing.
-            sides = np.concatenate((sides, np.repeat(np.tile(sides[:1, :2], 2), most - len(sides), 0))).astype(np.float32)
-            ren.fullscreen(ren.shader(_POLYGON.replace("SIDES", str(most))), **common, u_side=sides)
-        ren.draw_to(None)
 
     def draw(self, place, picture, much=1.0, blend="normal"):
         """Draw a picture, or a color of three numbers up to 255, on a place."""
@@ -179,6 +170,6 @@ class Compositor:
             image = getattr(picture, "tex", picture)
             textures, values, warp = [picture], {}, place.warp(round(image.width / image.height, 4))
         if place.masked:
-            textures.append(place.mask)
+            textures.append(place.mask.image)
         self.ren.patch(shader, place.box, warp, *textures, blend=blend, u_much=min(1.0, much), **values)
 

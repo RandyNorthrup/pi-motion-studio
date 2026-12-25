@@ -59,6 +59,35 @@ def test_offscreen_images_keep_row_zero_on_top(gfx, quarters):
         assert close(shot[y, x], color), (x, y)
 
 
+def test_a_new_offscreen_image_is_empty(gfx):
+    for _ in range(3):
+        target = gfx.ren.target(64, 40)
+        assert not gfx.ren.read(target).any()
+        gfx.ren.clear()
+        gfx.ren.draw_to(target, (255, 200, 100, 255))   # the next one may get the same memory
+        gfx.ren.draw_to(None)
+        gfx.ren.present()
+        assert gfx.ren.read(target).all()
+        del target
+        gfx.ren.collect()
+
+
+def test_quads_on_some_rows_of_an_offscreen_image(gfx):
+    ren, target = gfx.ren, gfx.ren.target(80, 40)
+    shader = ren.grid_shader("precision mediump float; varying vec2 uv; void main() { gl_FragColor = vec4(uv.y); }")
+    whole = np.array([[(0, 0, 0, 0), (1280, 0, 0, 0), (0, 720, 0, 1), (1280, 720, 0, 1)]], np.float32)
+    ren.clear()
+    ren.draw_to(target)
+    ren.quads(shader, whole, blend="add", rows=(10, 20))
+    ren.quads(shader, whole[:, (2, 3, 0, 1)] * (1, 1, 0, 1) + (0, 0, 0, 1), blend="invert", rows=(30, 40))
+    ren.draw_to(None)
+    gfx.rect(0, 0, 1280, 720, (0, 90, 0))
+    shot, seen = ren.screenshot(), ren.read(target)[:, 40, 3].astype(int)
+    assert not seen[:10].any() and not seen[20:30].any() and np.allclose(seen[10:20], (np.arange(10, 20) + 0.5) / 40 * 255, atol=1), "row 0 is on top"
+    assert (seen[30:] == 255).all() and close(shot[700, 600], (0, 90, 0)) and close(shot[5, 600], (0, 90, 0)), "and the display is drawn as before"
+    assert ren.gl.glGetError() == 0
+
+
 def test_a_backdrop_can_cover_some_rows(gfx, quarters):
     gfx.ren.clear((9, 9, 9, 255))
     gfx.ren.backdrop(quarters, rows=(0.0, 0.25))
