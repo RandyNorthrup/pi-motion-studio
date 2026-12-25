@@ -34,6 +34,8 @@ cargo test
 | [`lightshow/ears.py`](motion_studio/lightshow/ears.py) | Finds the audio inputs and listens to one of them |
 | [`lightshow/desk.py`](motion_studio/lightshow/desk.py), [`mapdesk.py`](motion_studio/lightshow/mapdesk.py) | Game controller, keyboard, mouse, and the menus on the projection |
 | [`web`](motion_studio/web) | The controls and their server |
+| [`lightshow/sync`](motion_studio/lightshow/sync) | One steady beat for the show, and a module for everything that may give it. [docs/SYNC.md](docs/SYNC.md) names the protocols |
+| [`lightshow/osc.py`](motion_studio/lightshow/osc.py), [`touchosc.py`](motion_studio/lightshow/touchosc.py) | Control over OSC, and the layout for TouchOSC |
 | [`link`](link) | The app that sends the sound of a computer |
 
 A new setting is one line in `SETTINGS` of `studio.py`. The server accepts it from there, and saves it.

@@ -1,0 +1,17 @@
+/* The beat, and OSC. */
+.beat { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+#tempo { font-size: 2.6rem; line-height: 1; font-variant-numeric: tabular-nums; }
+#tempo::after { content: " BPM"; font-size: 1rem; color: var(--soft); }
+#tempo:empty::before { content: "–"; }
+#beats { flex: 1; max-width: 220px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+#beats i { height: 34px; border-radius: 4px; background: var(--key); }
+#beats i.on { background: var(--bone); }
+#beats i.on:first-child { background: var(--amber); }
+#track, #beat-from { color: var(--soft); overflow-wrap: anywhere; }
+.taps { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }
+.taps button { min-height: 72px; }
+#tap { font-size: 1.4rem; }
+.nudge { display: grid; grid-template-columns: 1fr minmax(84px, auto) 1fr; gap: 8px; align-items: center; text-align: center; }
+.nudge span { color: var(--soft); font-variant-numeric: tabular-nums; }
+#sync-sources small { text-align: right; font-variant-numeric: tabular-nums; }
+.button { flex: 1; min-height: 52px; display: grid; place-items: center; padding: 6px 16px; background: var(--key); border-radius: 6px; color: var(--bone); font-weight: 600; text-decoration: none; }

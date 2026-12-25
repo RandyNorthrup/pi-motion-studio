@@ -459,7 +459,7 @@ class Stage:
         self._told = now
         self.studio.stage_report = {
             "load": round(self.load, 2), "crowded": self.crowded, "layers": {number: stream.report() for number, stream in self.streams.items()},
-            "tempo": self.clock.tempo, "beat": round(self.clock.beat % self.clock.bar_beats, 2),
+            "tempo": self.clock.tempo, "beat": round(self.clock.place % self.clock.bar_beats, 2),
         }
 
     def close(self):

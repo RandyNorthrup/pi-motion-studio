@@ -22,6 +22,7 @@ class LightShow(Player):
         self.past, self.list, self._list_of, self.deck = [], [], None, []
         self._watched, self._took = 0.0, 0.0
         self._asked, self._nothing = False, False       # whether somebody waits for the next one, and whether there is none
+        self._bar = None                                # the bar in which the next one has begun to wait
         self._told = self._last = 0.0
 
     @property
@@ -108,10 +109,18 @@ class LightShow(Player):
                 self._ask(self._next)
         self._get_ready()
 
+    def _may_begin(self):
+        """A change that nobody waits for comes with the first beat of a bar, if the beat is known."""
+        clock = self.studio.clock
+        if self._asked or self.now is None or clock is None or not clock.tempo:
+            return True
+        waited, self._bar = self._bar, clock.bar
+        return clock.bar_position < 0.25 or waited is not None and waited != clock.bar
+
     def _begin(self, picture, effects, seconds=0.0, way="melt"):
         seconds = min(SHORT if self._asked or self.now is None else MELT, self.studio.show_seconds * PART)
         super()._begin(picture, effects, seconds, way)
-        self._asked = False
+        self._asked, self._bar = False, None
         self.studio.remember_visual(picture.key)
         self.past = [*self.past[-PAST:], picture.id]
         self._watched = self._took = self._engine_took = 0.0

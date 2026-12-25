@@ -15,6 +15,8 @@ pub struct Settings {
     pub studio: Option<Id>,
     /// The device to listen to, or nothing for all that the computer plays.
     pub source: Option<String>,
+    /// The MIDI input whose clock the studio gets. An input that is in use here may be closed for other programs.
+    pub midi: Option<String>,
 }
 
 fn file() -> Option<PathBuf> {

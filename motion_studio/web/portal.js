@@ -27,6 +27,8 @@ const KEYS = [  // what, and how: controller, keyboard, mouse
   ["The same while live", "Hold Menu", "Hold Enter", "Hold right button"],
   ["Library", "In the bar", "L, then type", "In the bar"],
   ["Mapping", "In the bar", "M", "In the bar"],
+  ["Tap the tempo", "In the bar", "T", "In the bar"],
+  ["Move the beat", "", "[ and ]", ""],
   ["All controls", "In the bar", "H", "In the bar"],
 ];
 const KINDS = { line: "Cable", camera: "Webcam", phone: "Bluetooth", computer: "Network" };
@@ -176,6 +178,7 @@ function show() {
   all(".visual[data-visual]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.visual) === now.id)));
   if (now.id && !list.asked) loadVisuals(true);
   showAudio(sound);
+  showSync(status.sync);
   showCollection(status.download || {}, now);
   showFacts();
   showMapping(status.mapping);

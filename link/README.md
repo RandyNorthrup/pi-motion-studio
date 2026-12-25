@@ -20,6 +20,8 @@ Get the file for your system from the [latest release](https://github.com/RandyN
 2. Start the app and click **Connect**.
 3. The first time, choose the computer as audio input in the controls of the studio.
 
+*Beat to send* passes on the MIDI clock of a drum machine, a mixer or a program, so that the studio knows the exact beat. Choose the MIDI input it arrives at. For a program on the same computer, let it send its clock to a virtual cable: the *IAC Driver* of macOS, *loopMIDI* on Windows, or any ALSA port on Linux. On Windows, many MIDI devices can be used by only one program at a time.
+
 The app remembers the studio and connects by itself the next time. *Sound to send* chooses between everything the computer plays and one of its inputs, such as an audio interface.
 
 **It keeps looking for a studio?** The computer and the Raspberry Pi have to be in the same network. Guest networks and some hotels keep devices apart; a cable between the two always works. On Windows, look whether the firewall blocks the app.
@@ -33,5 +35,7 @@ With [Rust](https://rustup.rs) 1.88 or later:
 ```bash
 cargo build --release
 ```
+
+On Linux this needs the headers of ALSA (`libasound2-dev`) for MIDI. The finished app needs `libasound2`, which every desktop has.
 
 `motion-studio-link --no-window` connects to the first studio it finds and prints what happens. The messages between the app and the studio are explained in [`link.py`](../motion_studio/lightshow/link.py).

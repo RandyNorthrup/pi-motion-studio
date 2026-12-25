@@ -41,6 +41,9 @@ jobs:
           rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
           rustup target add ${{ matrix.targets }}
+      - name: Get what MIDI needs
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev
       - name: Check
         run: |
           cargo clippy --locked --all-targets -- -D warnings

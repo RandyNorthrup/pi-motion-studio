@@ -22,6 +22,11 @@ class Metronome:
     def __init__(self):
         self.beat = 0.0
 
+    @property
+    def place(self):
+        """Beats, counted so that 0, 4, 8 and so on begin a bar."""
+        return self.beat
+
     def tick(self, dt):
         self.beat += dt * MEAN / 60
 
@@ -47,7 +52,7 @@ class Runner:
     # -- time ---------------------------------------------------------------------------
     @property
     def now(self):
-        return {"seconds": self.time, "bars": self.clock.beat}
+        return {"seconds": self.time, "bars": self.clock.place}
 
     def _long(self, much, unit):
         """A length in seconds or beats."""

@@ -8,6 +8,7 @@
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/portal.css">
 <link rel="stylesheet" href="/mapping.css">
+<link rel="stylesheet" href="/sync.css">
 </head>
 <body data-tab="show">
 
@@ -52,6 +53,14 @@
         <div class="line"><h3>Audio in</h3><span id="ear"></span></div>
         <div class="meter" aria-hidden="true"><i id="level"></i></div>
         <label class="fader">Sensitivity <output></output><input type="range" min="25" max="400" step="25" data-setting="show_sensitivity" data-unit=" %"></label>
+      </div>
+
+      <div id="sync" class="panel stack" hidden>
+        <div class="line"><h3>Beat</h3><span id="beat-from"></span></div>
+        <div class="beat"><b id="tempo"></b><div id="beats" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>
+        <p id="track" hidden></p>
+        <div class="taps"><button id="tap">Tap</button><button id="downbeat">Beat 1 now</button></div>
+        <div class="nudge"><button data-nudge="-10">Later</button><span id="offset"></span><button data-nudge="10">Earlier</button></div>
       </div>
 
       <div class="panel stack">
@@ -133,6 +142,27 @@
         <h3>Music from a computer</h3>
         <p>Start Motion Studio Link on the computer that plays the music. It is there for Windows, macOS and Linux, at github.com/RandyNorthrup/pi-motion-studio under Releases. Connect the computer to this Wi-Fi, or with a network cable.</p>
       </div>
+      <div id="sync-box" class="panel stack" hidden>
+        <h3>Beat from</h3>
+        <div id="sync-sources" class="choice tall"></div>
+        <div id="sync-hearing" class="stack">
+          <p>Heard twice as fast, or half as fast?</p>
+          <div class="choice"><button data-sync="half">½</button><button data-sync="double">× 2</button></div>
+        </div>
+        <label class="fader">Show ahead of the music <output></output><input type="range" min="-500" max="500" step="10" data-setting="sync_offset" data-unit=" ms"></label>
+        <p>Projectors take a moment. Raise this if the picture comes after the beat.</p>
+      </div>
+      <div id="osc-box" class="panel stack" hidden>
+        <h3>TouchOSC and other OSC</h3>
+        <div class="choice" data-setting="osc">
+          <button data-value="off">Off</button><button data-value="paired">Chosen devices</button><button data-value="open">Everybody</button>
+        </div>
+        <p id="osc-help"></p>
+        <div id="osc-devices" class="stack"></div>
+        <dl id="osc-facts"></dl>
+        <p>In TouchOSC, choose Connections, OSC, UDP, and enter these. Then open one of these layouts in the app:</p>
+        <div class="line"><a class="button" href="/api/touchosc?for=tablet" download>For a tablet</a><a class="button" href="/api/touchosc?for=phone" download>For a phone</a></div>
+      </div>
       <div class="panel stack">
         <h3>Strobe filter</h3>
         <label class="switch">Leave out visuals that strobe <input type="checkbox" data-setting="show_calm"></label>
@@ -172,6 +202,7 @@
 
 <div id="toast" class="toast" role="status"></div>
 <script src="/portal.js"></script>
+<script src="/sync.js"></script>
 <script src="/setlist.js"></script>
 <script src="/mapping.js"></script>
 </body>

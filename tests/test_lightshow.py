@@ -30,6 +30,7 @@ from motion_studio.lightshow.native import EngineError, Look, engine
 from motion_studio.lightshow.show import LightShow
 from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.steer import Steer
+from motion_studio.lightshow.sync.hub import Sync
 from scripts import import_presets
 
 ROOM = 4000
@@ -533,6 +534,28 @@ def test_visuals_change_after_the_chosen_time(stage, order):
         assert first == last and first == everything[everything.index(seen[0]):] + everything[:everything.index(seen[0])]
     else:
         assert all(a != b for a, b in zip(seen, seen[1:], strict=False))
+
+
+def test_changes_wait_for_the_bar_if_the_beat_is_known(stage, monkeypatch):
+    lights, clock = begin(stage), SimpleNamespace(tempo=120.0, bar=7, bar_position=2.0)
+    monkeypatch.setattr(stage.studio, "clock", clock)
+    stage.studio.apply({"show_order": "loop", "show_seconds": 5})
+    on = lights.picture.id
+    assert not stage.run(9, until=lambda: lights.picture.id != on), "the bar goes on"
+    clock.bar_position = 0.1
+    assert stage.run(0.1, until=lambda: lights.picture.id != on)
+    # A computer that draws slowly may miss the first beat.
+    on = lights.picture.id
+    clock.bar_position = 2.0
+    assert not stage.run(9, until=lambda: lights.picture.id != on)
+    clock.bar = 8
+    assert stage.run(0.1, until=lambda: lights.picture.id != on)
+    # Nobody who asks has to wait, and without a tempo there is nothing to wait for.
+    on = lights.picture.id
+    stage.studio.show_wish = "next"
+    assert stage.run(4, until=lambda: lights.picture.id != on)
+    on, clock.tempo = lights.picture.id, None
+    assert stage.run(9, until=lambda: lights.picture.id != on)
 
 
 def test_next_back_and_hidden_ones(stage):
@@ -1040,6 +1063,46 @@ def test_the_bar_leads_to_the_home_screen_if_there_is_one(stage, player):
     desk._in_bar("ok")
     assert not stage.studio.running
     desk._worker.shutdown()
+
+
+def test_the_bar_and_the_keys_tap_and_move_the_beat(stage, player):
+    studio = stage.studio
+    assert all(callable(button.caption) is False for button in player.desk.buttons), "there is no clock"
+    player.type("t", "LEFTBRACKET")
+    assert studio.sync_offset == 0
+    studio.sync = Sync(studio, network=False)
+    studio.clock = studio.sync.clock
+    desk = Desk(studio, stage.gfx, stage.show.lights)
+    try:
+        button = desk.buttons[9]
+        assert (button.caption(), button.value()) == ("Tempo", "Tap")
+        assert 0 < desk._bar_x(0) - desk.place / 2 and desk._bar_x(len(desk.buttons) - 1) + desk.place / 2 < 1280
+        for beat in range(4):
+            studio.clock.tick(100 + beat / 2)
+            studio.clock.tap(100 + beat / 2)
+        studio.clock.tick(101.6)
+        assert (button.caption(), button.value()) == ("Tapped", "120")
+        desk._show("bar")
+        for focus in (0, 9):
+            desk.focus = focus
+            stage.gfx.ren.clear()
+            desk.draw(1)
+        for key, offset in (("earlier", 10), ("earlier", 20), ("later", 10)):
+            desk.do(key)
+            assert studio.sync_offset == offset and f"+{offset} ms" in studio.toast[0]
+        # Up and down go through the sources that are there, and to "whatever is best".
+        studio.clock.report("link", 1.0, 128.0, now=101.6)
+        seen = []
+        for _ in range(4):
+            button.change(1)
+            seen.append(studio.sync_source)
+        assert set(seen) == {"auto", "link", "tap"} and seen[0] == seen[3] and "beat" in studio.toast[0].lower()
+        desk.do("tap")
+        assert studio.clock._taps
+    finally:
+        desk._worker.shutdown()
+        studio.sync.close()
+        studio.sync = studio.clock = None
 
 
 def test_the_bar_goes_through_the_audio_inputs(stage, player):
