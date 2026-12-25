@@ -231,7 +231,7 @@ class Stage:
         return {layer.id: self._stream(layer, setlists) for layer in busy(mapping)}
 
     def _wishes(self):
-        """What somebody wants from a layer: next, back, or the number of an entry."""
+        """What somebody wants from a layer: next, back, pause, go on, or the number of an entry."""
         while self.studio.layer_wishes:
             number, what = self.studio.layer_wishes.popleft()
             stream = self.streams.get(number)
@@ -242,6 +242,8 @@ class Stage:
                     self.studio.show_wish = what
             elif what in ("next", "back"):
                 stream.player.runner.go(1 if what == "next" else -1)
+            elif what in ("pause", "go on"):
+                stream.player.runner.pause(what == "pause")
             elif isinstance(what, int):
                 stream.player.runner.jump(what)
 

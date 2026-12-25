@@ -710,6 +710,86 @@ def test_favorites_only(stage):
     assert lights._next() == chosen[0]
 
 
+def test_favorites_stay_in_their_places(stage):
+    """Somebody learns where they are on a tablet."""
+    library, studio = begin(stage).library, stage.studio
+    a, b, c, *_ = library.ids()
+    for number in b, c, a:
+        library.judge(number, liked=True)
+    assert [number for number, *_ in library.favorites(9)] == [b, c, a] and library.favorites(9)[0][1:] == (library.picture(b).key, library.picture(b).name, False)
+    assert len(library.favorites(2)) == 2 and [studio.board.place(number) for number in (a, b, c, None)] == [3, 1, 2, 0]
+    studio.show_wish = b
+    assert stage.run(5, until=lambda: stage.show.lights.picture.id == b)
+    stage.run(0.1)
+    studio.parameters.set("/show/liked", 1)
+    assert stage.run(30, until=lambda: studio.parameters.get("/show/liked").get() is True)
+    assert [number for number, *_ in library.favorites(9)] == [b, c, a] and studio.parameters.get("/show/liked").get() is True
+    studio.parameters.set("/show/liked", 0)
+    assert stage.run(30, until=lambda: studio.parameters.get("/show/liked").get() is False)     # the show tells it a few times a second
+    assert [number for number, *_ in library.favorites(9)] == [c, a]
+    assert studio.parameters.get("/show/play").get() == 0
+    studio.parameters.set("/show/play", 2)
+    assert stage.run(5, until=lambda: stage.show.lights.picture.id == a)
+    assert stage.run(30, until=lambda: studio.parameters.get("/show/play").get() == 2)
+
+
+def test_a_random_visual_leaves_the_sequence_alone(stage):
+    lights, studio = begin(stage), stage.studio
+    studio.apply({"show_order": "loop", "show_pool": "all"})
+    count, first = len(lights.library.ids("all", True)), lights.picture.id
+    chance = [lights._next(lights._random) for _ in range(count - 1)]
+    assert len(set(chance)) == count - 1 and first not in chance, "each comes once before one comes twice"
+    studio.parameters.set("/show/random", 1)
+    assert stage.run(5, until=lambda: lights.picture.id != first)
+    on = lights.picture.id
+    assert studio.show_order == "loop" and lights._next() == lights.list[(lights.list.index(on) + 1) % count]
+
+
+def test_transitions_of_the_show(stage):
+    lights, studio = begin(stage), stage.studio
+    stage.run(2)
+    for way in "cut", "fade", "black", "melt":
+        studio.apply({"show_change": way, "show_seconds": 600})
+        on, studio.show_wish = lights.picture.id, "next"
+        assert stage.run(5, until=lambda on=on: lights.picture.id != on)
+        assert lights._way == way
+        darkest, steps = 255, 0
+        while lights.change < 1:
+            stage.show.frame(1 / 60, time.monotonic())
+            darkest, steps = min(darkest, stage.gfx.ren.screenshot().max()), steps + 1
+            stage.gfx.ren.present()
+        assert (steps == 0) == (way == "cut") and (darkest < 25) == (way == "black")
+        stage.run(1)
+
+
+def test_a_slow_fade_and_a_blackout(stage):
+    begin(stage)
+    stage.run(2)
+
+    def light():
+        stage.show.frame(0, time.monotonic())
+        pixels = stage.gfx.ren.screenshot().astype(int)
+        stage.gfx.ren.present()
+        return pixels.mean()
+
+    full = light()
+    stage.studio.apply({"fade": True})
+    stage.studio.set_toast("Nobody shall read this in the dark", seconds=60)
+    stage.run(2.5)
+    assert 0.2 * full < light() < 0.8 * full
+    stage.studio.apply({"blackout": True})
+    stage.run(0.5)
+    assert light() == 0
+    stage.run(2.5)
+    stage.studio.apply({"blackout": False})
+    stage.run(1)
+    assert light() == 0, "it was faded out in the meantime"
+    stage.studio.apply({"fade": False})
+    stage.studio.set_toast("")
+    stage.run(5.2)
+    assert light() > 0.5 * full
+
+
 def test_a_broken_collection_is_reported(gfx, studio, tmp_path):
     broken = tmp_path / "lightshow.db"
     broken.write_bytes(b"this is no database" * 100)

@@ -4,8 +4,9 @@ import math
 
 
 class Parameter:
-    def __init__(self, path, kind, label, get, set, low=0.0, high=1.0, choices=()):  # noqa: A002
+    def __init__(self, path, kind, label, get, set, low=0.0, high=1.0, choices=(), unit="", named=True):  # noqa: A002
         self.path, self.kind, self.label, self.get, self.set, self.low, self.high, self.choices = path, kind, label, get, set, low, high, tuple(choices)
+        self.unit, self.named = unit, named
 
     def read(self, value):
         if self.kind == "choice":

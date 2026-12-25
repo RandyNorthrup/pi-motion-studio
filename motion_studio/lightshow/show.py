@@ -56,15 +56,24 @@ class LightShow(Player):
         return self.studio.show_seconds
 
     # -- choosing ------------------------------------------------------------------------------
-    def _next(self):
+    def _next(self, choice=None):
         """The number of the visual that follows. None if there is nothing to show."""
-        number = self._choice()
+        number = (choice or self._choice)()
         self._nothing = "" if number is not None else STROBING if self.studio.show_calm and self.library.ids("all", False) else NOTHING
         return number
 
     def _choice(self):
         """The next one of the list in a loop, otherwise a random one."""
-        studio, library, order = self.studio, self.library, self.studio.show_order
+        self._look()
+        on = self.picture.id if self.picture else None
+        if self.studio.show_order == "loop":
+            start = self.list.index(on) + 1 if on in self.list else 0
+            return next((number for number in self.list[start:] + self.list[:start] if number not in self._broken), None)
+        return self._random()
+
+    def _look(self):
+        """Renew the list if something else shall be played from now on."""
+        studio, library = self.studio, self.library
         wanted = studio.show_pool, studio.show_calm, library.changes
         if wanted != self._list_of:
             self._list_of = wanted
@@ -72,11 +81,11 @@ class LightShow(Player):
             self.list = library.ids(studio.show_pool, studio.show_calm) or library.ids("all", studio.show_calm)
             allowed = set(self.list)
             self.deck = [number for number in self.deck if number in allowed]
+
+    def _random(self):
+        """Any visual. Each comes once before one comes twice."""
+        self._look()
         on = self.picture.id if self.picture else None
-        if order == "loop":
-            start = self.list.index(on) + 1 if on in self.list else 0
-            return next((number for number in self.list[start:] + self.list[:start] if number not in self._broken), None)
-        # Every visual comes once before any comes twice.
         for _ in range(2):
             while self.deck:
                 number = self.deck.pop()
@@ -106,6 +115,8 @@ class LightShow(Player):
                 self._ask(self.past.pop())
         elif wish == "next":
             self._ask(self._next)
+        elif wish == "random":
+            self._ask(lambda: self._next(self._random))
         elif wish is not None:
             self._ask(wish)
         elif self._coming is None and self._getting_ready is None and not self.failed:
@@ -123,9 +134,9 @@ class LightShow(Player):
         waited, self._bar = self._bar, clock.bar
         return clock.bar_position < 0.25 or waited is not None and waited != clock.bar
 
-    def _begin(self, picture, effects, seconds=0.0, way="melt"):
+    def _begin(self, picture, effects, _seconds=0.0, _way="melt"):
         seconds = min(SHORT if self._asked or self.now is None else MELT, self.studio.show_seconds * PART)
-        super()._begin(picture, effects, seconds, way)
+        super()._begin(picture, effects, seconds, self.studio.show_change)
         self._asked, self._bar = False, None
         self.studio.remember_visual(picture.key)
         self.past = [*self.past[-PAST:], picture.id]

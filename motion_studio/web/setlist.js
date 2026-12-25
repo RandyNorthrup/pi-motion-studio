@@ -102,7 +102,7 @@ function setlistEditor(setlist) {
     el("div", { className: "line" }, named(editing.name, rename, "setlist name"), press("All setlists", () => { editing.name = ""; editing.entry = ""; drawMapping(); })),
     el("div", { className: "strip tall" }, strip(setlist, (i) => { editing.entry = setlist.entries[i].id; drawMapping(); }, editing.entry)),
     player ? el("div", { className: "line" }, el("span", { textContent: `${player.name} plays it` }), el("span", {},
-      press("Back", () => act("wish", { layer: player.id, what: "back" })), press("Next", () => act("wish", { layer: player.id, what: "next" }))))
+      press("Back", () => act("wish", { layer: player.id, what: "back" })), pause(player.id, "editor"), press("Next", () => act("wish", { layer: player.id, what: "next" }))))
       : press("Play it on a layer", () => playOn(editing.name)),
     chosen ? entryPanel(setlist, chosen) : el("p", { textContent: setlist.entries.length ? "Tap a part of the timeline to change it." : "Add the first visual." }),
     el("div", { className: "line" },

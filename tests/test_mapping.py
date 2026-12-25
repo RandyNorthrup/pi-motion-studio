@@ -160,7 +160,7 @@ def follow(setlist, seconds, clock=None, runner=None, act=()):
             runner.begin(runner.wanted)
             found.append((i / 64, runner.step))
         clock.tick(1 / 64)
-        runner.time += 1 / 64
+        runner.pass_by(1 / 64)
     return found
 
 
@@ -197,6 +197,23 @@ def test_a_shuffle_shows_several_visuals():
 def test_next_back_and_jump():
     going = {1: lambda runner: runner.go(), 2: lambda runner: runner.go(-1), 3: lambda runner: runner.jump(2), 4: lambda runner: runner.jump(9)}
     assert follow(visuals(10, 10, 10), 5, act=going) == [(0, Step(0)), (1, Step(1)), (2, Step(0)), (3, Step(2))]
+
+
+def test_a_pause_stops_the_time_and_nothing_else():
+    act = {1: lambda runner: runner.pause(True), 2: lambda runner: runner.pause(True), 4: lambda runner: runner.pause(False), 4.5: lambda runner: runner.pause(False)}
+    assert follow(visuals(2, 3), 10, act=act) == [(0, Step(0)), (5, Step(1)), (8, Step(0))]
+    # Somebody may go on during a pause. The new entry waits as well.
+    act = {1: lambda runner: runner.pause(True), 3: lambda runner: runner.go(), 9: lambda runner: runner.pause(False)}
+    assert follow(visuals(2, 3), 13, act=act) == [(0, Step(0)), (3, Step(1)), (12, Step(0))]
+
+
+def test_changes_are_still_on_the_first_beat_after_a_pause():
+    clock = Drummer()
+    act = {3.1: lambda runner: runner.pause(True), 7.0: lambda runner: runner.pause(False)}     # from beat 4.65 to beat 10.5
+    found = follow(visuals(4, 1, unit="bars"), 40, clock, act=act)
+    beats = [when * 1.5 for when, _ in found]
+    assert all(min(beat % 4, 4 - beat % 4) < 0.05 for beat in beats) and beats[1] in (pytest.approx(20, abs=0.05), pytest.approx(24, abs=0.05))
+    assert np.diff(beats[1:4]) == pytest.approx([4, 16], abs=0.05), "what follows has its whole length"
 
 
 def test_a_setlist_may_be_edited_while_it_plays():
@@ -535,7 +552,8 @@ def test_the_show_as_a_layer_and_alone_again(play):
     frames = lights.now.frames
     play.run(0.5)
     assert 25 <= lights.now.frames - frames <= 31, "two zones show the same stream, which moves once"
-    assert play.studio.stage_report["layers"]["l1"]["id"] == number == play.studio.show["id"]
+    # The report comes four times a second of real time, and a fast computer draws all of the above before the second one.
+    assert play.run(30, until=lambda: play.studio.stage_report["layers"]["l1"]["id"] == number == play.studio.show["id"])
     play.studio.show_wish = "next"
     assert play.run(5, until=lambda: lights.picture.id != number)
     play.plans.switch(False)
@@ -563,6 +581,13 @@ def test_a_setlist_on_a_layer(play):
     assert play.run(5, until=lambda: player.runner.entry.id == "e1") and play.seen().max() > 20
     play.studio.layer_wishes.append(("s", "back"))
     assert play.run(5, until=lambda: player.runner.entry.id == "e3")
+    play.studio.parameters.set("/layer/1/back", 1)
+    assert play.run(5, until=lambda: player.runner.entry.id == "e2")
+    play.studio.parameters.set("/layer/1/pause", 1)
+    play.run(6)
+    assert player.runner.entry.id == "e2" and play.studio.parameters.get("/layer/1/pause").get() is True and play.studio.stage_report["layers"]["s"]["paused"]
+    play.studio.parameters.set("/layer/1/pause", 0)
+    assert play.run(6, until=lambda: player.runner.entry.id == "e3") and play.studio.parameters.get("/layer/1/pause").get() is False
 
 
 def test_changes_of_a_setlist_look_as_they_are_called(play):

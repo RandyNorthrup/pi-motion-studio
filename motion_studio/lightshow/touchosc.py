@@ -1,33 +1,44 @@
 """Builds a layout for TouchOSC from the table of parameters, for a tablet or for a phone.
 
 The app (https://hexler.net/touchosc) opens the file as it is: all controls have
-their addresses, and faders, buttons and labels follow the studio in return.
+their addresses, and faders, buttons and labels follow the studio in return. The
+file is the same for every studio, because names and places come from the studio
+once there is a connection.
 
 A file is XML, compressed with zlib. The format has no official description.
 This follows https://github.com/rickprice/touch-osc-utilities-rs (docs/FORMAT.md)
 and https://github.com/shakfu/py2tosc, which have looked at files of the app,
-and the manual of the app for what the parts mean.
+and the manual of the app for what the parts mean. The app itself has opened the
+result, see docs/SYNC.md.
+
+Colors have a meaning. Amber: a level, or the choice that is on. Green: it runs.
+Red: the projection goes dark, or there is no connection. Blue: what a list is
+for. Gray: something that happens once.
 """
 
 from dataclasses import dataclass, field
 import uuid
 import zlib
 
+from .board import FAVORITES, LAYERS, SCENES, SETLISTS, ZONES
+from .osc import ALIVE, ASK, HELLO
 from .sync.clock import KINDS
 
-BLACK, PANEL, KEY = "0d0c0b", "171614", "57524a"
-BONE, SOFT, AMBER = "f2efe9", "a39d92", "ffab2e"
+BLACK, PANEL, KEY = "0d0c0b", "1b1a18", "57524a"
+BONE, SOFT, AMBER = "f2efe9", "b3ada2", "ffab2e"
 # Buttons are dark until they are lit, and their light text has to stay readable in both cases.
-LIT, RED, GREEN = "b86c00", "cf2f20", "2c8a48"
+LIT, RED, GREEN, BLUE = "9c5a00", "b5281b", "24763c", "2b679c"
 SIZES = {"tablet": (1280, 800), "phone": (420, 860)}
-TAB, GAP = 52, 10
-LAYERS, ZONES, SLOTS = 8, 16, 12
+CORNER = 48                     # the button of the app for its menu lies in the upper right corner
 
 
 # -- the file -----------------------------------------------------------------------------------
 @dataclass
 class Osc:
-    """A message of a control: ``value`` goes to and comes from ``address``, scaled to the range between ``low`` and ``high``."""
+    """A message of a control: ``value`` goes to and comes from ``address``, scaled to the range between ``low`` and ``high``.
+
+    ``of`` is VALUE, or PROPERTY if the studio changes a property of the control.
+    """
 
     address: str
     value: str = "x"
@@ -36,7 +47,7 @@ class Osc:
     kind: str = "FLOAT"
     send: bool = True
     receive: bool = True
-    when: str = "ANY"
+    of: str = "VALUE"
 
 
 @dataclass
@@ -79,15 +90,15 @@ def _partial(kind, conversion, value, low=0.0, high=1.0):
 
 
 def _message(osc):
-    trigger = f"<triggers><trigger><var>{_cdata(osc.value)}</var><condition>{osc.when}</condition></trigger></triggers>"
+    trigger = f"<trigger><var>{_cdata(osc.value)}</var><condition>ANY</condition></trigger>" if osc.of == "VALUE" else ""
     return (f"<osc><enabled>1</enabled><send>{int(osc.send)}</send><receive>{int(osc.receive)}</receive><feedback>0</feedback><noDuplicates>0</noDuplicates>"
-            f"<connections>1111111111</connections>{trigger}<path>{_partial('CONSTANT', 'STRING', osc.address)}</path>"
-            f"<arguments>{_partial('VALUE', osc.kind, osc.value, osc.low, osc.high)}</arguments></osc>")
+            f"<connections>1111111111</connections><triggers>{trigger}</triggers><path>{_partial('CONSTANT', 'STRING', osc.address)}</path>"
+            f"<arguments>{_partial(osc.of, osc.kind, osc.value, osc.low, osc.high)}</arguments></osc>")
 
 
 def _value(name, default, pull):
     text = str(default).lower() if isinstance(default, bool) else default if isinstance(default, str) else _number(default)
-    return (f"<value><key>{_cdata(name)}</key><locked>0</locked><lockedDefaultCurrent>{int(name == 'text')}</lockedDefaultCurrent>"
+    return (f"<value><key>{_cdata(name)}</key><locked>0</locked><lockedDefaultCurrent>0</lockedDefaultCurrent>"
             f"<default>{_cdata(text)}</default><defaultPull>{pull}</defaultPull></value>")
 
 
@@ -99,6 +110,7 @@ USUAL = {
     "background": True, "color": rgb(BLACK), "cornerRadius": 1.0, "grabFocus": True, "interactive": True, "locked": False, "orientation": 0, "outline": False,
     "outlineStyle": 1, "pointerPriority": 0, "shape": 1, "visible": True,
 }
+STILL = {"grabFocus": False, "interactive": False}      # a touch goes to what lies below
 
 
 def _node(control, place):
@@ -116,33 +128,45 @@ def _node(control, place):
 
 
 def pack(root):
-    return zlib.compress(f"<?xml version='1.0' encoding='UTF-8'?><lexml version='5'>{_node(root, '')}</lexml>".encode())
+    return zlib.compress(f"<?xml version='1.0' encoding='UTF-8'?><lexml version='5'>{_node(root, '')}</lexml>".encode(), 9)
 
 
 # -- controls --------------------------------------------------------------------------------------
-def label(frame, text="", address="", *, size=16, color=SOFT, align=2, back=None):
-    """Text. With an address the studio can change it."""
-    more = {
-        "background": back is not None, "color": rgb(back or BLACK), "font": 0, "interactive": False, "grabFocus": False, "textAlignH": align, "textAlignV": 2,
-        "textClip": True, "textColor": rgb(color), "textLength": 0, "textSize": size,
+def label(frame, text="", address="", *, size, color=SOFT, align=2, lines=False, name=""):
+    """Text. With an address the studio can change it, and with ``lines`` it may need more than one."""
+    more = STILL | {
+        "background": False, "font": 0, "textAlignH": align, "textAlignV": 2, "textClip": True, "textColor": rgb(color), "textSize": size,
+        **({"textWrap": True} if lines else {"textLength": 0}), **({"name": name} if name else {}),
     }
     osc = [Osc(address, "text", kind="STRING", send=False)] if address else []
-    return Control("LABEL", frame, more, {"text": (text, 0)}, osc)
+    return Control("TEXT" if lines else "LABEL", frame, more, {"text": (text, 0)}, osc)
 
 
-def button(frame, osc, *, toggle=False, color=LIT, start=0.0):
-    more = {"buttonType": 1 if toggle else 0, "color": rgb(color), "press": True, "release": True, "valuePosition": False, "outline": True}
-    return Control("BUTTON", frame, more, {"x": (start, 0)}, osc)
+def box(frame, color=PANEL, alpha=1.0, *, name="", visible=True):
+    return Control("BOX", frame, STILL | {"color": rgb(color, alpha), "visible": visible, **({"name": name} if name else {})})
 
 
-def fader(frame, osc, *, color=AMBER, start=0.0, pull=0):
+def button(frame, osc, *, toggle=False, color=LIT, script=""):
+    # A switch changes when it is touched, not when it is let go: on a stage every moment counts.
+    more = {"buttonType": 2 if toggle else 0, "color": rgb(color), "press": True, "release": True, "valuePosition": False, "outline": True}
+    return Control("BUTTON", frame, more | ({"script": script} if script else {}), {"x": (0.0, 0)}, osc)
+
+
+def fader(frame, osc, *, color=AMBER, start=0.0, pull=0, centered=False):
     x, y, wide, high = frame
     more = {
         "bar": True, "barDisplay": 0, "color": rgb(color), "cursor": True, "cursorDisplay": 0, "grid": True, "gridColor": rgb(BLACK, 0.35), "gridSteps": 11,
         "orientation": 0 if high > wide else 1, "response": 1, "responseFactor": 100,  # a touch beside the place of the fader does not make it jump
-        "outline": True,
+        "outline": True, "centered": centered,
     }
     return Control("FADER", frame, more, {"x": (start, pull)}, osc)
+
+
+def meter(frame, address, *, color=GREEN):
+    """A bar that only shows something."""
+    shown = fader(frame, [Osc(address, send=False)], color=color)
+    shown.more |= STILL | {"cursor": False, "grid": False, "outline": False}
+    return shown
 
 
 def pad(frame, across, up, *, color=AMBER):
@@ -154,15 +178,21 @@ def pad(frame, across, up, *, color=AMBER):
     return Control("XY", frame, more, {"x": (0.5, 100), "y": (0.5, 100)}, [Osc(across, "x", -1, 1, receive=False), Osc(up, "y", -1, 1, receive=False)])
 
 
-def grid(area, columns, rows=1, gap=GAP):
+def group(frame, children, *, there="", name="", visible=True, script=""):
+    """Controls that belong together, with places inside of it. ``there`` is an address by which the studio shows or hides them."""
+    more = STILL | {"background": False, "visible": visible, **({"name": name} if name else {}), **({"script": script} if script else {})}
+    return Control("GROUP", frame, more, {}, [Osc(there, "visible", kind="BOOLEAN", send=False, of="PROPERTY")] if there else [], children)
+
+
+def grid(area, columns, rows=1, gap=8):
     """Even parts of an area, line by line."""
     x, y, wide, high = area
     w, h = (wide - gap * (columns - 1)) / columns, (high - gap * (rows - 1)) / rows
     return [(x + column * (w + gap), y + row * (h + gap), w, h) for row in range(rows) for column in range(columns)]
 
 
-def split(area, *shares, across=True, gap=GAP):
-    """Parts of an area. A share is a number of points, or below 1 a part of what is left."""
+def split(area, *shares, across=True, gap=8):
+    """Parts of an area. A share is a number of points, or up to 1 a part of what is left."""
     x, y, wide, high = area
     size = (wide if across else high) - gap * (len(shares) - 1)
     left, parts = size - sum(share for share in shares if share > 1), []
@@ -173,218 +203,518 @@ def split(area, *shares, across=True, gap=GAP):
     return parts
 
 
+def inset(area, much):
+    x, y, wide, high = area
+    return x + much, y + much, wide - 2 * much, high - 2 * much
+
+
+# The layout says hello every two seconds. The studio answers, and tells a new one everything. The rest is about
+# the lists of visuals and setlists: which layer they are for is known only here, so that two devices do not disturb each other.
+SCRIPT = f"""
+local PATIENCE = 3500
+local heard, asked, greeted = nil, nil, -10000
+local state, target = '', 0
+local plays, lists, lit, found = {{}}, {{}}, {{}}, {{}}
+
+local function show(name, yes)
+  if found[name] == nil then found[name] = root:findByName(name, true) or false end
+  if found[name] then found[name].visible = yes end
+end
+
+local function light(kind, number)
+  if lit[kind] == number then return end
+  if lit[kind] then show(kind .. ' ' .. lit[kind], false) end
+  if number then show(kind .. ' ' .. number, true) end
+  lit[kind] = number
+end
+
+local function choose(number)
+  target = number
+  light('target', number)
+  light('favorite', plays[number])
+  light('setlist', lists[number])
+  show('for a layer', number > 0)
+  show('for the show', number == 0)
+end
+
+local function become(new)
+  if state == new then return end
+  state = new
+  show('offline', new ~= 'there')
+  show('gone', new == 'gone')
+  show('ask', new == 'ask')
+end
+
+function init()
+  heard, asked, greeted = nil, nil, -10000
+  become('gone')
+  choose(target)
+end
+
+function update()
+  local now = getMillis()
+  if heard and now - heard > PATIENCE then heard = nil end
+  if asked and now - asked > PATIENCE then asked = nil end
+  become(heard and 'there' or asked and 'ask' or 'gone')
+  if now - greeted > 2000 then
+    greeted = now
+    sendOSC('{HELLO}', heard and 0 or 1)
+  end
+end
+
+function onReceiveOSC(message)
+  local path, first = message[1], message[2][1]
+  local value = first and first.value
+  if path == '{ASK}' then
+    asked = getMillis()
+    return true
+  end
+  heard = getMillis()
+  if path == '{ALIVE}' then return true end
+  local number, what = 0, 'play'
+  if path ~= '/show/play' then
+    number, what = string.match(path, '^/layer/(%d)/(%a+)$')
+    number = tonumber(number)
+  end
+  if what == 'play' or what == 'setlist' then
+    local list = what == 'play' and plays or lists
+    list[number] = value ~= 0 and value or nil
+    if number == target then choose(target) end
+  elseif what == 'there' and number == target and value == 0 then
+    choose(0)
+  end
+end
+
+function onReceiveNotify(kind, number)
+  if kind == 'target' then
+    choose(number)
+  elseif kind == 'show' then
+    sendOSC('/layer/' .. target .. '/show', 1)
+  else
+    local path = target == 0 and '/show' or '/layer/' .. target
+    sendOSC({{path .. (kind == 'favorite' and '/play' or '/setlist'), {{{{tag = 'i', value = number}}}}}})
+  end
+end
+"""
+GONE = """No connection to the studio
+
+1.  This device and the studio have to be in the same network.
+2.  In the controls of the studio, open System, TouchOSC, and choose who may take part.
+3.  Here, open Connections, OSC, and tap Browse, or enter the address that the controls show. Send port 8000, receive port 9000."""
+WAITING = """The studio does not know this device yet
+
+In the controls of the studio, open System, TouchOSC, and tap Let in."""
+
+
+def tell(kind, number=0):
+    """The script of a button that passes its number on to that of the layout."""
+    return f"function onValueChanged(what)\n  if what == 'x' and self.values.x == 1 then root:notify('{kind}', {number}) end\nend"
+
+
 class Layout:
-    """Puts controls on pages. Whatever the table does not have is left out."""
+    """Puts controls on pages. ``table`` has the parameters by their path."""
 
     def __init__(self, table, *, phone=False):
-        self.table, self.phone, self.used = {parameter.path: parameter for parameter in table}, phone, set()
+        self.table, self.phone = {parameter.path: parameter for parameter in table}, phone
         self.wide, self.high = SIZES["phone" if phone else "tablet"]
+        self.bar, self.tabs, self.inner = (108, 60, 46) if phone else (76, 60, 48)     # how high the bar and the rows of tabs are
+        self.small, self.usual, self.large = (16, 18, 22) if phone else (18, 20, 26)
         self.controls = []
 
-    def has(self, path):
-        return path in self.table
+    # -- one control with what is written on it -------------------------------------------------------------
+    def add(self, *controls):
+        self.controls += controls
 
-    def _parameter(self, path):
-        self.used.add(path)
-        return self.table[path]
+    def within(self, frame, fill, **more):
+        """A group whose controls ``fill`` puts at places inside of it."""
+        outside, self.controls = self.controls, []
+        fill((0, 0, frame[2], frame[3]))
+        inside, self.controls = self.controls, outside
+        self.add(group(frame, inside, **more))
 
-    def text(self, frame, *arguments, **more):
-        self.controls.append(label(frame, *arguments, **more))
-
-    def panel(self, frame):
-        self.controls.append(Control("BOX", frame, {"color": rgb(PANEL), "interactive": False, "grabFocus": False}))
+    def text(self, frame, text="", address="", **more):
+        self.add(label(frame, text, address, **{"size": self.small} | more))
 
     def title(self, area, text):
-        """A line of small text over a group. Returns what is left."""
-        head, rest = split(area, 20, 1, across=False, gap=4) if area[3] > 60 else (None, area)
-        if head:
-            self.text(head, text, size=14, align=1)
+        """A line of text over a group. Returns what is left."""
+        head, rest = split(area, 24, 1, across=False, gap=2)
+        self.text(head, text, align=1)
         return rest
 
-    def press(self, frame, path, text=None, *, color=KEY, size=18, dynamic=False):
-        if self.has(path):
-            parameter = self._parameter(path)
-            self.controls.append(button(frame, [Osc(path, receive=False)], color=color))
-            self.text(frame, text or parameter.label, f"{path}/label" if dynamic else "", size=size, color=BONE)
+    def press(self, frame, path, text=None, address="", *, color=KEY, size=None, lines=False):
+        self.add(button(frame, [Osc(path, receive=False)], color=color))
+        self.text(inset(frame, 4), text or self.table[path].label, address, size=size or self.usual, color=BONE, lines=lines)
 
-    def switch(self, frame, path, text=None, *, color=LIT, size=18):
-        if self.has(path):
-            parameter = self._parameter(path)
-            self.controls.append(button(frame, [Osc(path)], toggle=True, color=color, start=float(bool(parameter.get()))))
-            self.text(frame, text or parameter.label, size=size, color=BONE)
+    def switch(self, frame, path, text=None, *, color=GREEN, size=None):
+        self.add(button(frame, [Osc(path)], toggle=True, color=color))
+        self.text(frame, text or self.table[path].label, size=size or self.usual, color=BONE)
 
-    def options(self, area, path, names, columns, *, size=15):
+    def options(self, area, path, names, columns, gap=6):
         """One button for each choice. The studio lights up the one that is on."""
-        if not self.has(path):
-            return
-        parameter = self._parameter(path)
-        choices = [choice for choice in parameter.choices if choice in names]
-        now = parameter.get()
-        for frame, choice in zip(grid(area, columns, -(-len(choices) // columns), 6), choices, strict=False):
-            self.controls.append(button(frame, [Osc(f"{path}/{choice}")], start=float(now == choice)))
-            self.text(frame, names[choice], size=size, color=BONE)
+        for frame, choice in zip(grid(area, columns, -(-len(names) // columns), gap), names, strict=False):
+            self.add(button(frame, [Osc(f"{path}/{choice}")]))
+            self.text(frame, names[choice], color=BONE)
 
-    def slide(self, area, path, text=None, *, color=AMBER, dynamic=False, pull=0):
-        """A fader with its name and its value: above and below if it stands, beside each other above it if it lies."""
-        if not self.has(path):
-            return
-        parameter = self._parameter(path)
-        low, high, value = parameter.low, parameter.high, parameter.get()
-        start = min(1.0, max(0.0, ((low + high) / 2 if pull else low if value is None else value) - low) / (high - low))
-        lying = area[2] > area[3]
-        head, body = split(area, 22, 1, across=False, gap=4)
-        name, number = split(head, 0.6, 0.4, gap=0) if lying else (head, None)
-        self.text(name, text or parameter.label, f"{path}/label" if dynamic else "", size=15, align=1 if lying else 2, color=BONE)
-        if lying:
-            if not pull:
-                self.text(number, "", f"{path}/text", size=15, align=3)
-        else:
-            body, foot = split(body, 1, 22, across=False, gap=4)
-            self.text(foot, "", f"{path}/text", size=15)
-        osc = Osc(path, "x", low, high, "INTEGER" if parameter.kind == "int" else "FLOAT", receive=not pull)
-        self.controls.append(fader(body, [osc], color=color, start=start, pull=pull))
+    def slide(self, area, path, text=None, *, pull=0):
+        """A lying fader below its name and its value."""
+        head, body = split(area, 24, 1, across=False, gap=2)
+        name, number = split(head, 0.6, 0.4, gap=0)
+        self.text(name, text or self.table[path].label, align=1, color=BONE)
+        if not pull:
+            self.text(number, "", f"{path}/text", align=3)
+        self.level(body, path, pull=pull)
 
-    # -- pages ------------------------------------------------------------------------------------------
-    def area(self):
-        return GAP, GAP, self.wide - 2 * GAP, self.high - TAB - 2 * GAP
+    def level(self, frame, path, *, pull=0):
+        parameter = self.table[path]
+        osc = Osc(path, "x", parameter.low, parameter.high, "INTEGER" if parameter.kind == "int" else "FLOAT", receive=not pull)
+        self.add(fader(frame, [osc], start=0.5 if pull else 0.0, pull=pull, centered=parameter.low < 0))
 
-    def show(self):
-        name, rest = split(self.area(), 64, 1, across=False)
-        self.panel(name)
-        self.text(split(name, 14, 1, 14, gap=0)[1], "Motion Studio", "/show/visual", size=20 if self.phone else 28, color=BONE, align=1)
+    def pick(self, frame, kind, number, text="", address="", *, size=None):
+        """A button for the script, with a lamp that the script lights."""
+        frame = inset(frame, 1)     # a group cuts off what is drawn beside a button
+        self.add(button(frame, [], color=BLUE if kind == "target" else KEY, script=tell(kind, number)))
+        self.add(box(frame, BLUE if kind == "target" else GREEN, name=f"{kind} {number}", visible=False))
+        self.text(inset(frame, 5), text, address, size=size or self.small, color=BONE, lines=True)
+
+    def pager(self, frame, pages, *, size, bottom=False, name="pages"):
+        """Pages with tabs. ``pages`` has (name on the tab, function that fills it)."""
+        _, _, wide, high = frame
+        made = []
+        for title, fill in pages:
+            outside, self.controls = self.controls, []
+            fill((0, 0, wide, high - size))
+            more = STILL | {
+                "color": rgb(BLACK), "name": title.lower(), "tabColorOff": rgb(PANEL), "tabColorOn": rgb(AMBER), "tabLabel": title,
+                "textColorOff": rgb(BONE), "textColorOn": rgb(BLACK),
+            }
+            made.append(Control("GROUP", (0, 0 if bottom else size, wide, high - size), more, children=self.controls))
+            self.controls = outside
+        more = {
+            "color": rgb(BLACK), "grabFocus": False, "name": name, "orientation": 2 if bottom else 0, "tabLabels": True, "tabbar": True, "tabbarDoubleTap": False,
+            "tabbarSize": size, "textSizeOff": self.small, "textSizeOn": self.small,
+        }
+        self.add(Control("PAGER", frame, more, {"page": (0, 0)}, children=made))
+
+    # -- on every page ------------------------------------------------------------------------------------------
+    def top(self):
+        """What is on, the beat, and the ways to a dark projection."""
+        self.add(box((0, 0, self.wide, self.bar)))
         if self.phone:
-            keys, extra, levels, hands, choices = split(rest, 84, 56, 170, 1, 130, across=False)
-            faders = split(levels, *[1 / 3] * 3, across=False)
-            pads = hands
+            first, second = split((10, 3, self.wide - 20, self.bar - 8), 52, 1, across=False, gap=4)
+            names, left = split((first[0], first[1], first[2] - CORNER + 10, first[3]), 1, 52)
+            tempo, lights, fade, dark = split(second, 88, 100, 0.45, 0.55)
         else:
-            left, right = split(rest, 0.56, 0.44)
-            keys, extra, levels, choices = split(left, 150, 84, 1, 150, across=False)
-            faders, pads = split(levels, *[1 / 3] * 3, across=False), right
-        for frame, path, color in zip(grid(keys, 2), ("/show/back", "/show/next"), (KEY, LIT), strict=True):
-            self.press(frame, path, color=color, size=28 if not self.phone else 24)
-        four = grid(extra, 4)
-        self.press(four[0], "/show/favorite", size=16)
-        self.press(four[1], "/show/splash", size=16)
-        self.switch(four[2], "/show/live", color=GREEN, size=16)
-        self.switch(four[3], "/show/blackout", color=RED, size=16)
-        for frame, path in zip(faders, ("/show/brightness", "/show/sensitivity", "/show/seconds"), strict=True):
-            self.slide(frame, path)
-        first, second = split(choices, 0.5, 0.5, across=self.phone is False)
-        self.options(self.title(first, "Sequence"), "/show/sequence", {"one": "Stay", "loop": "Loop", "shuffle": "Shuffle"}, 3)
-        self.options(self.title(second, "Play from"), "/show/pool", {"all": "All", "best": "Best", "liked": "Favorites"}, 3)
-        if self.has("/hand/push_x") and self.has("/hand/push_y"):
-            self.used |= {"/hand/push_x", "/hand/push_y"}
+            names, left, tempo, lights, fade, dark = split((14, 6, self.wide - 14 - CORNER, self.bar - 12), 1, 80, 110, 156, 116, 140, gap=12)
+        name, note = split(names, 0.55, 0.45, across=False, gap=0)
+        self.text(name, "", "/show/visual", size=self.usual if self.phone else 26, color=BONE, align=1)
+        self.text(note, "", "/studio/line", color=AMBER, align=1)
+        self.text(left, "", "/show/left", size=self.usual if self.phone else 26, color=BONE, align=3)
+        number, unit = split(tempo, 0.6, 0.4, across=self.phone, gap=0)
+        self.text(number, "–", "/sync/bpm", size=self.usual if self.phone else 32, color=BONE)
+        self.text(unit, "BPM")
+        for frame, beat in zip(grid(inset(lights, 0 if self.phone else 10), 4, gap=6), range(1, 5), strict=True):
+            self.add(self.light(frame, beat))
+        self.switch(fade, "/show/fade", "Fade" if self.phone else "Fade out", color=RED, size=self.small)
+        self.switch(dark, "/show/blackout", color=RED, size=self.usual)
+
+    @staticmethod
+    def light(frame, beat):
+        lamp = button(frame, [Osc(f"/sync/beat/{beat}", send=False)], color=AMBER if beat == 1 else BONE)
+        lamp.more |= STILL | {"background": False}
+        return lamp
+
+    def offline(self):
+        """Lies over everything while there is no connection. Pages can still be looked at."""
+        frame = (0, 0, self.wide, self.high)
+        middle = 14, self.bar + (30 if self.phone else self.tabs + 30), self.wide - 28, 400 if self.phone else 290
+        words = 24 if not self.phone else 18
+        inside = [box(frame, BLACK, 0.62), box(middle, RED, 0.94)]
+        inside += [label(inset(middle, 18), text, size=words, color=BONE, lines=True, align=1, name=name) for name, text in (("gone", GONE), ("ask", WAITING))]
+        inside[-1].more["visible"] = False
+        self.add(group(frame, inside, name="offline"))
+
+    # -- the pages --------------------------------------------------------------------------------------------------
+    def show(self, area):
+        area = inset(area, 10 if self.phone else 12)
+        options = (
+            ("Sequence", "/show/sequence", {"one": "Hold", "loop": "Loop", "shuffle": "Shuffle"}),
+            ("Play from", "/show/pool", {"all": "All", "best": "Best", "liked": "Favorites"}),
+            ("Transition", "/show/change", {"melt": "Melt", "fade": "Fade", "cut": "Cut", "black": "Black"}),
+        )
+        if self.phone:
+            keys, extra, *levels, first, second, third = split(area, 0.29, 0.17, 0.18, 26, 0.18, 0.18, 68, 68, 68, across=False)
+            choices = first, second, third
+            back, following = grid(keys, 2)
+            chance, liked, splash, live = grid(extra, 4, gap=6)
+        else:
+            above, below = split(area, 1, 96, across=False, gap=12)
+            left, right = split(above, 0.57, 0.43, gap=16)
+            choices = split(below, 0.3, 0.3, 0.4, gap=16)
+            keys, extra, *levels = split(left, 0.3, 0.16, 0.18, 28, 0.18, 0.18, across=False, gap=10)
+            back, following, chance = split(keys, 0.27, 0.46, 0.27)
+            liked, splash, live = grid(extra, 3)
+            self.hands(right)
+        self.press(back, "/show/back", size=self.large)
+        self.press(following, "/show/next", color=LIT, size=32)
+        self.press(chance, "/show/random", size=self.small if self.phone else self.large)
+        self.switch(liked, "/show/liked", color=LIT, size=self.small if self.phone else None)
+        self.press(splash, "/show/splash", size=self.small if self.phone else None)
+        self.switch(live, "/show/live", size=self.small if self.phone else None)
+        bright, sound, react, every = levels
+        self.slide(bright, "/show/brightness")
+        source, level = split(sound, 0.5, 0.5)
+        self.text(source, "", "/sound/input", align=1)
+        self.add(meter(inset(level, 4), "/sound/level"))
+        self.slide(react, "/show/sensitivity")
+        self.slide(every, "/show/seconds")
+        for frame, (name, path, names) in zip(choices, options, strict=True):
+            self.options(self.title(frame, name), path, names, len(names))
+
+    def hands(self, area):
+        """Four ways to bend the picture with the fingers."""
+        if self.phone:
+            area = inset(area, 10)
+        rest = self.title(area, "Push the picture")
+        square, *turns = split(rest, 1, *[84 if self.phone else 72] * 3, across=False)
+        self.add(pad(square, "/hand/push_x", "/hand/push_y"))
+        for frame, path in zip(turns, ("/hand/turn", "/hand/zoom", "/hand/swirl"), strict=True):
+            self.slide(frame, path, pull=100)
+
+    def visuals(self, area):
+        area = inset(area, 10 if self.phone else 12)
+        above, lists = split(area, 172 if self.phone else 92, 1, across=False, gap=10)
+        above = self.title(above, "Choose where it plays, then what")
+        frames = grid(above, 3, 3, 6) if self.phone else grid(above, 9)
+        self.pick(frames[0], "target", 0, "The show", size=self.usual)
+        for number, frame in enumerate(frames[1:], 1):
+            self.within(frame, lambda inside, number=number: self.pick(inside, "target", number, "", f"/layer/{number}/name", size=self.usual), there=f"/layer/{number}/there")
+        columns, rows = (2, 6) if self.phone else (6, 4)
+        size = columns * rows
+
+        def favorites(first):
+            def fill(inside):
+                _, _, wide, high = inside
+                if first == 1:
+                    self.text((20, 60, wide - 40, 160), "", "/favorite/hint", lines=True, size=self.usual)
+                for number, frame in enumerate(grid((0, 8, wide, high - 8), columns, rows), first):
+                    self.within(frame, lambda pad, number=number: self.pick(pad, "favorite", number, "", f"/favorite/{number}/name"), there=f"/favorite/{number}/there")
+            return fill
+
+        pages = [(f"{first}–{first + size - 1}" if self.phone or first > 1 else f"Favorites 1–{size}", favorites(first)) for first in range(1, FAVORITES + 1, size)]
+        self.pager(lists, [*pages, ("Sets" if self.phone else "Setlists", self.lists)], size=self.inner, name="lists")
+
+    def lists(self, area):
+        """The setlists that a layer can play."""
+        _, _, wide, high = area
+        self.add(label((20, 60, wide - 40, 120), "Choose a layer above. Then you can put a setlist on it.", size=self.usual, lines=True, name="for the show"))
+
+        def fill(_):
+            columns, rows = (2, 7) if self.phone else (4, 4)
+            frames = grid((0, 8, wide, high - 8), columns, rows)
+            for number, frame in enumerate(frames[:SETLISTS], 1):
+                self.within(frame, lambda pad, number=number: self.pick(pad, "setlist", number, "", f"/setlist/{number}/name", size=self.usual), there=f"/setlist/{number}/there")
+            last = frames[SETLISTS]
+            self.add(button(last, [], color=KEY, script=tell("show")))
+            self.text(last, "Back to the show", size=self.small, color=BONE)
+        self.within(area, fill, name="for a layer", visible=False)
+
+    def mapping(self, area):
+        """The switch of the mapping, and what it means that it is off. Returns the area below."""
+        head, rest = split(area, 48 if self.phone else 56, 1, across=False)
+        on, words = split(head, 110 if self.phone else 170, 1)
+        self.switch(on, "/mapping/on", "Mapping")
+        self.text(words, "", "/mapping/hint", align=1, lines=True)
+        return rest
+
+    def layers(self, area):
+        rest = self.mapping(inset(area, 10 if self.phone else 12))
+        if self.phone:
+            self.pager(rest, [(f"Layers {first}–{first + 3}", self.rows(self.layer_row, "/layer", first, 4)) for first in range(1, LAYERS + 1, 4)], size=self.inner, name="layers")
+            return
+        for number, frame in enumerate(grid(rest, LAYERS), 1):
+            self.within(frame, lambda inside, number=number: self.strip(inside, number), there=f"/layer/{number}/there")
+
+    def rows(self, fill, path, first, count):
+        def put(area):
+            _, _, wide, high = area
+            for number, frame in enumerate(grid((0, 6, wide, high - 6), 1, count, 6), first):
+                self.within(frame, lambda inside, number=number: fill(inside, number), there=f"{path}/{number}/there")
+        return put
+
+    def steps(self, frame, path):
+        """Back and next, if what the layer shows has a next one."""
+        def fill(inside):
+            for place, what, sign in zip(grid(inset(inside, 1), 2), ("back", "next"), "‹›", strict=True):
+                self.press(place, f"{path}/{what}", sign, size=28)
+        self.within(frame, fill, there=f"{path}/steps/there")
+
+    def strip(self, frame, number):
+        """A layer as in a mixer: its fader stands."""
+        path = f"/layer/{number}"
+        self.add(box(frame))
+        name, now, percent, level, on, blend, steps = split(inset(frame, 6), 26, 68, 24, 1, 54, 48, 54, across=False, gap=6)
+        self.text(name, f"Layer {number}", f"{path}/name", size=self.usual, color=BONE)
+        self.text(now, "", f"{path}/visual", lines=True)
+        self.text(percent, "", f"{path}/opacity/text", color=BONE)
+        self.level(inset(level, 2), f"{path}/opacity")
+        self.switch(on, f"{path}/on", "On")
+        self.press(blend, f"{path}/blend/next", "Normal", f"{path}/blend/text", size=self.small)
+        self.steps(steps, path)
+
+    def layer_row(self, frame, number):
+        """The same for a phone: the fader lies."""
+        path = f"/layer/{number}"
+        self.add(box(frame))
+        head, level, keys = split(inset(frame, 5), 24, 0.52, 0.48, across=False, gap=5)
+        name, now = split(head, 0.38, 0.62)
+        self.text(name, f"Layer {number}", f"{path}/name", size=self.usual, color=BONE, align=1)
+        self.text(now, "", f"{path}/visual", align=3)
+        self.level(level, f"{path}/opacity")
+        on, blend, steps = split(keys, 0.24, 0.32, 0.44)
+        self.switch(on, f"{path}/on", "On")
+        self.press(blend, f"{path}/blend/next", "Normal", f"{path}/blend/text", size=self.small)
+        self.steps(steps, path)
+
+    def zones(self, area):
+        rest = self.mapping(inset(area, 10 if self.phone else 12))
+        count = 4 if self.phone else 8
+
+        def page(first):
+            def fill(inside):
+                _, _, wide, high = inside
+                head, below = split((0, 4, wide, high - 4), 24 if self.phone else 46, 1, across=False, gap=0)
+                if self.phone:
+                    self.text(head, "Numbers: the layers that a zone shows")
+                else:
+                    self.text(self.columns(head)[0], "Zone", align=1)
+                    self.text(self.columns(head)[2], "Opacity")
+                    for number, frame in enumerate(self.columns(head)[4:], 1):
+                        self.within(frame, lambda inside, number=number: self.text(inside, "", f"/layer/{number}/name", lines=True), there=f"/layer/{number}/there")
+                self.controls.append(group(below, self.collect(self.rows(self.zone_row, "/zone", first, count), below)))
+            return fill
+
+        names = "{}–{}" if self.phone else "Zones {}–{}"
+        self.pager(rest, [(names.format(first, first + count - 1), page(first)) for first in range(1, ZONES + 1, count)], size=self.inner, name="zones")
+
+    def collect(self, fill, area):
+        outside, self.controls = self.controls, []
+        fill((0, 0, area[2], area[3]))
+        inside, self.controls = self.controls, outside
+        return inside
+
+    @staticmethod
+    def columns(frame):
+        """Of a zone on a tablet: name, on, fader, percent, and one for each layer."""
+        name, on, level, percent, matrix = split(frame, 190, 80, 1, 66, 8 * 68 + 7 * 6)
+        return name, on, level, percent, *grid(matrix, LAYERS, gap=6)
+
+    def zone_row(self, frame, number):
+        path = f"/zone/{number}"
+        self.add(box(frame))
+        if self.phone:
+            head, middle, keys = split(inset(frame, 5), 24, 0.5, 0.5, across=False, gap=5)
+            name, percent = split(head, 0.75, 0.25)
+            on, level = split(middle, 72, 1)
+            places = grid(keys, LAYERS, gap=4)
+        else:
+            name, on, level, percent, *places = (inset(place, 3) for place in self.columns(frame))
+        self.text(name, f"Zone {number}", f"{path}/name", size=self.usual, color=BONE, align=1)
+        self.text(percent, "", f"{path}/opacity/text", align=3, color=BONE)
+        self.switch(on, f"{path}/on", "On")
+        self.level(level, f"{path}/opacity")
+        for layer, place in enumerate(places, 1):
+            self.within(place, lambda inside, layer=layer: self.switch(inset(inside, 1), f"{path}/layer/{layer}", str(layer), color=LIT), there=f"/layer/{layer}/there")
+
+    def setlists(self, area):
+        area = inset(area, 10 if self.phone else 12)
+        if self.phone:
+            pages = [(f"Layers {first}–{first + 3}", self.sets(first, 4)) for first in range(1, LAYERS + 1, 4)]
+            self.pager(area, [*pages, ("Scenes", self.scenes)], size=self.inner, name="setlists")
+            return
+        left, right = split(area, 0.68, 0.32, gap=16)
+        head, rows = split(left, 48, 1, across=False)
+        self.text(head, "", "/setlist/hint", align=1)
+        self.within(rows, self.sets(1, LAYERS))
+        self.within(right, self.scenes)
+
+    def sets(self, first, count):
+        def fill(area):
+            rows = split(area, 30, 1, across=False, gap=4)[1] if self.phone else area
             if self.phone:
-                square, turns = split(pads, 0.55, 0.45)
-            else:
-                square, turns = split(self.title(pads, "Push the picture"), 1, 200, across=False)
-            self.controls.append(pad(square, "/hand/push_x", "/hand/push_y"))
-            for frame, path in zip(split(turns, *[1 / 3] * 3, across=False), ("/hand/turn", "/hand/zoom", "/hand/swirl"), strict=True):
-                self.slide(frame, path, pull=100)
+                self.text((0, 2, area[2], 30), "", "/setlist/hint")
+            for number, frame in enumerate(grid(rows, 1, count, 6), first):
+                self.within(frame, lambda inside, number=number: self.setlist(inside, number), there=f"/layer/{number}/there")
+        return fill
 
-    def layers(self):
-        numbers = [number for number in range(1, LAYERS + 1) if self.has(f"/layer/{number}/opacity")]
-        columns = 4 if self.phone else 8
-        for frame, number in zip(grid(self.area(), columns, 2 if self.phone else 1), numbers, strict=False):
-            self.panel(frame)
-            inside = frame[0] + 6, frame[1] + 6, frame[2] - 12, frame[3] - 12
-            level, on, blends, steps = split(inside, 1, 44 if self.phone else 56, 96 if self.phone else 150, 40 if self.phone else 56, across=False, gap=8)
-            self.slide(level, f"/layer/{number}/opacity", dynamic=True)
-            self.switch(on, f"/layer/{number}/on", "On", size=16)
-            self.options(blends, f"/layer/{number}/blend", {"normal": "Normal", "add": "Add", "screen": "Screen", "multiply": "Multiply"}, 1, size=12 if self.phone else 14)
-            back, following = grid(steps, 2, gap=6)
-            self.press(back, f"/layer/{number}/back", "‹", size=24)
-            self.press(following, f"/layer/{number}/next", "›", size=24)
+    def setlist(self, frame, number):
+        """What a layer plays, what follows, and the buttons for it."""
+        path = f"/layer/{number}"
+        self.add(box(frame))
+        inside = inset(frame, 6)
+        if self.phone:
+            head, first, second, bar, keys = split(inside, 24, 24, 22, 6, 1, across=False, gap=2)
+            (name, content), (now, left), (coming, place) = split(head, 0.38, 0.62), split(first, 1, 60), split(second, 1, 60)
+        else:
+            names, texts, times, keys = split(inside, 190, 1, 86, 292, gap=10)
+            name, content = split(names, 0.5, 0.5, across=False, gap=0)
+            now, bar, coming = split(texts, 0.5, 5, 0.5, across=False, gap=0)
+            left, place = split(times, 0.5, 0.5, across=False, gap=0)
+        self.text(name, f"Layer {number}", f"{path}/name", size=self.usual, color=BONE, align=1)
+        self.text(content, "", f"{path}/content", align=3 if self.phone else 1)
+        self.text(now, "", f"{path}/visual", color=BONE, align=1)
+        self.within(bar, lambda inside: self.add(meter(inside, f"{path}/passed", color=AMBER)), there=f"{path}/setlist/there")
+        self.text(coming, "", f"{path}/coming", align=1)
+        self.text(left, "", f"{path}/left", size=self.usual, color=BONE, align=3)
+        self.text(place, "", f"{path}/place", align=3)
 
-    def zones(self):
-        numbers = [number for number in range(1, ZONES + 1) if self.has(f"/zone/{number}/opacity")]
-        for frame, number in zip(grid(self.area(), 4 if self.phone else 8, 4 if self.phone else 2), numbers, strict=False):
-            self.panel(frame)
-            inside = frame[0] + 6, frame[1] + 6, frame[2] - 12, frame[3] - 12
-            level, on = split(inside, 1, 34 if self.phone else 50, across=False, gap=6)
-            self.slide(level, f"/zone/{number}/opacity", dynamic=True)
-            self.switch(on, f"/zone/{number}/on", "On", size=14 if self.phone else 16)
-            self.used |= {f"/zone/{number}/soft"} & self.table.keys()  # nobody needs that during a show
+        def fill(inside):
+            back, pause, go = split(inset(inside, 1), 0.28, 0.32, 0.4)
+            self.press(back, f"{path}/back", "Back")
+            self.within(pause, lambda area: self.switch(inset(area, 1), f"{path}/pause", "Pause", color=LIT), there=f"{path}/setlist/there")
+            self.press(go, f"{path}/next", "Go", color=GREEN, size=self.large)
+        self.within(keys, fill, there=f"{path}/steps/there")
 
-    def setlist(self):
-        plans, lists = split(self.area(), *((330, 1) if self.phone else (250, 1)), across=False)
-        head, slots = split(plans, 48, 1, across=False)
-        three = grid(head, 3)
-        self.switch(three[0], "/mapping/on", "Mapping on", size=16)
-        self.press(three[1], "/mapping/undo", size=16)
-        self.press(three[2], "/mapping/redo", size=16)
-        columns = 3 if self.phone else 6
-        for number, frame in enumerate(grid(slots, columns, SLOTS // columns, 8), 1):
-            self.press(frame, f"/mapping/load/{number}", dynamic=True, size=15 if self.phone else 18)
-        numbers = [number for number in range(1, LAYERS + 1) if self.has(f"/layer/{number}/entry")]
-        rows = grid(lists, 1 if self.phone else 2, 8 if self.phone else 4, 8)
-        for frame, number in zip(rows, numbers, strict=False):
-            self.panel(frame)
-            path = f"/layer/{number}"
-            back, name, entry, following = split((frame[0] + 6, frame[1] + 6, frame[2] - 12, frame[3] - 12), 0.22, 0.42, 0.14, 0.22, gap=8)
-            self.used.add(f"{path}/entry")
-            self.controls += [button(back, [Osc(f"{path}/back", receive=False)], color=KEY), button(following, [Osc(f"{path}/next", receive=False)])]
-            self.text(back, "Back", size=16, color=BONE)
-            self.text(following, "Next", size=16, color=BONE)
-            self.text(name, self.table[f"{path}/opacity"].label if self.has(f"{path}/opacity") else f"Layer {number}", f"{path}/opacity/label", size=17, color=BONE, align=1)
-            self.text(entry, "", f"{path}/entry/text", size=20, color=AMBER)
+    def scenes(self, area):
+        """Mappings that were saved with a name."""
+        _, _, wide, high = area
+        head, rest = split((0, 6 if self.phone else 0, wide, high - (6 if self.phone else 0)), 48, 1, across=False)
+        words, undo = split(head, 1, 110)
+        self.text(words, "Scenes: saved mappings", align=1)
+        self.press(undo, "/mapping/undo")
+        for number, frame in enumerate(grid(rest, 2, SCENES // 2), 1):
+            self.within(frame, lambda inside, number=number: self.press(inset(inside, 1), f"/mapping/load/{number}", "", f"/mapping/load/{number}/label", lines=True),
+                        there=f"/mapping/load/{number}/there")
 
-    def sync(self):
-        head, lights, keys, fine, sources, foot = split(self.area(), *((130, 70, 1, 60, 190, 54) if self.phone else (170, 90, 1, 70, 120, 50)), across=False)
-        self.panel(head)
-        number, about = split(head, 0.42, 0.58, gap=0)
-        self.text(number, "–", "/sync/bpm", size=54 if self.phone else 92, color=BONE)
-        source, track = split(about, 0.5, 0.5, across=False, gap=0)
-        self.text(source, "Beat", "/sync/now", size=18 if self.phone else 26, color=AMBER, align=1)
-        self.text(track, "", "/sync/track", size=14 if self.phone else 20, align=1)
-        for beat, frame in enumerate(grid(lights, 4), 1):
-            light = button(frame, [Osc(f"/sync/beat/{beat}", send=False)], color=AMBER if beat == 1 else BONE)
-            light.more |= {"interactive": False, "grabFocus": False}
-            self.controls.append(light)
+    def beat(self, area):
+        area = inset(area, 10 if self.phone else 12)
+        head, lights, keys, fine, sources, *foot = split(area, *((0.2, 50, 0.4, 0.13, 0.27, 72, 72) if self.phone else (0.28, 64, 0.32, 0.16, 0.24, 78)), across=False)
+        self.add(box(head))
+        number, about = split(inset(head, 8), 0.44, 0.56)
+        self.text(number, "–", "/sync/bpm", size=52 if self.phone else 88, color=BONE)
+        source, track = split(about, 0.4, 0.6, across=False, gap=0)
+        self.text(source, "", "/sync/now", size=self.usual if self.phone else self.large, color=AMBER, align=1)
+        self.text(track, "", "/sync/track", align=1, lines=True)
+        self.add(*(self.light(frame, beat) for beat, frame in enumerate(grid(lights, 4), 1)))
         tap, one = split(keys, 0.7, 0.3)
         self.press(tap, "/sync/tap", color=LIT, size=44)
-        self.press(one, "/sync/downbeat", "Bar" if self.phone else "Bar begins now", size=22)
+        self.press(one, "/sync/downbeat", "Bar begins now", size=self.usual if self.phone else self.large, lines=True)
         for frame, (path, text) in zip(grid(fine, 4), (("later", "Later"), ("earlier", "Earlier"), ("half", "½"), ("double", "× 2")), strict=True):
-            self.press(frame, f"/sync/{path}", text, size=18)
+            self.press(frame, f"/sync/{path}", text)
         names = {"auto": "Best"} | {name: kind.short for name, kind in KINDS.items()}
-        self.options(self.title(sources, "Beat from"), "/sync/source", names, 3 if self.phone else 8, size=15)
-        two = split(foot, 0.5, 0.5)
-        self.slide(two[0], "/sync/offset")
-        self.slide(two[1], "/sync/tempo")
-
-    def rest(self):
-        """Everything that no other page has, so that new parameters are never missing."""
-        left = [parameter for path, parameter in self.table.items() if path not in self.used and not path.startswith(("/mapping/load/", "/layer/", "/zone/"))]
-        columns, rows = (2, 9) if self.phone else (4, 8)
-        for frame, parameter in zip(grid(self.area(), columns, rows), left, strict=False):
-            if parameter.kind == "trigger":
-                self.press(frame, parameter.path, size=16)
-            elif parameter.kind == "bool":
-                self.switch(frame, parameter.path, size=16)
-            elif parameter.kind == "choice":
-                self.options(self.title(frame, parameter.label), parameter.path, {choice: choice.title() for choice in parameter.choices}, len(parameter.choices))
-            else:
-                self.slide(frame, parameter.path)
+        self.options(self.title(sources, "Beat from"), "/sync/source", names, 4 if self.phone else 8)
+        two = foot if self.phone else grid(foot[0], 2, gap=16)
+        self.slide(two[0], "/sync/offset", "Show ahead of the music")
+        self.slide(two[1], "/sync/tempo", "Tempo by hand")
 
     def build(self):
-        pages = []
-        for name, fill in ("Show", self.show), ("Layers", self.layers), ("Zones", self.zones), ("Setlist", self.setlist), ("Sync", self.sync), ("More", self.rest):
-            self.controls = []
-            if name == "Show" or any(path.startswith({"Layers": "/layer/", "Zones": "/zone/", "Setlist": "/mapping/", "Sync": "/sync/"}.get(name, "/")) for path in self.table):
-                fill()
-            if not any(control.osc for control in self.controls):
-                continue
-            more = {
-                "color": rgb(BLACK), "grabFocus": False, "interactive": False, "tabColorOff": rgb(PANEL), "tabColorOn": rgb(AMBER), "tabLabel": name,
-                "textColorOff": rgb(SOFT), "textColorOn": rgb(BLACK), "name": name.lower(),
-            }
-            pages.append(Control("GROUP", (0, TAB, self.wide, self.high - TAB), more, children=self.controls))
-        more = {
-            "color": rgb(BLACK), "grabFocus": False, "name": "pages", "tabLabels": True, "tabbar": True, "tabbarDoubleTap": False, "tabbarSize": TAB,
-            "textSizeOff": 16 if self.phone else 20, "textSizeOn": 16 if self.phone else 20,
-        }
-        pager = Control("PAGER", (0, 0, self.wide, self.high), more, {"page": (0, 0)}, children=pages)
-        return Control("GROUP", (0, 0, self.wide, self.high), {"grabFocus": False, "interactive": False}, children=[pager])
+        pages = [("Show", self.show), ("Visuals", self.visuals), ("Layers", self.layers), ("Zones", self.zones), ("Setlists", self.setlists), ("Beat", self.beat)]
+        if self.phone:
+            pages[1:1] = [("Hands", self.hands)]
+            pages[5] = "Sets", self.setlists
+        self.top()
+        self.pager((0, self.bar, self.wide, self.high - self.bar), pages, size=self.tabs, bottom=self.phone)
+        self.offline()
+        return Control("GROUP", (0, 0, self.wide, self.high), STILL | {"name": "Motion Studio", "script": SCRIPT}, children=self.controls)
 
 
 def layout(table, *, phone=False):

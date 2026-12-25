@@ -195,9 +195,13 @@ def pattern(address):
 FORGET = 300.0                  # seconds without a word until a device gets no more news
 QUIET = 0.3                     # seconds after a touch in which the device does not hear its own fader
 OFTEN, SLOWLY = 0.1, 1.0        # seconds between two looks for changed values, and for changed names
-AGAIN = 3                       # values that are sent once more each time, because messages get lost
+AGAIN = 6                       # values that are sent once more each time, because messages get lost
+AT_ONCE = 8000                  # bytes for one device in one go. A phone drops what does not fit into its line.
 MOST_CLIENTS, MOST_ASKING, ASKING = 16, 8, 60.0
 PER_SECOND, BURST = 400, 800    # messages of one device
+# A layout that says hello every two seconds knows whether the studio is there. With 1 it is new and wants to know everything.
+HELLO, ALIVE, ASK = "/hello", "/studio/alive", "/studio/ask"
+BEAT = 1.0                      # seconds between two signs of life
 
 
 class _Client:
@@ -206,7 +210,7 @@ class _Client:
     def __init__(self, address, now):
         self.address, self.ports, self.seen = address, {BACK_PORT}, now
         self.left, self.refilled = BURST, now
-        self.pending, self.touched, self.turn = set(), {}, 0
+        self.pending, self.touched, self.turn, self.alive = set(), {}, 0, -BEAT
 
     def may(self, now):
         """Whether one more message is fine."""
@@ -220,21 +224,24 @@ class _Client:
 
 def spoken(parameter, value):
     """A value for people."""
-    if isinstance(value, float):
-        return f"{value * 100:.0f}%" if (parameter.low, parameter.high) in ((0, 1), (-1, 1)) else f"{value:.1f}"
-    return str(value)
+    if parameter.kind == "float":
+        return f"{value * 100:.0f}%" if (parameter.low, parameter.high) in ((0, 1), (-1, 1)) else f"{value:.1f}{parameter.unit}"
+    return f"{value}{parameter.unit}" if parameter.kind != "choice" else value.capitalize()
 
 
 class Osc:
-    """A member of the loop. ``registry`` is the table of parameters, ``news`` gives {address: value} of what can only be seen."""
+    """A member of the loop. ``registry`` is the table of parameters.
 
-    def __init__(self, loop, registry, announcer, *, mode="off", paired=(), port=PORT, news=dict):
-        self.loop, self.registry, self.announcer, self.news = loop, registry, announcer, news
+    ``news`` has (function, seconds) for what can only be seen: a function gives {address: value}, and is asked again after so many seconds.
+    """
+
+    def __init__(self, loop, registry, announcer, *, mode="off", paired=(), port=PORT, news=()):
+        self.loop, self.registry, self.announcer, self.news = loop, registry, announcer, [[look, every, 0.0] for look, every in news]
         self.mode, self.paired, self.port = mode, set(paired), port
         self.clients, self.asking = {}, {}
         self._socket, self._usual_port, self._tried, self._problem = None, port, -60.0, ""
         self._stamp, self._due, self._names_due = 0, 0.0, 0.0
-        self._values, self._names, self._told = {}, {}, {}
+        self._values, self._names, self._told, self._answered = {}, {}, {}, {}
 
     # -- on and off ------------------------------------------------------------------------
     def tick(self, now):
@@ -286,6 +293,7 @@ class Osc:
         if not self._allowed(sender):
             if self.mode == "paired" and (sender in self.asking or len(self.asking) < MOST_ASKING):
                 self.asking[sender] = now
+                self._answer(packet, sender, port, now)
             return
         client = self.clients.get(sender)
         if client is None:
@@ -307,7 +315,26 @@ class Osc:
             if client.may(now):
                 self._do(client, address, values, now)
 
+    def _answer(self, packet, sender, port, now):
+        """Tell a layout that somebody has to let it in. Never more than it has sent, so that nobody can misuse this."""
+        self._answered = {address: when for address, when in self._answered.items() if now - when < BEAT}
+        if packet.startswith(_text(HELLO)) and sender not in self._answered:
+            self._answered[sender] = now
+            self._send(message(ASK, 1), sender, {port, BACK_PORT})
+
+    def _send(self, packet, address, ports):
+        for port in ports:
+            try:
+                self._socket.sendto(packet, (address, port))
+            except OSError:
+                pass  # the network is full or gone. All of it comes again later.
+
     def _do(self, client, address, values, now):
+        if address == HELLO:
+            client.alive = -BEAT
+            if values and values[0]:
+                self._everything(client)
+            return
         if address == "/feedback/port":
             if values and type(values[0]) is int and 1024 <= values[0] < 65536:
                 client.ports.add(values[0])
@@ -356,9 +383,13 @@ class Osc:
     def _feed_back(self, now):
         if not self.clients:
             return
-        news = self.news()
-        fresh = {address for address, value in news.items() if self._told.get(address) != value}
-        self._told = news
+        fresh = set()
+        for one in self.news:
+            look, every, due = one
+            if now >= due:
+                one[2], seen = now + every, look()
+                fresh |= {address for address, value in seen.items() if self._told.get(address) != value}
+                self._told.update(seen)
         if now >= self._due:
             self._due = now + OFTEN
             self._stamp, changed = self.registry.changed(self._stamp)
@@ -366,24 +397,26 @@ class Osc:
             fresh |= changed.keys()
         if now >= self._names_due:
             self._names_due = now + SLOWLY
-            names = {f"{parameter.path}/label": parameter.label for parameter in self.registry}
+            names = {f"{parameter.path}/label": parameter.label for parameter in self.registry if parameter.named}
             fresh |= {address for address, name in names.items() if self._names.get(address) != name}
             self._names = names
-        everything = [*self._values, *self._names]
+        everything = [*self._values, *self._names, *self._told]
         for client in self.clients.values():
             client.pending |= fresh
             if everything and client.pending <= fresh:      # nothing else to do
                 client.pending.update(everything[(client.turn + number) % len(everything)] for number in range(AGAIN))
                 client.turn += AGAIN
-            now_or_later = {path for path in client.pending if now - client.touched.get(path, -1e9) < QUIET}
-            parts = [part for path in sorted(client.pending - now_or_later) for part in self._parts(path)]
-            client.pending = now_or_later
+            parts, room = [], AT_ONCE
+            for path in sorted(client.pending, key=lambda path: (path not in fresh, path)):     # what has changed now comes first
+                if room > 0 and now - client.touched.get(path, -1e9) >= QUIET:
+                    client.pending.discard(path)
+                    parts += (told := list(self._parts(path)))
+                    room -= sum(map(len, told))
+            if now - client.alive >= BEAT:
+                client.alive = now
+                parts.append(message(ALIVE, 1))
             for packet in bundles(parts):
-                for port in client.ports:
-                    try:
-                        self._socket.sendto(packet, (client.address, port))
-                    except OSError:
-                        pass  # the network is full or gone. All of it comes again later.
+                self._send(packet, client.address, client.ports)
 
     def _parts(self, path):
         """The messages that tell about one address."""

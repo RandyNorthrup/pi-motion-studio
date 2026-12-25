@@ -9,9 +9,10 @@ import time
 
 from . import config
 from .gfx import AMBER, GREEN, SOFT
+from .lightshow.board import Board
 from .lightshow.download import Download
 from .lightshow.finder import Finder
-from .lightshow.mapping import Plans
+from .lightshow.mapping import CHANGES, Plans
 from .lightshow.parameters import controls
 from .lightshow.sync.clock import KINDS
 
@@ -55,10 +56,12 @@ SETTINGS = {
     "show_order": Choice("one", ("one", "loop", "shuffle")),  # one visual stays until somebody chooses another
     "show_pool": Choice("all", ("all", "best", "liked")),
     "show_seconds": Number(30, 5, 600),
+    "show_change": Choice("melt", CHANGES),     # how one visual follows another
     "show_sensitivity": Number(100, 25, 400),
     "show_calm": Switch(True),
     "live": Switch(False),                      # nothing but the show appears on the projection
     "blackout": Switch(False, keep=False),
+    "fade": Switch(False, keep=False),          # to black as well, but slowly
     "brightness": Number(100, 0, 100, keep=False),  # of the whole projection, in percent
     "show_qr_overlay": Switch(False, keep=False),
     "sync_source": Choice("auto", ("auto", *KINDS)),        # who gives the beat
@@ -104,12 +107,13 @@ class Studio:
         # What is on, what the controls ask for ("next", "back" or the number of a visual), and the collection.
         self.show, self.show_wish, self.library = {}, None, None
         self.ears = None
-        # The mapping, what it has to say about its layers, and what somebody wants from them: (layer, "next", "back" or the number of an entry).
+        # The mapping, what it has to say about its layers, and what somebody wants from them, see ``Stage._wishes``.
         self.plans, self.stage_report, self.layer_wishes = Plans(), {}, deque(maxlen=50)
         self.finder = Finder()
         self.refusal = lambda _mapping: ""  # why a mapping with one more layer does not fit. The stage knows.
         self.pointing = None                # what the projection should mark while somebody edits: (zone, corner or None, until when)
         self.hand, self.desk_wishes = dict.fromkeys(("push_x", "push_y", "turn", "zoom", "swirl"), 0.0), deque(maxlen=20)  # faders that move the picture
+        self.board = Board(self)            # what control surfaces show
         self.parameters = controls(self)
         self.sync = self.clock = None       # who follows the beat, see lightshow/sync
         self.osc_paired = [str(address) for address in _list(saved.get("osc_paired"))]

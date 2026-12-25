@@ -1,26 +1,61 @@
-"""The layout for TouchOSC: as valid as that can be told without the app, and complete."""
+"""The layouts for TouchOSC: as valid as that can be told without the app, complete, and readable on a dark stage."""
 
+from pathlib import Path
+import re
 import xml.etree.ElementTree as ElementTree
 import zlib
 
 import pytest
 
-from motion_studio.lightshow import touchosc
-from motion_studio.lightshow.osc import Osc
-from standin import Parameter, table
+from motion_studio.lightshow import board, touchosc
+from motion_studio.lightshow.mapping import Content, Layer, Mapping
+from motion_studio.lightshow.osc import ALIVE, ASK, HELLO, Osc
+from motion_studio.lightshow.sync.hub import Sync
 
-# What the app itself writes for each kind of control, from the examples of github.com/rickprice/touch-osc-utilities-rs.
-COMMON = {"background", "color", "cornerRadius", "frame", "grabFocus", "interactive", "locked", "orientation", "outline", "outlineStyle", "pointerPriority", "shape", "visible"}
-PROPERTIES = {
-    "GROUP": COMMON, "BOX": COMMON, "BUTTON": COMMON | {"buttonType", "press", "release", "valuePosition"},
-    "LABEL": COMMON | {"font", "textAlignH", "textAlignV", "textClip", "textColor", "textLength", "textSize"},
-    "FADER": COMMON | {"bar", "barDisplay", "cursor", "cursorDisplay", "grid", "gridColor", "gridSteps", "response", "responseFactor"},
-    "XY": COMMON | {"cursor", "cursorDisplay", "gridColor", "gridStepsX", "gridStepsY", "gridX", "gridY", "lines", "linesDisplay", "lockX", "lockY", "response", "responseFactor"},
-    "PAGER": COMMON | {"name", "tabLabels", "tabbar", "tabbarDoubleTap", "tabbarSize", "textSizeOff", "textSizeOn"},
+# What the app itself writes for each kind of control.
+COMMON = {
+    "background", "color", "cornerRadius", "frame", "grabFocus", "interactive", "locked", "name", "orientation", "outline", "outlineStyle", "pointerPriority", "script", "shape", "tag", "visible",
 }
-PAGE = {"name", "tabColorOff", "tabColorOn", "tabLabel", "textColorOff", "textColorOn"}
-VALUES = {"GROUP": {"touch"}, "BOX": {"touch"}, "BUTTON": {"x", "touch"}, "FADER": {"x", "touch"}, "LABEL": {"text", "touch"}, "XY": {"x", "y", "touch"}, "PAGER": {"page", "touch"}}
-KINDS = {"background": "b", "color": "c", "frame": "r", "cornerRadius": "f", "textSize": "i", "tabLabel": "s", "name": "s", "gridX": "b", "textColor": "c", "press": "b"}
+WORDS = COMMON | {"font", "textAlignH", "textAlignV", "textClip", "textColor", "textSize"}
+PROPERTIES = {
+    "GROUP": COMMON | {"tabColorOff", "tabColorOn", "tabLabel", "textColorOff", "textColorOn"}, "BOX": COMMON,
+    "BUTTON": COMMON | {"buttonType", "press", "release", "valuePosition"}, "LABEL": WORDS | {"textLength"}, "TEXT": WORDS | {"textWrap"},
+    "FADER": COMMON | {"bar", "barDisplay", "centered", "cursor", "cursorDisplay", "grid", "gridColor", "gridSteps", "response", "responseFactor"},
+    "XY": COMMON | {"cursor", "cursorDisplay", "gridColor", "gridStepsX", "gridStepsY", "gridX", "gridY", "lines", "linesDisplay", "lockX", "lockY", "response", "responseFactor"},
+    "PAGER": COMMON | {"tabLabels", "tabbar", "tabbarDoubleTap", "tabbarSize", "textSizeOff", "textSizeOn"},
+}
+VALUES = {
+    "GROUP": {"touch"}, "BOX": {"touch"}, "BUTTON": {"x", "touch"}, "FADER": {"x", "touch"}, "LABEL": {"text", "touch"}, "TEXT": {"text", "touch"}, "XY": {"x", "y", "touch"}, "PAGER": {"page", "touch"},
+}
+KINDS = {"background": "b", "color": "c", "frame": "r", "cornerRadius": "f", "textSize": "i", "tabLabel": "s", "name": "s", "script": "s", "gridX": "b", "textColor": "c", "press": "b", "centered": "b"}
+TOUCHED = "BUTTON", "FADER", "XY"
+
+# What is not on the layout, and why.
+LEFT_OUT = {
+    r"/show/favorite": "a layout of an older version uses it, the new one has /show/liked, which shows its state",
+    r"/show/play|/layer/\d/(play|setlist|show)": "the script sends these",
+    r"/layer/\d/blend": "one button goes through the kinds with /layer/n/blend/next",
+    r"/layer/\d/entry": "going to any entry needs the names of the entries, which the controls show",
+    r"/zone/\d+/soft": "edges are set up before the show",
+    r"/mapping/redo": "Undo is for a wrong touch during the show. The rest belongs to setting up.",
+}
+
+
+@pytest.fixture(params=["tablet", "phone"])
+def size(request):
+    return request.param
+
+
+@pytest.fixture
+def studio(studio):
+    studio.sync = Sync(studio, network=False)
+    yield studio
+    studio.sync.close()
+
+
+@pytest.fixture
+def root(studio, size):
+    return read(touchosc.layout(studio.parameters, phone=size == "phone"))
 
 
 def read(data):
@@ -36,32 +71,59 @@ def properties(node):
     return {part.find("key").text: part for part in node.find("properties")}
 
 
+def written(node, name, usual=""):
+    found = properties(node).get(name)
+    return usual if found is None else found.find("value").text or ""
+
+
+def start(node, name):
+    return next(value.find("default").text or "" for value in node.findall("values/value") if value.find("key").text == name)
+
+
 def frame(node):
     return [float(part.text) for part in properties(node)["frame"].find("value")]
+
+
+def color(node, name="color"):
+    return [float(part.text) for part in properties(node)[name].find("value")]
 
 
 def addresses(node):
     return [(osc.find("path/partial/value").text, osc) for osc in node.findall("messages/osc")]
 
 
-@pytest.fixture(params=["tablet", "phone"])
-def phone(request):
-    return request.param == "phone"
+def inside(node):
+    return node.findall("children/node")
 
 
-@pytest.fixture
-def registry():
-    return table(layers=8)[0]
+def pages(node, trail=()):
+    """[(names of the tabs, page)] of a layout, also of the pages within pages."""
+    for child in inside(node):
+        if child.get("type") == "PAGER":
+            for page in inside(child):
+                here = (*trail, written(page, "tabLabel"))
+                yield here, page
+                yield from pages(page, here)
+        else:
+            yield from pages(child, trail)
 
 
-def test_the_file_has_the_structure_of_those_of_the_app(registry, phone):
-    root = read(touchosc.layout(registry, phone=phone))
+def flat(node, x=0.0, y=0.0):
+    """Everything on one page, with places on the page: (node, x, y, width, height). Pages within the page are left out."""
+    for child in inside(node):
+        a, b, wide, high = frame(child)
+        yield child, x + a, y + b, wide, high
+        if child.get("type") != "PAGER":
+            yield from flat(child, x + a, y + b)
+
+
+def test_the_file_has_the_structure_of_those_of_the_app(root):
     numbers = [node.get("ID") for node in root.iter("node")]
     assert len(set(numbers)) == len(numbers)
     for node in root.iter("node"):
         kind, found = node.get("type"), properties(node)
         assert [part.tag for part in node] == [tag for tag in ("properties", "values", "messages", "children") if node.find(tag) is not None]
-        assert set(found) - PAGE == PROPERTIES[kind] - {"name"}
+        assert set(found) <= PROPERTIES[kind], "the app would leave these out"
         assert list(found) == sorted(found)
         assert all(found[name].get("type") == kind_of for name, kind_of in KINDS.items() if name in found)
         assert {part.find("key").text for part in node.find("values")} == VALUES[kind]
@@ -69,68 +131,157 @@ def test_the_file_has_the_structure_of_those_of_the_app(registry, phone):
             assert [part.tag for part in osc] == ["enabled", "send", "receive", "feedback", "noDuplicates", "connections", "triggers", "path", "arguments"]
 
 
-def test_everything_lies_inside_and_pages_have_names(registry, phone):
-    root = read(touchosc.layout(registry, phone=phone))
-    pager = root.find("children/node")
-    pages = list(pager.find("children"))
-    assert pager.get("type") == "PAGER"
-    assert [properties(page)["tabLabel"].find("value").text for page in pages] == ["Show", "Layers", "Zones", "Setlist", "Sync"][:len(pages)]
+def test_pages(root, size):
+    names = ["/".join(trail) for trail, _ in pages(root)]
+    if size == "tablet":
+        assert [name for name in names if "/" not in name] == ["Show", "Visuals", "Layers", "Zones", "Setlists", "Beat"]
+    else:
+        assert [name for name in names if "/" not in name] == ["Show", "Hands", "Visuals", "Layers", "Zones", "Sets", "Beat"]
+    assert len(set(names)) == len(names)
 
+
+def test_everything_lies_inside_and_nothing_covers_anything_else(root):
     def look(node):
         _, _, wide, high = frame(node)
-        for child in node.findall("children/node"):
+        for child in inside(node):
             x, y, w, h = frame(child)
-            assert w > 10 and h > 10 and x >= -0.01 and y >= -0.01 and x + w <= wide + 0.01 and y + h <= high + 0.01
+            assert w > 4 and h > 4 and x >= -0.01 and y >= -0.01 and x + w <= wide + 0.01 and y + h <= high + 0.01
             look(child)
     look(root)
+    for trail, page in [((), root), *pages(root)]:
+        # These are only there while nothing else is.
+        hidden = {id(one) for part in page.iter("node") if written(part, "name") in ("offline", "for the show") or "/favorite/hint" in dict(addresses(part)) for one in part.iter("node")}
+        things = [(node, box) for node, *box in flat(page) if id(node) not in hidden]
+        for kinds in TOUCHED, ("LABEL", "TEXT"):
+            places = [box for node, box in things if node.get("type") in kinds]
+            for number, (x, y, w, h) in enumerate(places):
+                for a, b, c, d in places[:number]:
+                    assert x + w <= a + 0.01 or a + c <= x + 0.01 or y + h <= b + 0.01 or b + d <= y + 0.01, trail
 
 
-def test_controls_do_not_cover_each_other(registry, phone):
-    for page in read(touchosc.layout(registry, phone=phone)).find("children/node/children"):
-        things = [frame(node) for node in page.find("children") if node.get("type") in ("BUTTON", "FADER", "XY")]
-        for number, (x, y, w, h) in enumerate(things):
-            for a, b, c, d in things[:number]:
-                assert x + w <= a + 0.01 or a + c <= x + 0.01 or y + h <= b + 0.01 or b + d <= y + 0.01
+def test_the_corner_with_the_menu_of_the_app_stays_free(root):
+    wide = frame(root)[2]
+    for node, x, y, w, _ in flat(root):
+        if written(node, "name") != "offline" and node.get("type") in TOUCHED:
+            assert y >= 48 or x + w <= wide - 48 + 0.01
 
 
-def test_every_address_exists_and_every_parameter_has_a_control(registry, phone):
-    """The server has to understand what the layout sends, and to send what the layout shows."""
-    server = Osc(None, registry, None)
-    root = read(touchosc.layout(registry, phone=phone))
-    sent, heard = set(), set()
+def test_fingers_and_eyes_find_everything(root, size):
+    """In the dark, at arm's length, with a drink in the other hand."""
+    small = 18 if size == "tablet" else 16
+    for _, page in [((), root), *pages(root)]:
+        for node, _, _, wide, high in flat(page):
+            kind = node.get("type")
+            if kind in ("LABEL", "TEXT"):
+                assert int(written(node, "textSize")) >= small and high >= int(written(node, "textSize")) * 1.2
+            elif kind == "PAGER":
+                assert int(written(node, "textSizeOff")) >= small and int(written(node, "tabbarSize")) >= 46
+            elif kind in TOUCHED and written(node, "interactive", "1") == "1":
+                assert wide >= 40 and high >= 40
+
+
+def luminance(rgb):
+    return sum(part * (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4) for part, value in zip((0.2126, 0.7152, 0.0722), rgb[:3], strict=True))
+
+
+def contrast(one, other):
+    lighter, darker = sorted((luminance(one), luminance(other)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def test_text_can_be_read_on_what_lies_below_it(root):
+    checked = 0
+    for _, page in [((), root), *pages(root)]:
+        for group in page.iter("node"):
+            below = []
+            for node in inside(group):
+                x, y, w, h = frame(node)
+                if node.get("type") in ("BUTTON", "BOX") and written(node, "background", "1") == "1" and color(node)[3] > 0.9:
+                    below.append((x, y, w, h, color(node)))
+                elif node.get("type") in ("LABEL", "TEXT"):
+                    for a, b, c, d, ground in below:
+                        if a <= x + w / 2 <= a + c and b <= y + h / 2 <= b + d:
+                            checked += 1
+                            assert contrast(color(node, "textColor"), ground) >= 4.5, (written(node, "name"), start(node, "text"))
+    assert checked > 100
+
+
+def told(studio):
+    """Every address that a studio with everything in it can tell."""
+    paths = list(studio.parameters)
+    return {
+        *(parameter.path for parameter in paths), *(f"{parameter.path}/text" for parameter in paths if parameter.kind != "bool"), *(f"{parameter.path}/label" for parameter in paths if parameter.named),
+        *(f"{parameter.path}/{choice}" for parameter in paths for choice in parameter.choices),
+        *studio.sync._news(), *full(studio).quick(), *full(studio).slow(),
+    }
+
+
+def full(studio):
+    """The board of a studio that uses all places."""
+    studio.plans.change(Mapping(tuple(Layer(f"l{number}", f"Layer {number}") for number in range(board.LAYERS)), studio.plans.mapping.zones))
+    return studio.board
+
+
+def test_the_studio_understands_and_tells_every_address(studio, root):
+    server = Osc(None, studio.parameters, None)
+    known = told(studio)
     for node in root.iter("node"):
         for address, osc in addresses(node):
             if osc.find("send").text == "1":
-                sent.add(address)
                 meant = [parameter.path for parameter, _ in server._meant(address, [1.0])]
                 assert len(meant) == 1 and address.startswith(meant[0])
             if osc.find("receive").text == "1":
-                heard.add(address)
-    paths = {parameter.path for parameter in registry}
-    texts = {f"{path}/{what}" for path in paths for what in ("label", "text")}
-    options = {f"{parameter.path}/{choice}" for parameter in registry for choice in parameter.choices}
-    assert heard <= paths | texts | options | {"/show/visual"}
-    missing = {path for path in paths if path not in sent and not any(address.startswith(f"{path}/") for address in sent)}
-    assert missing == {path for path in paths if path.endswith(("/entry", "/soft"))}
+                assert address in known
 
 
-def test_ranges_are_those_of_the_parameters(registry):
-    for node in read(touchosc.layout(registry)).iter("node"):
-        for address, osc in addresses(node):
-            if address == "/show/seconds":
-                argument = osc.find("arguments/partial")
-                assert (argument.find("scaleMin").text, argument.find("scaleMax").text, argument.find("conversion").text) == ("5", "600", "INTEGER")
-                assert float(node.find("values/value/default").text) == pytest.approx(25 / 595, rel=1e-3)
-                return
-    pytest.fail("there is no fader for the time")
+def test_the_script_only_uses_addresses_that_exist(studio, root):
+    script = written(root, "script")
+    assert all(f"'{address}'" in script for address in (HELLO, ALIVE, ASK))
+    paths = {parameter.path for parameter in studio.parameters}
+    assert {"/show/play", "/layer/1/play", "/layer/1/setlist", "/layer/1/show"} <= paths
+    # What the script shows and hides has to be there, once.
+    names = [written(node, "name") for node in root.iter("node")]
+    wanted = ["offline", "gone", "ask", "for a layer", "for the show"]
+    for kind, first, last in ("target", 0, board.LAYERS), ("favorite", 1, board.FAVORITES), ("setlist", 1, board.SETLISTS):
+        wanted += [f"{kind} {number}" for number in range(first, last + 1)]
+    assert [names.count(name) for name in wanted] == [1] * len(wanted)
+    kinds = re.findall(r"root:notify\('(\w+)', (\d+)\)", "\n".join(written(node, "script") for node in root.iter("node")))
+    assert sorted(f"{kind} {number}" for kind, number in kinds if kind != "show") == sorted(name for name in wanted if name[-1].isdigit())
 
 
-def test_a_small_table_gives_a_small_layout_and_new_parameters_appear():
-    root = read(touchosc.layout([Parameter("/show/next", "trigger", "Next", lambda: None, print), Parameter("/new/<thing>]]>", "float", "A & B ]]>", lambda: 0.5, print)]))
-    pages = list(root.find("children/node/children"))
-    assert [properties(page)["tabLabel"].find("value").text for page in pages] == ["Show", "More"]
-    assert any(address.startswith("/new/<thing>") for node in pages[1].iter("node") for address, _ in addresses(node))
+def test_every_parameter_is_there_or_left_out_for_a_reason(studio, root):
+    sent = {address for node in root.iter("node") for address, osc in addresses(node) if osc.find("send").text == "1"}
+    missing = {parameter.path for parameter in studio.parameters if parameter.path not in sent and not any(f"{parameter.path}/{choice}" in sent for choice in parameter.choices)}
+    assert missing == {parameter.path for parameter in studio.parameters if any(re.fullmatch(pattern, parameter.path) for pattern in LEFT_OUT)}
+    assert all(any(re.fullmatch(pattern, path) for path in missing) for pattern in LEFT_OUT)
 
 
-def test_the_same_table_gives_the_same_file(registry):
-    assert touchosc.layout(registry) == touchosc.layout(registry)
+def test_faders_have_the_range_of_their_parameters_and_show_the_state(studio, root):
+    faders = 0
+    for node in root.iter("node"):
+        if node.get("type") != "FADER" or written(node, "interactive", "1") == "0":
+            continue
+        (address, osc), = addresses(node)
+        parameter, argument = studio.parameters.get(address), osc.find("arguments/partial")
+        assert (float(argument.find("scaleMin").text), float(argument.find("scaleMax").text)) == (parameter.low, parameter.high)
+        assert argument.find("conversion").text == ("INTEGER" if parameter.kind == "int" else "FLOAT")
+        # Hands go back to the middle by themselves. Everything else follows the studio.
+        assert (osc.find("receive").text == "0") == address.startswith("/hand/")
+        assert written(node, "response") == "1", "a touch must not make the light jump"
+        faders += 1
+    assert faders == 5 + 3 + board.LAYERS + board.ZONES
+
+
+def test_what_somebody_calls_things_never_gets_into_the_file(studio, size):
+    """So one file fits every studio, and nobody passes on the names of their shows."""
+    before = touchosc.layout(studio.parameters, phone=size == "phone")
+    studio.plans.change(studio.plans.mapping.with_layer("l1", name="Secret", content=Content("color")))
+    studio.apply({"show_seconds": 77, "show_order": "shuffle"})
+    assert touchosc.layout(studio.parameters, phone=size == "phone") == before
+    assert b"Secret" not in zlib.decompress(before)
+
+
+def test_the_finished_files_are_up_to_date(studio, size):
+    file = Path(__file__).parent.parent / "docs" / "touchosc" / f"Motion-Studio-{size}.tosc"
+    # Compared without the compression, which differs between versions of Python.
+    assert zlib.decompress(file.read_bytes()) == zlib.decompress(touchosc.layout(studio.parameters, phone=size == "phone")), "run python scripts/build_touchosc.py"

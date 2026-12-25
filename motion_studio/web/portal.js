@@ -168,7 +168,9 @@ function show() {
   for (const id of ["back", "next", "like", "hide"]) $(id).disabled = !now.id;
   $("like").setAttribute("aria-pressed", String(Boolean(now.liked)));
   $("blackout").setAttribute("aria-pressed", String(Boolean(status.blackout)));
-  $("black").hidden = !status.blackout;
+  $("fade").setAttribute("aria-pressed", String(Boolean(status.fade)));
+  $("black").hidden = !status.blackout && !status.fade;
+  text("black", status.blackout ? "Blackout" : "Faded out");
   $("left").style.width = now.left === null || now.left === undefined ? "0" : `${now.left / status.show_seconds * 100}%`;
   $("level").style.setProperty("--level", `${Math.round((now.level || 0) * 40) * 2.5}%`);
   const sound = status.audio || {};
@@ -353,6 +355,7 @@ for (const box of all("[data-setting]")) {
 $("next").onclick = () => lights({ action: "next" });
 $("back").onclick = () => lights({ action: "back" });
 $("blackout").onclick = () => change({ blackout: !status.blackout });
+$("fade").onclick = () => change({ fade: !status.fade });
 $("like").onclick = () => judge("like", !status.show.liked);
 $("hide").onclick = () => judge("hide", true);
 $("more").onclick = () => loadVisuals(false);

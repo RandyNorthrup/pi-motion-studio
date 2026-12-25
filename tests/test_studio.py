@@ -25,14 +25,14 @@ def test_nonsense_is_refused_and_changes_nothing(studio, name, value):
 
 
 def test_settings_survive_a_restart(studio):
-    studio.apply({"show_seconds": 45, "live": True, "blackout": True})
+    studio.apply({"show_seconds": 45, "live": True, "blackout": True, "fade": True, "show_change": "cut"})
     studio.remember_visual("abc")
     studio.save()
     studio.choose_input("plughw:CARD=C920,DEV=0")
     studio.choose_speaker("off")
     after = Studio()
     assert (after.show_seconds, after.live, after.show_key, after.input, after.speaker) == (45, True, "abc", "plughw:CARD=C920,DEV=0", "off")
-    assert not after.blackout, "nobody wants to look for the picture after a restart"
+    assert after.show_change == "cut" and not after.blackout and not after.fade, "nobody wants to look for the picture after a restart"
     assert after.identity == studio.identity and len(after.identity) == 16
 
 

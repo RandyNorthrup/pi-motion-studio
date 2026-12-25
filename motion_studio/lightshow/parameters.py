@@ -9,20 +9,24 @@ from dataclasses import replace
 import math
 import threading
 
-from .mapping import BLENDS
+from .board import FAVORITES, LAYERS, SCENES, SETLISTS, ZONES
+from .mapping import BLENDS, CHANGES, Content
 
-LAYERS, ZONES, SLOTS = 8, 16, 12
 KINDS = "float", "int", "bool", "choice", "trigger"
 
 
 class Parameter:
-    """One control. ``get`` returns its value and ``set`` takes a checked one. ``label`` may be a function, because names change."""
+    """One control. ``get`` returns its value and ``set`` takes a checked one. ``label`` may be a function, because names change.
 
-    def __init__(self, path, kind, label, get, set, low=0.0, high=1.0, choices=()):  # noqa: A002
+    ``unit`` follows the value in what people read. ``named`` is False where the names of so many controls would only fill the network.
+    """
+
+    def __init__(self, path, kind, label, get, set, low=0.0, high=1.0, choices=(), unit="", named=True):  # noqa: A002
         if kind not in KINDS:
             raise ValueError(f"unknown kind {kind}")
         self.path, self.kind, self._label, self.get, self.set = path, kind, label, get, set
-        self.low, self.high, self.choices = low, high, tuple(choices)
+        self.low, self.high, self.choices, self.named = low, high, tuple(choices), named
+        self.unit = unit
 
     @property
     def label(self):
@@ -90,7 +94,7 @@ class Registry:
 
 def controls(studio):
     """The table of a studio."""
-    table, plans = Registry(), studio.plans
+    table, plans, board = Registry(), studio.plans, studio.board
 
     def add(path, kind, label, get, set, *more, **others):  # noqa: A002
         table.add(Parameter(path, kind, label, get, set, *more, **others))
@@ -113,13 +117,18 @@ def controls(studio):
     # The show
     add("/show/next", "trigger", "Next", lambda: None, wish("next"))
     add("/show/back", "trigger", "Back", lambda: None, wish("back"))
+    add("/show/random", "trigger", "Random", lambda: None, wish("random"))
     setting("/show/blackout", "bool", "Blackout", "blackout")
+    setting("/show/fade", "bool", "Fade out", "fade")
     setting("/show/brightness", "float", "Brightness", "brightness", scale=100)
     setting("/show/live", "bool", "Live", "live")
     setting("/show/sequence", "choice", "Sequence", "show_order", choices=("one", "loop", "shuffle"))
     setting("/show/pool", "choice", "Play from", "show_pool", choices=("all", "best", "liked"))
-    setting("/show/seconds", "int", "Change every", "show_seconds", 5, 600)
-    setting("/show/sensitivity", "int", "Sensitivity", "show_sensitivity", 25, 400)
+    setting("/show/seconds", "int", "Change every", "show_seconds", 5, 600, unit=" s")
+    setting("/show/change", "choice", "Transition", "show_change", choices=CHANGES)
+    setting("/show/sensitivity", "int", "Sensitivity", "show_sensitivity", 25, 400, unit="%")
+    add("/show/liked", "bool", "Favorite", lambda: bool(board.show_is_on and studio.show.get("liked")), board.like)
+    add("/show/play", "int", "Favorite to show", lambda: board.place(studio.show.get("id")) if board.show_is_on else 0, lambda number: show_favorite(studio, number), 0, FAVORITES)
     press("/show/favorite", "Favorite", lambda: studio.desk_wishes.append("like"))
     press("/show/splash", "Splash", lambda: studio.desk_wishes.append("splash"))
     for name, label in {"push_x": "Push sideways", "push_y": "Push up and down", "turn": "Turn", "zoom": "Zoom", "swirl": "Swirl"}.items():
@@ -129,9 +138,9 @@ def controls(studio):
     add("/mapping/on", "bool", "Mapping", lambda: plans.on, plans.switch)
     press("/mapping/undo", "Undo", plans.undo)
     press("/mapping/redo", "Redo", lambda: plans.undo(back=False))
-    for number in range(SLOTS):
+    for number in range(SCENES):
         def name(number=number):
-            names = sorted(plans.saved, key=str.lower)
+            names = board.scenes()
             return names[number] if number < len(names) else ""
 
         press(f"/mapping/load/{number + 1}", lambda name=name: name() or "Empty", lambda name=name: name() in plans.saved and plans.load(name()))
@@ -161,15 +170,68 @@ def controls(studio):
         part("layers", "float", number, "opacity", "", "opacity")
         part("layers", "bool", number, "on", "on", "on")
         part("layers", "choice", number, "blend", "blend", "blend", choices=BLENDS)
+        press(f"/layer/{number + 1}/blend/next", "Next blend", lambda number=number: next_blend(table, f"/layer/{number + 1}/blend"))
         for what in "next", "back":
             press(f"/layer/{number + 1}/{what}", what.title(), lambda layer=layer, what=what: studio.layer_wishes.append((layer(), what)))
         add(f"/layer/{number + 1}/entry", "int", "Entry of the setlist", lambda layer=layer: entry_of(studio, layer()),
             lambda value, layer=layer: studio.layer_wishes.append((layer(), value - 1)), 1, 200)
+        add(f"/layer/{number + 1}/pause", "bool", "Pause the setlist", lambda number=number: paused(board, number),
+            lambda value, layer=layer: studio.layer_wishes.append((layer(), "pause" if value else "go on")))
+        # What a layer shows, chosen from the lists that a control surface has.
+        add(f"/layer/{number + 1}/play", "int", "Favorite to show", lambda number=number: board.place(board.plays(board.layer(number))) if board.layer(number) else None,
+            lambda value, number=number: board.put_favorite(number, value), 0, FAVORITES)
+        add(f"/layer/{number + 1}/setlist", "int", "Setlist to play", lambda number=number: setlist_of(board, number),
+            lambda value, number=number: board.put_setlist(number, value), 0, SETLISTS)
+        press(f"/layer/{number + 1}/show", "Play the show", lambda number=number: board.put(number, Content("show")))
     for number in range(ZONES):
         part("zones", "float", number, "opacity", "", "opacity")
         part("zones", "bool", number, "on", "on", "on")
         part("zones", "float", number, "soft", "soft edge", "soft")
+        for other in range(LAYERS):
+            add(f"/zone/{number + 1}/layer/{other + 1}", "bool", "", lambda number=number, other=other: shows(plans, number, other),
+                lambda value, number=number, other=other: let_show(plans, number, other, value), named=False)
     return table
+
+
+def show_favorite(studio, number):
+    """Let the show go on with a favorite."""
+    favorites = studio.board.favorites
+    if 0 < number <= len(favorites):
+        studio.show_wish = favorites[number - 1][0]
+
+
+def next_blend(table, path):
+    blend = table.get(path)
+    if blend.get() is not None:
+        blend.set(BLENDS[(BLENDS.index(blend.get()) + 1) % len(BLENDS)])
+
+
+def paused(board, number):
+    """Whether somebody has stopped the setlist of a layer. None if it plays none."""
+    layer = board.layer(number)
+    return bool(board.report(layer).get("paused")) if layer and layer.content.kind == "setlist" else None
+
+
+def setlist_of(board, number):
+    """Which setlist a layer plays, beginning with 1. 0: none. None if there is no such layer."""
+    layer, names = board.layer(number), board.setlists()
+    if layer is None:
+        return None
+    return names.index(layer.content.key) + 1 if layer.content.kind == "setlist" and layer.content.key in names else 0
+
+
+def shows(plans, zone, layer):
+    """Whether a zone shows a layer, both by their places. None if one of them is not there."""
+    mapping = plans.mapping
+    return mapping.layers[layer].id in mapping.zones[zone].layers if zone < len(mapping.zones) and layer < len(mapping.layers) else None
+
+
+def let_show(plans, zone, layer, on):
+    with plans.lock:
+        mapping = plans.mapping
+        if shows(plans, zone, layer) not in (None, on):
+            there, one = mapping.zones[zone], mapping.layers[layer].id
+            plans.change(mapping.with_zone(there.id, layers=(*there.layers, one) if on else tuple(number for number in there.layers if number != one)))
 
 
 def entry_of(studio, number):
