@@ -35,7 +35,7 @@ MAX_QUADS = 16000        # in one frame; 16-bit indices allow 16384 quads
 UNITS = 8                # images that a shader can use at once, as t0 to t7
 
 _QUAD = struct.Struct("<" + "4f4B" * 4)
-_WHITE = (255, 255, 255)
+_WHITE, _BLACK = (255, 255, 255), (0, 0, 0, 255)
 _QUADS, _FULL, _GRID = range(3)  # kinds of commands
 
 _SPRITE_VS = """
@@ -415,7 +415,7 @@ class Renderer:
         for target, clear, commands in passes:
             if target is not None:
                 self._target(target)
-                self._clear(clear)
+                self._clear(_BLACK if clear is None and self._covered(commands) else clear)
                 self._run(commands)
         self._target(None)
         for target, clear, commands in passes:
@@ -423,6 +423,14 @@ class Renderer:
                 self._clear(clear)
                 self._run(commands)
                 self._shown += commands
+
+    @staticmethod
+    def _covered(commands):
+        """Whether the first command draws over the whole image. A chip that works in tiles fetches the old one for nothing then, unless it is cleared."""
+        if not commands or commands[0][0] not in (_GRID, _FULL):
+            return False
+        kind, _, _, blend, *_, uniforms = commands[0]
+        return kind == _GRID or not blend and uniforms["u_rows"] == (0.0, 1.0)
 
     def _clear(self, color):
         if color is not None:
