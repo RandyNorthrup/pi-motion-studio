@@ -19,7 +19,7 @@ from motion_studio.lightshow.compose import Compositor
 from motion_studio.lightshow.mapping import MOST_LAYERS, Content, Entry, Layer, Mapping, Mistake, Plans, Setlist, Zone, edited
 from motion_studio.lightshow.parameters import Parameter, Registry
 from motion_studio.lightshow.setlist import Metronome, Runner, Step
-from motion_studio.lightshow.stage import FRAME, LEVELS, Costs, Measured, Stage
+from motion_studio.lightshow.stage import FRAME, SIZES, Costs, Measured, Stage
 
 
 # -- geometry -----------------------------------------------------------------------------------
@@ -540,7 +540,7 @@ def test_the_show_as_a_layer_and_alone_again(play):
     assert play.run(5, until=lambda: lights.picture.id != number)
     play.plans.switch(False)
     play.run(0.1)
-    assert not play.stage.streams and lights.now.canvas.size == LEVELS[lights.now.level] and play.seen().max() > 30
+    assert not play.stage.streams and lights.now.canvas.size == SIZES[lights.now.level] and play.seen().max() > 30
 
 
 def test_a_setlist_on_a_layer(play):
@@ -602,14 +602,14 @@ class Fake:
 
     moving = calm = True
 
-    def __init__(self, cpu, gpu, level=1, kind=0):
-        self.real, self.level, self.turns, self.phase, self.costs = (cpu, gpu), level, 1, 0, Costs()
+    def __init__(self, cpu, gpu, level=1, kind=0, other=0):
+        self.real, self.level, self.turns, self.phase, self.costs = (cpu, gpu, other), level, 1, 0, Costs()
         self.player = SimpleNamespace(now=SimpleNamespace(level=kind))
 
     def cost(self, level=None, turns=None):
         level, turns = self.level if level is None else level, turns or self.turns
-        share = LEVELS[level][0] * LEVELS[level][1] / (LEVELS[0][0] * LEVELS[0][1])
-        return self.real[0] / turns, self.real[1] * share / turns
+        share = SIZES[level][0] * SIZES[level][1] / (SIZES[0][0] * SIZES[0][1])
+        return self.real[0] / turns, self.real[1] * share / turns, self.real[2] / turns
 
 
 def balance(studio, streams, seconds=60, frame=None):
@@ -634,6 +634,9 @@ def test_a_smaller_picture_does_not_help_the_processor(studio):
     streams = [Fake(10, 3), Fake(9, 3)]
     stage = balance(studio, streams)
     assert stage.load <= 0.97 and {stream.level for stream in streams} <= {0, 1} and any(stream.turns == 2 for stream in streams)
+    streams = [Fake(2, 3, other=11), Fake(3, 3, other=9)]
+    stage = balance(studio, streams)
+    assert stage.load <= 0.97 and streams[0].turns == 2 and streams[1].turns == 1, "nor another core"
 
 
 def test_layers_grow_when_there_is_room(studio):
@@ -668,18 +671,18 @@ def test_one_layer_too_many_is_refused_with_a_reason(studio):
     studio.plans.switch(True)
     more = Mapping((*mapping.layers, Layer("new", content=Content("visual", "k"))), (Zone("z", layers=("l0", "l1", "l2", "new")),))
     assert stage.refusal(more) == "", "nobody has measured anything yet, so nobody can know"
-    stage.measured.typical.append((9, 6))
+    stage.measured.typical.append((9, 6, 0))
     assert "one layer too many" in stage.refusal(more) and " 78 %" in stage.refusal(more)
     assert stage.refusal(mapping) == "" and stage.refusal(more.with_layer("new", content=Content("color"))) == ""
     assert stage.refusal(more.with_layer("new", on=False)) == ""
 
 
 def test_costs_of_other_sizes_follow_from_one():
-    costs = Costs((3.0, 4.0))
-    assert costs.at(len(LEVELS) - 1) == pytest.approx((3.0, 4.0)) and costs.at(0)[1] > 20
+    costs = Costs((3.0, 4.0, 1.0))
+    assert costs.at(len(SIZES) - 1) == pytest.approx((3.0, 4.0, 1.0)) and 12 < costs.at(0)[1] < 18
     for gpu in 10, 12, 50:
-        costs.note(1, 2.0, gpu)
-    assert costs.at(1) == pytest.approx((2.0, 12)) and costs.at(2)[1] < 11 < 13 < costs.at(0)[1]
+        costs.note(1, 2.0, gpu, 5.0)
+    assert costs.at(1) == pytest.approx((2.0, 12, 5.0)) and costs.at(2)[1] < 11 < 13 < costs.at(0)[1]
     measured = Measured()
     assert measured.usual() is None and measured.of(5) is measured.of(5)
 
@@ -689,7 +692,7 @@ def test_layers_are_measured_while_they_play(play):
     play.plans.change(Mapping((Layer("a", content=Content("visual", a)), Layer("b", content=Content("visual", b))), (Zone("z", layers=("a", "b")),)))
     assert play.run(30, until=lambda: play.stage.measured.usual())
     report = play.studio.stage_report["layers"]["a"]
-    assert play.run(10, until=lambda: play.studio.stage_report["layers"]["a"]["gpu"] > 0) and report["size"] in LEVELS and play.stage.output.count(0)
+    assert play.run(10, until=lambda: play.studio.stage_report["layers"]["a"]["gpu"] > 0) and report["size"] in SIZES and play.stage.output.count(0)
 
 
 # -- parameters ----------------------------------------------------------------------------------------------------------

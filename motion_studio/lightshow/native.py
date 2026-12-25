@@ -4,6 +4,7 @@ Raspberry Pi OS brings the compiler. The result stays in the cache folder of the
 user under a name that depends on the source, so an update builds it again.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import ctypes as C
 import functools
@@ -15,6 +16,7 @@ import platform
 import shutil
 import subprocess
 import sys
+from time import perf_counter
 
 import numpy as np
 
@@ -24,6 +26,7 @@ SOURCE = Path(__file__).with_name("engine.c")
 CACHE = Path.home() / ".cache" / "motion_studio"
 WINDOW = 1024                       # moments that ``hear`` wants
 MOST_DRAWS = 4096
+QUAD = 80                           # bytes: four corners with x, y, u, v and a color
 
 
 class EngineError(RuntimeError):
@@ -83,8 +86,26 @@ def build():
     raise EngineError(f"cannot build the light show engine: {done.stderr.strip()[-500:]}")
 
 
-class Engine:
-    """The functions of engine.c. There is one show per process."""
+class Sheet:
+    """What the engine has computed for a frame: ``grid``, ``draws`` and ``look``, and with ``room`` also the quads."""
+
+    def __init__(self, columns, rows, room=0):
+        self.columns, self.rows = columns, rows
+        self.grid = np.zeros(((columns + 1) * (rows + 1), 4), np.float32)
+        self.draws, self.look = (Draw * MOST_DRAWS)(), Look()
+        self.quads, self.time = np.empty((room, QUAD), np.uint8), 0.0
+
+    def lay(self, address, room):
+        """Copy the quads to where the graphics chip gets them from. There may be less room than when they were computed."""
+        used = min(self.look.quads, room)
+        C.memmove(address, self.quads.ctypes.data, used * QUAD)
+        if used < self.look.quads:
+            for draw in self.draws[:self.look.draws]:
+                draw.count = max(0, min(draw.count, room - draw.first))
+
+
+class Engine(Sheet):
+    """The functions of engine.c, and the last frame that did not get a sheet of its own. There is one show per process."""
 
     def __init__(self):
         try:
@@ -104,15 +125,21 @@ class Engine:
         self.library = library
         self.names = tuple((library.names() + library.hidden_names()).decode().split())
         self.operations = tuple(library.operations().decode().split())
-        self.columns, self.rows = library.columns(), library.rows()
-        self.grid = np.zeros(((self.columns + 1) * (self.rows + 1), 4), np.float32)
-        self.draws, self.look = (Draw * MOST_DRAWS)(), Look()
+        super().__init__(library.columns(), library.rows())
+        self._helper, self._ahead = ThreadPoolExecutor(1, "visuals"), []
+
+    def _alone(self):
+        """All presets share the sound and some memory. So nothing else may happen while one is computed in the background."""
+        while self._ahead:
+            self._ahead.pop().exception()       # whoever wanted that frame finds out what is wrong
 
     def start(self, seed=1):
+        self._alone()
         self.library.start(seed)
 
     def open(self, data):
         """A running preset from the bytes that ``translate`` made."""
+        self._alone()
         return Running(self.library, data)
 
     def loudness(self, sound):
@@ -124,6 +151,7 @@ class Engine:
 
         ``gain`` brings the sound of this room to a range of about -128 to 128, ``extra`` makes the show react more.
         """
+        self._alone()
         self.library.hear(self._checked(sound), gain, extra, fps)
 
     @staticmethod
@@ -134,11 +162,26 @@ class Engine:
 
     def frame(self, preset, time, fps, progress, quads, room, area_limit=1e9):
         """Compute a frame. ``quads`` is the address of ``room`` quads of 80 bytes. The result is in grid, draws and look."""
-        done = self.library.frame(preset.handle, time, fps, progress, self.grid.ctypes.data, quads, room, C.addressof(self.draws),
-                                  MOST_DRAWS, area_limit, C.addressof(self.look))
+        self._alone()
+        return self._frame(self, preset, time, fps, progress, quads, room, area_limit)
+
+    def _frame(self, sheet, preset, time, fps, progress, quads, room, area_limit):
+        done = self.library.frame(preset.handle, time, fps, progress, sheet.grid.ctypes.data, quads, room, C.addressof(sheet.draws),
+                                  MOST_DRAWS, area_limit, C.addressof(sheet.look))
         if not done:
             raise EngineError("the show has not been started")
-        return self.look
+        sheet.time = time
+        return sheet.look
+
+    def ahead(self, sheet, preset, time, fps, progress, room, area_limit=1e9):
+        """Compute a frame on a ``sheet`` while this thread does something else. The ``result`` of what this returns is how many seconds it took."""
+        def work():
+            began = perf_counter()
+            self._frame(sheet, preset, time, fps, progress, sheet.quads.ctypes.data, min(room, len(sheet.quads)), area_limit)
+            return perf_counter() - began
+
+        self._ahead.append(self._helper.submit(work))
+        return self._ahead[-1]
 
 
 class Running:

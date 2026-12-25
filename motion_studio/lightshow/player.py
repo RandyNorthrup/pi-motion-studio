@@ -16,20 +16,20 @@ import numpy as np
 
 from ..engine.gl import GLError
 from ..engine.render import Texture
-from .canvas import MOST_AREA, Canvas, Effects, Melt, prepare
+from .canvas import MOST_AREA, MOST_QUADS, Canvas, Effects, Melt, prepare
 from .eel import EelError
 from .library import Library
-from .native import EngineError, engine
+from .native import EngineError, Sheet, engine
 from .steer import Steer
 
 log = logging.getLogger(__name__)
 
 SHORT, HURRY = 2.5, 0.6     # seconds from one visual to the next, if somebody has asked for it, and if one more is waiting
 DARK, PATIENCE, REST = 10, 3, 20  # the light of 255 that counts as none, how often it is seen until help comes, and seconds until the next help
-SIZES = (1024, 576), (768, 432), (640, 360), (512, 288)  # of the picture. The smaller ones are for what the graphics chip cannot draw in time.
-SMALL = (384, 216)          # one more for a layer among others
+SIZES = (1024, 576), (768, 432), (640, 360), (512, 288), (384, 216)  # of the picture. The smaller ones are for what the graphics chip cannot draw in time.
 COSTS = 100, 240, 420       # calculations for a point of the picture, up to which the first sizes are tried
 FIXED = 0.16                # share of the time for the largest picture that does not depend on its size. Measured with 150 visuals on a Pi 3.
+HARD, OFTEN = 0.004, 3      # seconds that the engine may take for a frame, and after how many longer ones another core computes them
 UNREADABLE = "The collection of visuals cannot be read. Copy it to the studio again and restart."
 
 
@@ -81,17 +81,31 @@ class Act:
         self.picture, self.running, self.level = picture, running, level
         self.canvas = Canvas(ren, size or SIZES[level], effects)
         self.age, self.frames = 0.0, 0
+        self._hard, self._sheet, self._next = 0, None, None     # how many frames were hard to compute, and the next one if another core works on it
+
+    @property
+    def ahead(self):
+        """Whether another core computes the frames. They then follow the music one frame later."""
+        return self._sheet is not None
 
     def draw(self, engine, time, fps, progress, steer, sharing=1):
         """Make the next frame. Returns how many seconds the engine took."""
         address, room = self.canvas.lend(sharing)
-        started = perf_counter()
-        engine.frame(self.running, time, fps, progress, address, room, MOST_AREA)
-        took = perf_counter() - started
+        if self._next is None:
+            sheet, started = engine, perf_counter()
+            engine.frame(self.running, time, fps, progress, address, room, MOST_AREA)
+            took = perf_counter() - started
+        else:
+            sheet, took, self._next = self._sheet, self._next.result(), None
+            sheet.lay(address, room)
         if steer is not None:
-            steer.bend(engine.grid, 1 / fps)
-        self.canvas.draw(engine, time, age=self.age, fps=fps, frame=self.frames, progress=progress)
+            steer.bend(sheet.grid, 1 / fps)
+        self.canvas.draw(sheet, sheet.time, age=self.age, fps=fps, frame=self.frames, progress=progress)
         self.frames += 1
+        self._hard += took > HARD
+        if self._hard >= OFTEN:
+            self._sheet = self._sheet or Sheet(engine.columns, engine.rows, MOST_QUADS)
+            self._next = engine.ahead(self._sheet, self.running, time + 1 / fps, fps, progress, room, MOST_AREA)
         return took
 
 
@@ -111,6 +125,7 @@ class Player:
         self._mixed, self._peek = None, None
         self._looked, self._dark, self._helped, self._help = 0, 0, -1e9, None
         self._engine_took = 0.0
+        self.computed = 0.0                             # seconds that another core has worked on the last frame
         self.size = None                                # of all pictures, if somebody else decides it
 
     @property
@@ -214,7 +229,10 @@ class Player:
             else:
                 self._turn -= 1
         house = self.house
-        self._engine_took += act.draw(house.engine, house.time, house.fps * max(0.2, share) / self.turns, min(1.0, act.age / self.seconds), steer, sharing)
+        self.computed = act.draw(house.engine, house.time, house.fps * max(0.2, share) / self.turns, min(1.0, act.age / self.seconds), steer, sharing)
+        self._engine_took += self.computed
+        if not act.ahead:
+            self.computed = 0.0
 
     def _mix(self):
         """Draw what leads from the old picture to the new one."""

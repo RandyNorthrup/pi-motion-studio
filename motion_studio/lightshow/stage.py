@@ -15,13 +15,12 @@ from time import monotonic, perf_counter
 from ..engine.render import Texture
 from . import media
 from .compose import Compositor
-from .player import SIZES, SMALL, scaled
+from .player import SIZES, scaled
 from .setlist import Metronome, SetPlayer
 
 log = logging.getLogger(__name__)
 
 FRAME = 1000 / 60               # milliseconds
-LEVELS = (*SIZES, SMALL)
 SLOWEST = 1000 / 24            # of all displays
 FULL, ROOMY, AIM = 0.97, 0.70, 0.88  # of a frame: from where layers have to shrink, below which they may grow, and the most that may lead to
 SAMPLES, SOON, SELDOM = 5, 9, 150  # measurements that count, and frames between two of them, at first and later
@@ -37,22 +36,22 @@ def busy(mapping):
 
 
 class Costs:
-    """What one frame of a layer takes, in milliseconds of the processor and of the graphics chip, for each size."""
+    """What one frame of a layer takes, for each size: milliseconds of the processor, of the graphics chip, and of the core that computes hard visuals."""
 
-    def __init__(self, guess=(0.0, 0.0)):
+    def __init__(self, guess=(0.0, 0.0, 0.0)):
         self.samples, self.guess = {}, guess    # what others have cost at the smallest size, until this one has been measured
 
-    def note(self, level, cpu, gpu):
-        self.samples.setdefault(level, deque(maxlen=SAMPLES)).append((cpu, gpu))
+    def note(self, level, cpu, gpu, other=0.0):
+        self.samples.setdefault(level, deque(maxlen=SAMPLES)).append((cpu, gpu, other))
 
     def count(self, level):
         return len(self.samples.get(level, ()))
 
     def at(self, level):
-        """(processor, graphics chip). For a size that has not been measured, what another one says about it."""
-        known = min(self.samples, key=lambda other: abs(other - level), default=len(LEVELS) - 1)
-        cpu, gpu = (statistics.median(values) for values in zip(*self.samples.get(known, (self.guess,)), strict=True))
-        return cpu, scaled(gpu, LEVELS[level], LEVELS[known])
+        """(processor, graphics chip, other core). For a size that has not been measured, what another one says about it."""
+        known = min(self.samples, key=lambda other: abs(other - level), default=len(SIZES) - 1)
+        cpu, gpu, other = (statistics.median(values) for values in zip(*self.samples.get(known, (self.guess,)), strict=True))
+        return cpu, scaled(gpu, SIZES[level], SIZES[known]), other
 
 
 class Measured:
@@ -63,14 +62,14 @@ class Measured:
 
     def of(self, number):
         """The costs of a visual, from the last time if it has been on before."""
-        costs = self.known.pop(number, None) or Costs(self.usual() or (0.0, 0.0))
+        costs = self.known.pop(number, None) or Costs(self.usual() or (0.0, 0.0, 0.0))
         self.known[number] = costs
         while len(self.known) > 500:
             self.known.popitem(last=False)
         return costs
 
     def learn(self, costs):
-        self.typical.append(costs.at(len(LEVELS) - 1))
+        self.typical.append(costs.at(len(SIZES) - 1))
 
     def usual(self):
         """What a visual costs at the smallest size. None as long as nothing has been measured."""
@@ -127,12 +126,12 @@ class Moving:
         if picture is not None and picture.id != self._of:
             self._of, self.costs = picture.id, self.measured.of(picture.id)
             if self.level is None:
-                self.level = 1 if self.player.now.level == 0 else min(len(LEVELS) - 1, self.player.now.level + 1)
+                self.level = 1 if self.player.now.level == 0 else min(len(SIZES) - 1, self.player.now.level + 1)
         return there
 
     def resize(self):
         """Give the visuals the size of the present level."""
-        size = LEVELS[self.level or 0]
+        size = SIZES[self.level or 0]
         self.player.size = size
         for act in (self.player.now, self.player.old):
             if act is not None:
@@ -154,16 +153,14 @@ class Moving:
         return self.player.image()
 
     def cost(self, level=None, turns=None):
-        """The part of a frame that it takes, in milliseconds of both."""
-        cpu, gpu = self.costs.at(self.level or 0 if level is None else level)
-        turns = turns or self.turns
-        return cpu / turns, gpu / turns
+        """What it takes in a frame, see ``Costs.at``."""
+        return tuple(value / (turns or self.turns) for value in self.costs.at(self.level or 0 if level is None else level))
 
     def report(self):
         player = self.player
         mine = player.report() if isinstance(player, SetPlayer) else {"visual": player.picture.name if player.picture else "", "id": player.picture.id if player.picture else None}
-        cpu, gpu = self.costs.at(self.level or 0)
-        return {**mine, "cpu": round(cpu, 1), "gpu": round(gpu, 1), "size": LEVELS[self.level or 0], "turns": self.turns}
+        cpu, gpu, other = self.costs.at(self.level or 0)
+        return {**mine, "cpu": round(cpu + other, 1), "gpu": round(gpu, 1), "size": SIZES[self.level or 0], "turns": self.turns}
 
     def close(self):
         pass
@@ -307,24 +304,24 @@ class Stage:
         hand = self._show if self._show in due else due[0] if due else None
         probe = self._probe(due)
         for place, stream in enumerate(due):
-            if stream.player.size != LEVELS[stream.level]:
+            if stream.player.size != SIZES[stream.level]:
                 stream.resize()
             if stream is probe:
                 self.ren.finish()
                 began = self.timer()
             stream.draw(self.lights.steer if stream is hand else None, len(due) - place)
             if stream is probe:
-                self._note(stream.costs, stream.level, began)
+                self._note(stream.costs, stream.level, began, stream.player.computed)
                 if stream.costs.count(stream.level) == 3:
                     self.measured.learn(stream.costs)
 
-    def _note(self, costs, level, began):
-        """Wait for the graphics chip, and write down what the work since ``began`` has taken."""
+    def _note(self, costs, level, began, computed=0.0):
+        """Wait for the graphics chip, and write down what the work since ``began`` has taken. Another core has ``computed`` for so many seconds."""
         recorded = self.timer()
         self.ren.flush()
         sent = self.timer()
         self.ren.finish()
-        costs.note(level, (sent - began) * 1000, (self.timer() - recorded) * 1000)
+        costs.note(level, (sent - began) * 1000, (self.timer() - recorded) * 1000, computed * 1000)
 
     def _probe(self, due):
         """The stream that is measured in this frame, if any. Measuring costs a little, so it is rare."""
@@ -369,14 +366,13 @@ class Stage:
 
     # -- the load -------------------------------------------------------------------------------------
     def _sum(self, costs):
-        """The part of a frame that is taken, from all costs in milliseconds."""
-        fixed = self.output.at(0)
-        cpu, gpu = (sum(values) + extra for values, extra in zip(zip(*costs, strict=True) if costs else ((), ()), fixed, strict=True))
-        return max(cpu, gpu) / self.pace, cpu > gpu
+        """The part of a frame that is taken, from all costs in milliseconds, and what is busy for so long: see ``Costs.at``."""
+        sums = [sum(values) for values in zip(self.output.at(0), *costs, strict=True)]
+        return max(sums) / self.pace, sums.index(max(sums))
 
     def _tune(self, now):
         """Keep every frame in time: shrink layers, let them take turns, and take it back when there is room."""
-        load, processor = self._sum([stream.cost() for stream in self.active])
+        load, scarce = self._sum([stream.cost() for stream in self.active])
         measured = all(stream.costs.count(stream.level) >= 3 for stream in self.running if stream.calm)
         # Some displays show fewer frames than others. Then frames are late although there is little to do.
         if self._usual < self.pace * 0.96 or measured and load < ROOMY and self._usual > self.pace * 1.06:
@@ -393,19 +389,19 @@ class Stage:
             return
         self._tuned = now
         if self.load > FULL:
-            self.crowded = not self._shrink(processor)
+            self.crowded = not self._shrink(scarce)
         else:
             self.crowded = False
             if now - self._steady > STEADY and now > self._slow_until:
                 self._grow()
 
-    def _shrink(self, processor):
+    def _shrink(self, scarce):
         """Make one layer cheaper. Returns whether there was something left to do."""
         def most(streams):
-            return max(streams, key=lambda stream: stream.cost()[0 if processor else 1], default=None)
+            return max(streams, key=lambda stream: stream.cost()[scarce], default=None)
 
         # A smaller picture only helps the graphics chip.
-        smaller = None if processor else most([stream for stream in self.active if stream.level < len(LEVELS) - 1])
+        smaller = None if scarce != 1 else most([stream for stream in self.active if stream.level < len(SIZES) - 1])
         if smaller is not None:
             smaller.level += 1
             return True
@@ -441,8 +437,8 @@ class Stage:
         usual = self.measured.usual()
         if not more or usual is None or not self.active:
             return ""
-        least = [stream.cost(len(LEVELS) - 1, 2) for stream in self.active]
-        before, after = self._sum(least)[0], self._sum([*least, *[(usual[0] / 2, usual[1] / 2)] * len(more)])[0]
+        least = [stream.cost(len(SIZES) - 1, 2) for stream in self.active]
+        before, after = self._sum(least)[0], self._sum([*least, *[tuple(value / 2 for value in usual)] * len(more)])[0]
         if after <= FULL:
             return ""
         return (f"This is one layer too many. The visuals that are on need {before * 100:.0f} % of the time for a frame, even at their smallest size, "
