@@ -126,7 +126,9 @@ def test_text_can_be_limited_and_aligned(gfx):
     gfx.text("", 0, 0)
 
 
-def test_unused_images_leave_graphics_memory(gfx):
+def test_unused_images_leave_graphics_memory(gfx, request):
+    request.addfinalizer(gc.enable)
+    gc.disable()  # it runs too seldom to rely on: many visuals would fill the memory until then
     tex = Texture.from_array(gfx.ren, np.zeros((8, 8, 3), np.uint8))
     name = tex.name
     target = gfx.ren.target(64, 64)
@@ -134,7 +136,6 @@ def test_unused_images_leave_graphics_memory(gfx):
     gfx.ren.backdrop(tex)
     gfx.ren.present()
     del tex, target
-    gc.collect()
     assert name in gfx.ren._dead
     gfx.ren.collect()
     assert not gfx.ren._dead and not gfx.ren._dead_targets
