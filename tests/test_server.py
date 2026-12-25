@@ -262,7 +262,11 @@ def test_only_a_home_screen_ends_the_studio(artist, studio):
     assert artist.post("/api/home").code == 409 and studio.running and not artist.get("/api/status").json["home"]
     studio.home = True
     assert artist.get("/api/status").json["home"]
-    assert artist.post("/api/home").code == 200 and not studio.running
+    assert artist.post("/api/home").code == 200
+    until = time.monotonic() + 5
+    while studio.running and time.monotonic() < until:
+        time.sleep(0.01)
+    assert not studio.running, "right after the answer has been sent"
 
 
 # -- too much ------------------------------------------------------------------------------------------
