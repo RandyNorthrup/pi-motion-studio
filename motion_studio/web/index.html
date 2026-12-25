@@ -7,6 +7,8 @@
 <title>Motion Studio</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/portal.css">
+<link rel="stylesheet" href="/mapping.css">
+<link rel="stylesheet" href="/sync.css">
 </head>
 <body data-tab="show">
 
@@ -24,7 +26,7 @@
   <header class="top">
     <h1>Motion Studio</h1>
     <nav id="tabs" aria-label="Sections">
-      <button data-tab="show">Show</button><button data-tab="library">Library</button><button data-tab="system">System</button>
+      <button data-tab="show">Show</button><button data-tab="library">Library</button><button data-tab="mapping">Mapping</button><button data-tab="system">System</button>
     </nav>
     <div id="live" class="choice" role="group" aria-label="Projection">
       <button data-live="false">Setup</button><button data-live="true">Live</button>
@@ -51,6 +53,14 @@
         <div class="line"><h3>Audio in</h3><span id="ear"></span></div>
         <div class="meter" aria-hidden="true"><i id="level"></i></div>
         <label class="fader">Sensitivity <output></output><input type="range" min="25" max="400" step="25" data-setting="show_sensitivity" data-unit=" %"></label>
+      </div>
+
+      <div id="sync" class="panel stack" hidden>
+        <div class="line"><h3>Beat</h3><span id="beat-from"></span></div>
+        <div class="beat"><b id="tempo"></b><div id="beats" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>
+        <p id="track" hidden></p>
+        <div class="taps"><button id="tap">Tap</button><button id="downbeat">Beat 1 now</button></div>
+        <div class="nudge"><button data-nudge="-10">Later</button><span id="offset"></span><button data-nudge="10">Earlier</button></div>
       </div>
 
       <div class="panel stack">
@@ -81,6 +91,31 @@
       <button id="more" hidden>Show more</button>
     </section>
 
+    <section data-page="mapping" class="mapping">
+      <div class="map-bar">
+        <div id="map-on" class="choice" role="group" aria-label="Mapping"><button data-on="false">Whole</button><button data-on="true">Zones</button></div>
+        <button id="map-undo">Undo</button><button id="map-redo">Redo</button>
+        <button id="map-saved">Save or load</button><button id="map-find">Find shapes</button>
+        <div class="map-load"><span>Load</span><div class="meter" aria-hidden="true"><i id="map-load"></i></div><b id="map-percent"></b></div>
+      </div>
+      <p id="map-off" class="problem" hidden>The projection shows one visual on the whole surface. Press Zones to use this mapping.</p>
+      <p id="map-crowded" class="problem" role="status" hidden>These layers are more than the Raspberry Pi can move in time. They are already as small as they can be. Turn one off, or let it show a picture or a color.</p>
+      <div class="map-stage">
+        <svg id="map-canvas" tabindex="0" role="application" aria-label="Zones on the projection. Arrow keys move the chosen zone or corner."></svg>
+        <div class="map-tools">
+          <button data-add-zone="rectangle" aria-label="Add a rectangle">+ Rectangle</button><button data-add-zone="ellipse" aria-label="Add an ellipse">+ Ellipse</button><button data-add-zone="polygon" aria-label="Add a polygon">+ Polygon</button>
+          <button id="map-snap" aria-pressed="true">Snap</button><button id="map-room" aria-pressed="true" hidden>Room</button>
+        </div>
+      </div>
+      <div class="map-side">
+        <div class="choice" role="group" aria-label="Parts of the mapping"><button data-part="zones">Zones</button><button data-part="layers">Layers</button><button data-part="setlists">Setlists</button></div>
+        <div id="map-zones" class="stack"></div>
+        <div id="map-layers" class="stack"></div>
+        <div id="map-setlists" class="stack"></div>
+      </div>
+      <dialog id="map-dialog"></dialog>
+    </section>
+
     <section data-page="system">
       <div id="collection" class="panel stack" hidden>
         <h3 id="collection-title"></h3>
@@ -107,6 +142,27 @@
         <h3>Music from a computer</h3>
         <p>Start Motion Studio Link on the computer that plays the music. It is there for Windows, macOS and Linux, at github.com/RandyNorthrup/pi-motion-studio under Releases. Connect the computer to this Wi-Fi, or with a network cable.</p>
       </div>
+      <div id="sync-box" class="panel stack" hidden>
+        <h3>Beat from</h3>
+        <div id="sync-sources" class="choice tall"></div>
+        <div id="sync-hearing" class="stack">
+          <p>Heard twice as fast, or half as fast?</p>
+          <div class="choice"><button data-sync="half">½</button><button data-sync="double">× 2</button></div>
+        </div>
+        <label class="fader">Show ahead of the music <output></output><input type="range" min="-500" max="500" step="10" data-setting="sync_offset" data-unit=" ms"></label>
+        <p>Projectors take a moment. Raise this if the picture comes after the beat.</p>
+      </div>
+      <div id="osc-box" class="panel stack" hidden>
+        <h3>TouchOSC and other OSC</h3>
+        <div class="choice" data-setting="osc">
+          <button data-value="off">Off</button><button data-value="paired">Chosen devices</button><button data-value="open">Everybody</button>
+        </div>
+        <p id="osc-help"></p>
+        <div id="osc-devices" class="stack"></div>
+        <dl id="osc-facts"></dl>
+        <p>In TouchOSC, choose Connections, OSC, UDP, and enter these. Then open one of these layouts in the app:</p>
+        <div class="line"><a class="button" href="/api/touchosc?for=tablet" download>For a tablet</a><a class="button" href="/api/touchosc?for=phone" download>For a phone</a></div>
+      </div>
       <div class="panel stack">
         <h3>Strobe filter</h3>
         <label class="switch">Leave out visuals that strobe <input type="checkbox" data-setting="show_calm"></label>
@@ -123,9 +179,10 @@
       <div class="panel stack">
         <h3>Connect another device</h3>
         <div class="codes">
-          <figure><img id="code-wifi" alt="Code to join the Wi-Fi"><figcaption>Wi-Fi <b id="wifi-name"></b><span id="wifi-password"></span></figcaption></figure>
+          <figure id="join"><img id="code-wifi" alt="Code to join the Wi-Fi"><figcaption>Wi-Fi <b id="wifi-name"></b><span id="wifi-password"></span></figcaption></figure>
           <figure><img id="code-address" alt="Code to open the controls"><figcaption>Controls <b id="wifi-address"></b></figcaption></figure>
         </div>
+        <p id="other-way" hidden></p>
         <label class="switch">Show these codes on the projection <input type="checkbox" data-setting="show_qr_overlay"></label>
       </div>
       <form id="change-password" class="panel stack">
@@ -146,5 +203,8 @@
 
 <div id="toast" class="toast" role="status"></div>
 <script src="/portal.js"></script>
+<script src="/sync.js"></script>
+<script src="/setlist.js"></script>
+<script src="/mapping.js"></script>
 </body>
 </html>

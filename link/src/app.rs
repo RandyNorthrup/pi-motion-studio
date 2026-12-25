@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align, Color32, ComboBox, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Layout, Margin, RichText, Sense, Stroke, vec2};
 
 use crate::capture;
+use crate::midi;
 use crate::net::{Event, Phase, View};
 use crate::wire::State;
 
@@ -20,16 +21,17 @@ const RED: Color32 = Color32::from_rgb(0xe5, 0x39, 0x2a);
 const GREEN: Color32 = Color32::from_rgb(0x7b, 0xd8, 0x8f);
 
 const ALL: &str = "Everything this computer plays";
+const NO_CLOCK: &str = "No MIDI clock";
 
 pub fn run(view: Arc<Mutex<View>>, events: Sender<Event>) -> eframe::Result {
-    let window = egui::ViewportBuilder::default().with_inner_size([420.0, 400.0]).with_resizable(false).with_maximize_button(false).with_icon(icon());
+    let window = egui::ViewportBuilder::default().with_inner_size([420.0, 500.0]).with_resizable(false).with_maximize_button(false).with_icon(icon());
     let options = eframe::NativeOptions { viewport: window, centered: true, ..Default::default() };
     eframe::run_native(
         "Motion Studio Link",
         options,
         Box::new(|context| {
             style(&context.egui_ctx);
-            Ok(Box::new(App { view, events, devices: Vec::new(), looked: None, level: 0.0 }))
+            Ok(Box::new(App { view, events, devices: Vec::new(), ports: Vec::new(), looked: None, level: 0.0 }))
         }),
     )
 }
@@ -93,6 +95,7 @@ struct App {
     view: Arc<Mutex<View>>,
     events: Sender<Event>,
     devices: Vec<String>,
+    ports: Vec<String>,
     looked: Option<Instant>,
     level: f32,
 }
@@ -140,10 +143,33 @@ impl App {
         });
         if box_.response.clicked() || self.looked.is_none() {
             self.looked = Some(Instant::now());
-            self.devices = capture::devices();
+            (self.devices, self.ports) = (capture::devices(), midi::ports());
         }
         if chosen != view.source {
             self.send(Event::Source(chosen));
+        }
+    }
+
+    /// DJ and music programs can tell their tempo with this. It is off at first, because on Windows only one program can use a MIDI input.
+    fn clock(&mut self, ui: &mut egui::Ui, view: &View) {
+        ui.label(bold("Beat to send", 17.0));
+        let mut chosen = view.midi.clone();
+        let box_ = ComboBox::from_id_salt("midi").width(ui.available_width()).height(160.0).selected_text(chosen.as_deref().unwrap_or(NO_CLOCK)).show_ui(ui, |ui| {
+            ui.selectable_value(&mut chosen, None, NO_CLOCK);
+            for port in &self.ports {
+                ui.selectable_value(&mut chosen, Some(port.clone()), format!("MIDI clock: {port}"));
+            }
+        });
+        if box_.response.clicked() {
+            self.ports = midi::ports();
+        }
+        if chosen != view.midi {
+            self.send(Event::Midi(chosen));
+        } else if let Some(problem) = &view.midi_problem {
+            ui.label(RichText::new(problem).color(AMBER).size(15.0));
+        } else if view.midi.is_some() {
+            let ticks = view.ticked.is_some_and(|then| then.elapsed() < Duration::from_secs(1));
+            ui.label(RichText::new(if ticks { "The clock is coming in." } else { "No clock comes from it yet." }).color(if ticks { GREEN } else { SOFT }).size(15.0));
         }
     }
 }
@@ -173,6 +199,7 @@ impl eframe::App for App {
             }
             ui.add_space(4.0);
             self.sound(ui, &view);
+            self.clock(ui, &view);
             if view.phase != Phase::Alone {
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                     ui.add_space(10.0);

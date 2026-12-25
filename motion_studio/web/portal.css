@@ -130,8 +130,8 @@ dt:first-of-type, dd:first-of-type { border-top: 0; }
   #tabs { position: static; border: 0; padding: 0; background: none; }
   #tabs button { padding: 6px 22px; }
   #tabs [data-tab=library] { display: none; }
-  body:not([data-tab=system]) .pages { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 20px; align-items: start; }
-  body:not([data-tab=system]) [data-page=library] { display: grid; }
+  body:is([data-tab=show], [data-tab=library]) .pages { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 20px; align-items: start; }
+  body:is([data-tab=show], [data-tab=library]) [data-page=library] { display: grid; }
   [data-page=show] { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; scrollbar-width: none; }
   .find { grid-template-columns: 1fr 380px; }
   .visuals { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }

@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::capture::Order;
+use crate::midi::Tick;
 use crate::settings::Settings;
 use crate::wire::{self, FRAMES, Frame, GROUP, Id, PORT, State};
 
@@ -29,6 +30,9 @@ pub enum Event {
     Connect(Id),
     Disconnect,
     Source(Option<String>),
+    Midi(Option<String>),
+    MidiProblem(Option<String>),
+    Tick(Tick),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,6 +55,10 @@ pub struct View {
     pub level: f32,
     pub heard: Option<Instant>,
     pub problem: Option<String>,
+    /// The chosen MIDI input, when its clock was heard last, and what is wrong with it.
+    pub midi: Option<String>,
+    pub ticked: Option<Instant>,
+    pub midi_problem: Option<String>,
 }
 
 struct Way {
@@ -87,6 +95,7 @@ pub struct Net {
     settings: Settings,
     view: Arc<Mutex<View>>,
     capture: Sender<Order>,
+    midi: Sender<Option<String>>,
     four: Option<UdpSocket>,
     six: Option<UdpSocket>,
     title: String,
@@ -98,7 +107,7 @@ pub struct Net {
 }
 
 impl Net {
-    pub fn new(settings: Settings, title: String, view: Arc<Mutex<View>>, capture: Sender<Order>, events: &Sender<Event>) -> Self {
+    pub fn new(settings: Settings, title: String, view: Arc<Mutex<View>>, capture: Sender<Order>, midi: Sender<Option<String>>, events: &Sender<Event>) -> Self {
         let open = |address: IpAddr| {
             let socket = UdpSocket::bind((address, 0)).ok()?;
             let (ear, events) = (socket.try_clone().ok()?, events.clone());
@@ -120,11 +129,15 @@ impl Net {
         let mut number = [0; 4];
         // The studio ignores numbers from the past, so that the app does not begin with the same one each time.
         let _ = getrandom::fill(&mut number);
-        view.lock().unwrap_or_else(PoisonError::into_inner).source.clone_from(&settings.source);
+        {
+            let mut view = view.lock().unwrap_or_else(PoisonError::into_inner);
+            (view.source, view.midi) = (settings.source.clone(), settings.midi.clone());
+        }
         Self {
             settings,
             view,
             capture,
+            midi,
             four,
             six: open(Ipv6Addr::UNSPECIFIED.into()),
             title,
@@ -140,6 +153,7 @@ impl Net {
         if self.settings.studio.is_some() {
             self.listen();
         }
+        let _ = self.midi.send(self.settings.midi.clone());
         loop {
             match events.recv_timeout(TICK) {
                 Ok(Event::Sound(frames)) => self.sound(&frames),
@@ -164,6 +178,14 @@ impl Net {
                         self.listen();
                     }
                 }
+                Ok(Event::Midi(midi)) => {
+                    self.settings.midi.clone_from(&midi);
+                    self.settings.save();
+                    let _ = self.midi.send(midi.clone());
+                    self.show(|view| (view.midi, view.ticked, view.midi_problem) = (midi, None, None));
+                }
+                Ok(Event::MidiProblem(problem)) => self.show(|view| view.midi_problem = problem),
+                Ok(Event::Tick(tick)) => self.tick_of_the_clock(tick),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -233,6 +255,15 @@ impl Net {
         for piece in frames.chunks(FRAMES) {
             self.number = self.number.wrapping_add(1);
             self.send(&wire::sound(&self.settings.id, self.number, piece), way.to);
+        }
+    }
+
+    /// The studio takes the clock of every computer that somebody has chosen before, also while it listens to something else.
+    fn tick_of_the_clock(&self, tick: Tick) {
+        self.show(|view| view.ticked = Some(Instant::now()));
+        let Some(studio) = self.settings.studio.and_then(|id| self.studios.get(&id)) else { return };
+        if let (State::Listen | State::Other, Some(way)) = (studio.state, studio.ways.first()) {
+            self.send(&wire::clock(&self.settings.id, tick), way.to);
         }
     }
 

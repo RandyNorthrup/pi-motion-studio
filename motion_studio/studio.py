@@ -1,5 +1,6 @@
 """The shared state of the studio, and the table of everything that can be set."""
 
+from collections import deque
 from dataclasses import dataclass
 import os
 import secrets
@@ -9,6 +10,10 @@ import time
 from . import config
 from .gfx import AMBER, GREEN, SOFT
 from .lightshow.download import Download
+from .lightshow.finder import Finder
+from .lightshow.mapping import Plans
+from .lightshow.parameters import controls
+from .lightshow.sync.clock import KINDS
 
 
 @dataclass(frozen=True)
@@ -54,7 +59,11 @@ SETTINGS = {
     "show_calm": Switch(True),
     "live": Switch(False),                      # nothing but the show appears on the projection
     "blackout": Switch(False, keep=False),
+    "brightness": Number(100, 0, 100, keep=False),  # of the whole projection, in percent
     "show_qr_overlay": Switch(False, keep=False),
+    "sync_source": Choice("auto", ("auto", *KINDS)),        # who gives the beat
+    "sync_offset": Number(0, -500, 500),        # milliseconds by which the show is ahead of the music
+    "osc": Choice("off", ("off", "paired", "open")),        # who may move the show over OSC: nobody, devices that have been let in, or everybody
 }
 MOST_COMPUTERS = 20
 TOAST_COLORS = {"info": SOFT, "good": GREEN, "bad": AMBER}
@@ -63,6 +72,10 @@ TOAST_COLORS = {"info": SOFT, "good": GREEN, "bad": AMBER}
 def _table(value):
     """What a settings file holds may have been changed by hand."""
     return value if isinstance(value, dict) else {}
+
+
+def _list(value):
+    return value if isinstance(value, list) else []
 
 
 class Studio:
@@ -91,6 +104,15 @@ class Studio:
         # What is on, what the controls ask for ("next", "back" or the number of a visual), and the collection.
         self.show, self.show_wish, self.library = {}, None, None
         self.ears = None
+        # The mapping, what it has to say about its layers, and what somebody wants from them: (layer, "next", "back" or the number of an entry).
+        self.plans, self.stage_report, self.layer_wishes = Plans(), {}, deque(maxlen=50)
+        self.finder = Finder()
+        self.refusal = lambda _mapping: ""  # why a mapping with one more layer does not fit. The stage knows.
+        self.pointing = None                # what the projection should mark while somebody edits: (zone, corner or None, until when)
+        self.hand, self.desk_wishes = dict.fromkeys(("push_x", "push_y", "turn", "zoom", "swirl"), 0.0), deque(maxlen=20)  # faders that move the picture
+        self.parameters = controls(self)
+        self.sync = self.clock = None       # who follows the beat, see lightshow/sync
+        self.osc_paired = [str(address) for address in _list(saved.get("osc_paired"))]
         self.download = Download()
         self.first_password = ""  # on display until somebody has signed in with it
         self.fps, self.temperature, self.power_ok, self.problem = 0.0, "n/a", True, ""
@@ -149,8 +171,14 @@ class Studio:
             self.speaker = device
         config.update(speaker=device)
 
+    def keep_paired(self, addresses):
+        """The devices that may move the show over OSC."""
+        self.osc_paired = addresses
+        config.update(osc_paired=addresses)
+
     def save(self):
         """Write changed settings. Called every few seconds, to spare the memory card."""
+        self.plans.save()
         with self.lock:
             if not self._dirty:
                 return
@@ -170,5 +198,6 @@ class Studio:
             return {
                 **{name: getattr(self, name) for name in SETTINGS}, "show": self.show, "audio": self.ears.status() if self.ears else {}, "download": self.download.report(),
                 "problem": self.problem, "note": [self.notes, self.toast[0]], "fps": round(self.fps, 1), "temperature": self.temperature,
-                "power_ok": self.power_ok, "home": self.home,
+                "power_ok": self.power_ok, "home": self.home, "sync": self.sync.status() if self.sync else None,
+                "mapping": {"revision": self.plans.revision, "on": self.plans.on, **self.stage_report},
             }

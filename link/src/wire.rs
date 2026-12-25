@@ -1,5 +1,7 @@
 //! The messages between this app and the studio. `motion_studio/lightshow/link.py` is the other end and explains them.
 
+use crate::midi::Tick;
+
 pub const PORT: u16 = 47800;
 pub const GROUP: std::net::Ipv6Addr = std::net::Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0x4d53, 0x544c);
 pub const RATE: u32 = 44_100;
@@ -11,6 +13,7 @@ const SEARCH: u8 = 1;
 const HELLO: u8 = 2;
 const HERE: u8 = 3;
 const SOUND: u8 = 4;
+const CLOCK: u8 = 5;
 
 pub type Id = [u8; 16];
 pub type Frame = [i16; 2];
@@ -69,6 +72,15 @@ pub fn sound(id: &Id, number: u32, frames: &[Frame]) -> Vec<u8> {
     message
 }
 
+pub fn clock(id: &Id, tick: Tick) -> Vec<u8> {
+    let mut message = head(CLOCK);
+    message.extend(id);
+    message.extend(tick.stamp.to_be_bytes());
+    message.extend(tick.number.to_be_bytes());
+    message.push(u8::from(tick.placed) | u8::from(!tick.playing) << 1);
+    message
+}
+
 pub fn read(message: &[u8]) -> Option<Here> {
     let body = message.strip_prefix(MAGIC)?.strip_prefix(&[HERE])?;
     let (state, body) = body.split_first()?;
@@ -110,6 +122,13 @@ mod tests {
     fn a_long_name_is_cut_between_letters() {
         let message = hello(&[0; 16], 0, &"ü".repeat(40));
         assert!(std::str::from_utf8(&message[29..]).is_ok_and(|name| name.chars().count() == 24));
+    }
+
+    #[test]
+    fn a_tick_is_packed_as_the_studio_expects_it() {
+        // The same bytes are in tests/test_sound.py.
+        let tick = Tick { stamp: 1_500_000, number: 97, placed: true, playing: false };
+        assert_eq!(clock(&[7; 16], tick), [&b"MSL1\x05"[..], &[7; 16], &[0, 0, 0, 0, 0, 0x16, 0xe3, 0x60, 0, 0, 0, 97, 3]].concat());
     }
 
     #[test]

@@ -1,5 +1,7 @@
 """What the studio writes on the projection: notes, the start, and how to connect a phone."""
 
+import time
+
 import numpy as np
 
 from .auth import load_wifi_info
@@ -12,6 +14,12 @@ def portal_address(wifi):
     return wifi["portal_url"] if wifi.get("ap_enabled") else wifi["eth_url"]
 
 
+def other_way(wifi):
+    """(network, address) for phones that are not in the hotspot, or nothing if there is no such way."""
+    addresses = wifi.get("addresses") if wifi.get("ap_enabled") else None
+    return (wifi.get("wifi") or "the same network", addresses[0].replace("http://", "")) if addresses else None
+
+
 def code_texture(ren, text):
     """The QR code of a text, one pixel for each of its squares. None without the qrcode package."""
     modules = make_qr_matrix(text)
@@ -22,16 +30,27 @@ def code_texture(ren, text):
 
 
 class ConnectCard:
-    """The two codes that bring a phone to the controls."""
+    """The two codes that bring a phone to the controls, or one while there is no hotspot."""
+
+    LOOK = 2.0  # seconds between two looks at the network, while the card is shown
 
     def __init__(self, gfx):
         self.gfx = gfx
-        self.wifi = load_wifi_info()
-        self.address = portal_address(self.wifi)
-        self.codes = [code_texture(gfx.ren, text) for text in (build_wifi_qr_payload(self.wifi["ssid"], self.wifi.get("password", "")), self.address)]
+        self.wifi, self.address, self.codes, self._looked = None, "", [], -1e9
         self.picture, self.shown = None, None
 
+    def _look(self):
+        """The hotspot comes and goes, and so do the codes."""
+        now = time.monotonic()
+        if now - self._looked < self.LOOK:
+            return
+        self._looked, wifi = now, load_wifi_info()
+        if wifi != self.wifi:
+            self.wifi, self.address, self.shown = wifi, portal_address(wifi), None
+            self.codes = [code_texture(self.gfx.ren, text) for text in (build_wifi_qr_payload(wifi["ssid"], wifi.get("password", "")), self.address)]
+
     def draw(self, first_password=""):
+        self._look()
         ren = self.gfx.ren
         if self.shown != first_password:
             # The card may stay for hours. As one finished picture it hardly costs the show behind it anything.
@@ -47,7 +66,9 @@ class ConnectCard:
         gfx.plate(W / 2, H / 2, 940, 600, PANEL, 1.0, 10)
         gfx.text("Connect a phone or a laptop", left, 104, 40, align=0.0)
         hotspot = self.wifi.get("ap_enabled")
-        steps = ("1  Join the Wi-Fi", self.wifi["ssid"], self.wifi.get("password", "")), ("2  Open the controls", self.address.replace("http://", ""), "")
+        password, other = self.wifi.get("password", ""), other_way(self.wifi)
+        steps = (("1  Join the Wi-Fi", self.wifi["ssid"], f"Password  {password}" if password else ""),
+                 ("2  Open the controls", self.address.replace("http://", ""), f"In {other[0]}:  {other[1]}" if other else ""))
         for x, code, (title, line, detail) in list(zip((left, W / 2 + 20), self.codes, steps, strict=True))[0 if hotspot else 1:]:
             gfx.text(title, x, 162, 26, SOFT, align=0.0)
             gfx.plate(x + 135, 322, 270, 270, (255, 255, 255), 1.0, 6)
@@ -55,11 +76,15 @@ class ConnectCard:
                 gfx.picture(code, x + 135, 322, 246, 246)
             gfx.text(line, x, 488, 30, align=0.0, fit=400)
             if detail:
-                gfx.text(f"Password  {detail}", x, 524, 24, SOFT, align=0.0, fit=400)
+                gfx.text(detail, x, 524, 24, SOFT, align=0.0, fit=400)
         if not hotspot:
             gfx.text("1  Use the same network", left, 162, 26, SOFT, align=0.0)
-            for number, line in enumerate(("Bring it into the network of", "the studio, or put a cable", "between the two.")):
+            network = self.wifi.get("wifi")
+            lines = ("Your phone has to be in the", "same Wi-Fi as the studio:") if network else ("Bring it into the network of", "the studio, or put a cable", "between the two.")
+            for number, line in enumerate(lines):
                 gfx.text(line, left, 206 + number * 36, 28, align=0.0)
+            if network:
+                gfx.text(network, left, 296, 34, align=0.0, fit=410)
         gfx.rect(left, 556, 860, 1, SOFT, 0.35)
         if first_password:
             gfx.text("Password for the controls", left, 602, 26, SOFT, align=0.0)

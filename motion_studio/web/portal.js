@@ -26,6 +26,9 @@ const KEYS = [  // what, and how: controller, keyboard, mouse
   ["Bar with everything", "Menu / Options", "Enter", "Right click"],
   ["The same while live", "Hold Menu", "Hold Enter", "Hold right button"],
   ["Library", "In the bar", "L, then type", "In the bar"],
+  ["Mapping", "In the bar", "M", "In the bar"],
+  ["Tap the tempo", "In the bar", "T", "In the bar"],
+  ["Move the beat", "", "[ and ]", ""],
   ["All controls", "In the bar", "H", "In the bar"],
 ];
 const KINDS = { line: "Cable", camera: "Webcam", phone: "Bluetooth", computer: "Network" };
@@ -113,20 +116,33 @@ async function start() {
   }
 }
 
+/* How another phone gets here. The hotspot of the Raspberry Pi may come and go. */
+async function ways() {
+  const wifi = await get("/api/wifi");
+  $("join").hidden = !wifi.hotspot;
+  text("wifi-name", wifi.ssid);
+  text("wifi-password", wifi.password);
+  text("wifi-address", wifi.address.replace("http://", ""));
+  const other = !wifi.hotspot ? `The phone has to be in the same ${wifi.wifi ? `Wi-Fi: ${wifi.wifi}` : "network"}.`
+    : wifi.other ? `Already in ${wifi.other[0]}? Open ${wifi.other[1]}` : "";
+  $("other-way").hidden = !other;
+  text("other-way", other);
+  const now = encodeURIComponent(`${wifi.hotspot} ${wifi.address}`); // another picture for another way
+  if (wifi.hotspot) $("code-wifi").src = `/api/qr/wifi.png?${now}`;
+  $("code-address").src = `/api/qr/address.png?${now}`;
+}
+
+function loadWays() {
+  ways().catch(() => { /* they come with the next look at this page */ });
+}
+
 async function enter(token) {
   csrf = token;
   $("gate").hidden = true;
   $("studio").hidden = false;
   list.asked = 0;
   await refresh();
-  try {
-    const wifi = await get("/api/wifi");
-    text("wifi-name", wifi.ssid);
-    text("wifi-password", wifi.password);
-    text("wifi-address", wifi.address.replace("http://", ""));
-    $("code-wifi").src = "/api/qr/wifi.png";
-    $("code-address").src = "/api/qr/address.png";
-  } catch { /* the codes come with the next sign-in */ }
+  loadWays();
 }
 
 /* ---------- showing the state ---------- */
@@ -172,11 +188,13 @@ function show() {
     else all("button", box).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === value)));
   }
 
-  all(".visual").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.visual) === now.id)));
+  all(".visual[data-visual]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.visual) === now.id)));
   if (now.id && !list.asked) loadVisuals(true);
   showAudio(sound);
+  showSync(status.sync);
   showCollection(status.download || {}, now);
   showFacts();
+  showMapping(status.mapping);
 
   // What the studio has to say appears here as well, because the projection is silent while it is live.
   const [count, note] = status.note || [0, ""];
@@ -244,7 +262,7 @@ function showCollection(download, now) {
   text("collection-title", `${(download.visuals || 0).toLocaleString("en-US")} more visuals`);
   text("collection-help", download.problem || (download.state === "loading" ? `Downloading: ${percent} %. The show goes on, and you can close this page.`
     : busy ? "Almost done. Checking the file."
-      : `The studio downloads them by itself (${(download.size / 1e9).toFixed(1)} GB). Connect the Raspberry Pi to the internet with a network cable first.`));
+      : `The studio downloads them by itself (${(download.size / 1e9).toFixed(1)} GB). Connect the Raspberry Pi to the internet first, by cable or Wi-Fi.`));
   $("collection-start").hidden = busy;
   $("collection-meter").hidden = !busy;
   $("collection-meter").setAttribute("aria-valuenow", percent);
@@ -313,6 +331,8 @@ function openTab(name) {
   document.body.dataset.tab = name;
   all("#tabs button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.tab === name)));
   scrollTo(0, 0);
+  if (name === "mapping" && csrf) loadMapping();
+  if (name === "system" && csrf) loadWays();
 }
 all("#tabs button").forEach((b) => { b.onclick = () => openTab(b.dataset.tab); });
 all("[data-live]").forEach((b) => { b.onclick = () => change({ live: b.dataset.live === "true" }); });
@@ -383,4 +403,4 @@ setInterval(() => {
 }, POLL);
 openTab("show");
 showKeys("1");
-start();
+document.addEventListener("DOMContentLoaded", start);   // the other scripts are there by then

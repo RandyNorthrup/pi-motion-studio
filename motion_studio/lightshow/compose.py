@@ -1,0 +1,175 @@
+"""Puts pictures on the zones of a mapping.
+
+The outline of a zone is painted once into an image of its own, see ``masks``.
+After that a zone costs one rectangle that looks up two images, no matter how
+many corners it has.
+"""
+
+from functools import cached_property
+
+import numpy as np
+
+from ..engine.gl import RGBA
+from ..engine.render import SCREEN_H, SCREEN_W, Texture
+from . import masks
+from .shapes import WHOLE, box, perspective, pixels, proportion, rectangle
+
+_PLACE = """
+precision highp float; varying vec2 uv; varying vec3 spot; uniform float u_much;
+#ifdef COLOR
+uniform vec3 u_color;
+#define light vec4(u_color, 1.0)
+#elif defined(CLEAR)
+uniform sampler2D t0;
+#define light texture2D(t0, spot.xy / spot.z)
+#else
+uniform sampler2D t0;
+#define light vec4(texture2D(t0, spot.xy / spot.z).rgb, 1.0)
+#endif
+#ifdef MASK
+uniform sampler2D t1;
+#endif
+void main() {
+  float a = u_much;
+#ifdef MASK
+  a *= texture2D(t1, uv).a;
+#endif
+#ifdef EDGE
+  vec2 q = abs(spot.xy / spot.z - 0.5); a *= step(max(q.x, q.y), 0.5);
+#endif
+  gl_FragColor = light * a;
+}
+"""
+
+
+def _turned(turn, flip):
+    """The matrix that turns the unit square by quarters, clockwise, and mirrors it."""
+    matrix = np.array(((-1.0, 0, 1), (0, 1, 0), (0, 0, 1))) if flip else np.eye(3)
+    for _ in range(turn % 4):
+        matrix = matrix @ np.array(((0.0, 1, 0), (-1, 0, 1), (0, 0, 1)))
+    return matrix
+
+
+def _middle(wide, high):
+    """The matrix that shows only the middle of the unit square."""
+    return np.array(((wide, 0, (1 - wide) / 2), (0, high, (1 - high) / 2), (0, 0, 1)))
+
+
+class Place:
+    """The geometry of a zone on the display, and the image of its outline."""
+
+    def __init__(self, zone, before=None):
+        self.zone, self.facts, self.made = zone, self._facts(zone), 0
+        self.points = points = pixels(zone.points)
+        left, top, right, bottom = box(points, 1)
+        self.box = WHOLE if zone.outside else (left, top, right, bottom)
+        self.masked, self.mask = True, None
+        if zone.shape == "rectangle" and not zone.soft and not zone.outside and self._upright(points):
+            self.masked, self.box = False, tuple(float(round(value)) for value in (*points[0], *points[2]))
+        elif before is not None and before.facts[0] == self.facts[0]:
+            self.mask = before.mask     # the outline is still the same
+        elif self.visible:
+            outline = masks.ellipse(points) if zone.shape == "ellipse" else points
+            self.mask = masks.Mask(outline, self.box, zone.soft * min(right - left, bottom - top) / 2, zone.outside)
+        self._warps = {}
+
+    @staticmethod
+    def _facts(zone):
+        """What this depends on: first the outline, then how the picture lies in it."""
+        return (zone.shape, zone.points, zone.soft, zone.outside), (zone.frame, zone.fit, zone.turn, zone.flip)
+
+    def holds(self, zone):
+        """Whether this is right for a zone. Then it takes over the rest of it, such as a fader."""
+        if self.zone is not zone and self.zone != zone:
+            if self.facts != self._facts(zone):
+                return False
+            self.zone = zone
+        return True
+
+    @cached_property
+    def corners(self):
+        """Where the corners of the picture are."""
+        zone = self.zone
+        return self.points if zone.shape != "polygon" else pixels(zone.frame) if zone.frame else pixels(rectangle(*self._around(zone.points)))
+
+    @cached_property
+    def proportion(self):
+        return proportion(self.corners)
+
+    @cached_property
+    def from_stage(self):
+        return np.linalg.inv(perspective(self.corners))
+
+    @staticmethod
+    def _around(points):
+        low, high = np.min(points, 0), np.max(points, 0)
+        return *low, *np.maximum(high, low + 1e-3)
+
+    @staticmethod
+    def _upright(corners):
+        (x0, y0), (x1, y1), (x2, y2), (x3, y3) = corners
+        return max(abs(x0 - x3), abs(x1 - x2), abs(y0 - y1), abs(y2 - y3)) < 0.5 and x1 > x0 and y2 > y1
+
+    @property
+    def visible(self):
+        return self.box[2] - self.box[0] >= 1 and self.box[3] - self.box[1] >= 1
+
+    def warp(self, shape):
+        """From places on the display to places in a picture that is ``shape`` times as wide as high."""
+        if shape not in self._warps:
+            zone = self.zone
+            if zone.fit == "window":
+                to_unit, seen = np.diag((1 / SCREEN_W, 1 / SCREEN_H, 1.0)), SCREEN_W / SCREEN_H
+            else:
+                to_unit, seen = _turned(zone.turn, zone.flip) @ self.from_stage, 1 / self.proportion if zone.turn % 2 else self.proportion
+            fit = max if zone.fit == "contain" else min
+            crop = np.eye(3) if zone.fit == "stretch" else _middle(fit(1.0, seen / shape), fit(1.0, shape / seen))
+            self._warps[shape] = crop @ to_unit
+        return self._warps[shape]
+
+
+class Compositor:
+    NEW = 2     # geometries that are made in one frame. Each takes a Raspberry Pi 3 some milliseconds.
+
+    def __init__(self, ren):
+        self.ren, self._places, self._frame = ren, {}, 0
+
+    def places(self, zones):
+        """[(zone, place)] for all zones that can be drawn, with their masks. Call it before anything is drawn on the display.
+
+        If many zones change at once, this takes some frames. Until then a zone stays where it was, or is not there yet.
+        """
+        self._frame += 1
+        places = self._places
+        changed = [zone for zone in zones if zone.id not in places or not places[zone.id].holds(zone)]
+        changed.sort(key=lambda zone: places[zone.id].made if zone.id in places else 0)    # who waits longest comes first
+        for zone in changed[:self.NEW]:
+            places[zone.id] = Place(zone, places.get(zone.id))
+            places[zone.id].made = self._frame
+        ready = [(zone, places[zone.id]) for zone in zones if zone.id in places]
+        masks.paint(self.ren, [place.mask for _, place in ready if place.mask is not None])
+        return ready
+
+    def forget(self, zones):
+        """Drop the places of all zones but these."""
+        kept = {zone.id for zone in zones}
+        self._places = {key: place for key, place in self._places.items() if key in kept}
+
+    def draw(self, place, picture, much=1.0, blend="normal"):
+        """Draw a picture, or a color of three numbers up to 255, on a place."""
+        if not place.visible or much <= 0:
+            return
+        color = picture if isinstance(picture, tuple) else None
+        clear = isinstance(picture, Texture) and picture.fmt == RGBA  # a picture may have holes, and a visual has none
+        edge = color is None and place.zone.fit == "contain"
+        parts = "".join(f"#define {name}\n" for name, wanted in (("COLOR", color is not None), ("CLEAR", clear), ("MASK", place.masked), ("EDGE", edge)) if wanted)
+        shader = self.ren.patch_shader(parts + _PLACE)
+        if color is not None:
+            textures, values, warp = [None], {"u_color": tuple(c / 255 for c in color)}, np.eye(3)
+        else:
+            image = getattr(picture, "tex", picture)
+            textures, values, warp = [picture], {}, place.warp(round(image.width / image.height, 4))
+        if place.masked:
+            textures.append(place.mask.image)
+        self.ren.patch(shader, place.box, warp, *textures, blend=blend, u_much=min(1.0, much), **values)
+

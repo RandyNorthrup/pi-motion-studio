@@ -1,16 +1,23 @@
 """The controls over real HTTP: the captive portal, signing in, and what is served to whom."""
 
 import http.client
+from io import BytesIO
 import json
+import time
 from types import SimpleNamespace
+import zlib
 
+from PIL import Image
 import pytest
 
 from motion_studio.auth import AuthManager
+from motion_studio.lightshow import finder, media
 from motion_studio.lightshow.library import Library
 from motion_studio.lightshow.native import engine
 from motion_studio.lightshow.sources import Input
+from motion_studio.lightshow.sync.hub import Sync
 from motion_studio.web import server as web
+from standin import table
 
 APPLE = "/hotspot-detect.html"
 
@@ -144,7 +151,8 @@ def test_signing_out(artist):
 # -- content ----------------------------------------------------------------------------------------
 def test_pages_and_pictures(phone):
     device = phone()
-    for path, kind in (("/", "text/html"), ("/portal.css", "text/css"), ("/portal.js", "text/javascript"), ("/medium.ttf", "font/ttf"),
+    for path, kind in (("/", "text/html"), ("/portal.css", "text/css"), ("/portal.js", "text/javascript"), ("/mapping.css", "text/css"),
+                       ("/mapping.js", "text/javascript"), ("/setlist.js", "text/javascript"), ("/sync.js", "text/javascript"), ("/sync.css", "text/css"), ("/medium.ttf", "font/ttf"),
                        ("/semibold.ttf", "font/ttf"), ("/icon.svg", "image/svg+xml")):
         answer = device.get(path)
         assert answer.code == 200 and answer.headers["Content-Type"].startswith(kind) and len(answer.content) > 200
@@ -167,7 +175,7 @@ def test_nothing_else_is_served(artist, path):
 
 
 @pytest.mark.parametrize("body", [b"", b"{", b"[1, 2]", b"\xff\xfe", b"null", b'{"show_seconds": Infinity}'])
-@pytest.mark.parametrize("path", ["/api/config", "/api/lights", "/api/audio", "/api/login", "/api/password"])
+@pytest.mark.parametrize("path", ["/api/config", "/api/lights", "/api/audio", "/api/mapping", "/api/login", "/api/password"])
 def test_broken_requests_get_an_answer(artist, path, body):
     assert artist.post(path, body).code in (200, 400, 401, 404)
 
@@ -183,9 +191,19 @@ def test_settings(artist, studio):
 
 
 def test_the_ways_to_connect(artist):
-    assert artist.get("/api/wifi").json == {"ssid": "TestNet", "password": "example-password", "address": "http://192.168.4.1"}
+    assert artist.get("/api/wifi").json == {"ssid": "TestNet", "password": "example-password", "address": "http://192.168.4.1", "hotspot": True, "wifi": "", "other": None}
     for code in ("wifi", "address"):
         assert artist.get(f"/api/qr/{code}.png").content.startswith(b"\x89PNG")
+
+
+def test_without_a_hotspot_everything_leads_to_the_other_address(artist, phone, monkeypatch):
+    network = {"ssid": "TestNet", "password": "example-password", "portal_url": "http://192.168.4.1", "eth_url": "http://192.168.1.20", "addresses": ["http://192.168.1.20"], "wifi": "Home"}
+    monkeypatch.setattr(web, "load_wifi_info", lambda: {**network, "ap_enabled": True})
+    assert artist.get("/api/wifi").json["other"] == ["Home", "192.168.1.20"]
+    monkeypatch.setattr(web, "load_wifi_info", lambda: {**network, "ap_enabled": False})
+    ways = artist.get("/api/wifi").json
+    assert (ways["hotspot"], ways["address"], ways["wifi"], ways["other"]) == (False, "http://192.168.1.20", "Home", None)
+    assert phone().get("/", host="studio.lan").headers["Location"] == "http://192.168.1.20/?captive=1"
 
 
 def test_leading_the_show(artist, studio):
@@ -254,7 +272,11 @@ def test_only_a_home_screen_ends_the_studio(artist, studio):
     assert artist.post("/api/home").code == 409 and studio.running and not artist.get("/api/status").json["home"]
     studio.home = True
     assert artist.get("/api/status").json["home"]
-    assert artist.post("/api/home").code == 200 and not studio.running
+    assert artist.post("/api/home").code == 200
+    until = time.monotonic() + 5
+    while studio.running and time.monotonic() < until:
+        time.sleep(0.01)
+    assert not studio.running, "right after the answer has been sent"
 
 
 # -- too much ------------------------------------------------------------------------------------------
@@ -291,3 +313,166 @@ def test_a_phone_that_asks_without_end_is_slowed_down(monkeypatch, phone, passwo
     count = len(naps)
     other.get("/api/status")
     assert len(naps) == count
+
+
+# -- the mapping -----------------------------------------------------------------------------------
+@pytest.fixture()
+def files(tmp_path, monkeypatch):
+    monkeypatch.setattr(media, "FOLDER", tmp_path / "media")
+
+
+def act(artist, action, code=200, **data):
+    answer = artist.post("/api/mapping", {"action": action, **data})
+    assert answer.code == code, answer.content
+    return answer.json
+
+
+def test_working_on_a_mapping(artist, studio, files):
+    begun = artist.get("/api/mapping").json
+    assert not begun["on"] and [zone["id"] for zone in begun["mapping"]["zones"]] == ["z1"] and begun["setlists"] == {} and "cameras" in begun
+    for step in 0.1, 0.2:
+        after = act(artist, "edit", edits=[{"part": "zones", "id": "z1", "value": {"soft": step}}], gesture="drag 1")
+    assert after["mapping"]["zones"][0]["soft"] == 0.2 and after["undo"]
+    assert act(artist, "undo")["mapping"] == begun["mapping"], "a whole gesture is one step"
+    assert act(artist, "redo")["mapping"]["zones"][0]["soft"] == 0.2 and act(artist, "redo", 409)["error"] == "There is nothing to do again"
+    act(artist, "save", name="Club")
+    act(artist, "switch", on=True)
+    act(artist, "edit", edits=[{"part": "zones", "do": "delete", "id": "z1"}])
+    assert studio.plans.on and act(artist, "load", name="Club")["mapping"]["zones"] and act(artist, "delete", name="Club")["saved"] == []
+    act(artist, "wish", layer="l1", what="next")
+    act(artist, "point", zone="z1", corner=2)
+    assert list(studio.layer_wishes) == [("l1", "next")] and studio.pointing[:2] == ("z1", 2)
+    status = artist.get("/api/status").json["mapping"]
+    assert status["on"] and status["revision"] == studio.plans.revision
+
+
+def test_setlists_over_the_network(artist, studio, files):
+    entry = {"id": "e1", "kind": "shuffle", "pool": "liked", "length": 8, "unit": "bars"}
+    assert act(artist, "setlist", name="Opening", setlist={"entries": [entry]})["setlists"]["Opening"]["entries"][0]["unit"] == "bars"
+    act(artist, "edit", edits=[{"part": "layers", "id": "l1", "value": {"content": {"kind": "setlist", "key": "Opening", "name": "Opening"}}}])
+    after = act(artist, "setlist", name="Warm-up", old="Opening", setlist={"entries": [entry], "end": "stop"})
+    assert list(after["setlists"]) == ["Warm-up"] and after["mapping"]["layers"][0]["content"]["key"] == "Warm-up"
+    act(artist, "setlist", 409, name="Broken", setlist={"entries": [{}]})
+    assert act(artist, "delete setlist", name="Warm-up")["setlists"] == {}
+
+
+@pytest.mark.parametrize("data, code", [
+    ({}, 400), ({"action": "burn"}, 400), ({"action": "edit"}, 409), ({"action": "switch", "on": "yes"}, 409), ({"action": "undo"}, 409), ({"action": "load", "name": "x"}, 409),
+    ({"action": "wish", "layer": "l1", "what": "next"}, 409), ({"action": "save", "name": " "}, 409), ({"action": "save"}, 409), ({"action": "forget", "key": "../auth.json"}, 409),
+    ({"action": "setlist", "name": "x", "setlist": 5}, 409), ({"action": "find", "how": "camera", "camera": "99"}, 409), ({"action": "find", "how": "magic"}, 409),
+])
+def test_what_makes_no_sense_changes_nothing(artist, studio, files, data, code):
+    before = studio.plans.report()
+    answer = artist.post("/api/mapping", data)
+    assert answer.code == code and answer.json["error"][0].isupper() and studio.plans.report() == before
+
+
+def test_one_layer_too_many_is_explained(artist, studio, files):
+    studio.refusal = lambda mapping: "This is one layer too many." if len(mapping.layers) > 1 else ""
+    answer = act(artist, "edit", 409, edits=[{"part": "layers", "do": "add", "value": {}}])
+    assert answer["error"] == "This is one layer too many." and len(studio.plans.mapping.layers) == 1
+
+
+def test_files_go_to_the_studio(phone, artist, files):
+    data = BytesIO()
+    Image.new("RGB", (300, 200), (250, 0, 0)).save(data, "PNG")
+    assert phone().post("/api/file?name=red.png", data.getvalue()).code == 401
+    assert artist.post("/api/file?name=red.png", data.getvalue(), **{"X-CSRF-Token": "wrong"}).code == 403
+    answer = artist.post("/api/file?name=red.png", data.getvalue())
+    assert answer.code == 200 and answer.json["key"] == "red.jpg" and answer.json["media"][0]["name"] == "red"
+    assert artist.get("/media/red.jpg").content[:2] == b"\xff\xd8" and phone().get("/media/red.jpg").code == 404
+    for path in "/media/..%2Fauth.json", "/media/%2E%2E/auth.json", "/media/", "/media/.red.jpg.thumb":
+        assert artist.get(path).code == 404
+    assert artist.post("/api/file?name=red.exe", b"MZ").json["error"].startswith("Only pictures")
+    assert act(artist, "forget", key="red.jpg")["media"] == [] and artist.get("/media/red.jpg").code == 404
+
+
+def test_finding_zones_over_the_network(artist, studio, files, monkeypatch):
+    pytest.importorskip("cv2")
+    assert artist.get("/api/found.jpg").code == 404 and artist.post("/api/photo", b"early").code == 409
+    studio.live = True
+    assert "Switch to Setup" in act(artist, "find", 409, how="phone")["error"]
+    studio.live = False
+    assert act(artist, "find", how="phone")["finder"]["state"] == "photo" and act(artist, "find", 409, how="phone")
+    assert artist.post("/api/photo", b"this is no photo").code == 200
+    until = time.monotonic() + 10
+    while studio.finder.state != "photo" and time.monotonic() < until:
+        time.sleep(0.01)
+    assert "cannot be read" in artist.get("/api/mapping").json["finder"]["problem"]
+    assert act(artist, "find", how="stop")["finder"]["state"] == ""
+    studio.finder.picture = b"\xff\xd8 a room"
+    assert artist.get("/api/found.jpg").content == b"\xff\xd8 a room"
+    monkeypatch.setattr(finder, "works", lambda: False)
+    assert "python3-opencv" in act(artist, "find", 409, how="phone")["error"]
+
+
+def test_a_visual_has_a_picture_under_its_key(artist):
+    first = artist.get("/api/lights").json["pictures"][0]
+    assert artist.get(f"/light/key/{first['key']}.jpg").content == artist.get(f"/light/{first['id']}.jpg").content
+    assert artist.get("/light/key/nothing.jpg").code == 404
+
+
+# -- the beat, and OSC ----------------------------------------------------------------------------
+@pytest.fixture()
+def synced(studio):
+    """A studio with a clock and with something to move, but without the network."""
+    studio.parameters = table()[0]
+    studio.sync = Sync(studio, network=False)
+    studio.clock = studio.sync.clock
+    yield studio
+    studio.sync.close()
+
+
+def test_nobody_has_to_follow_the_beat(studio, artist):
+    studio.parameters = None
+    assert artist.get("/api/status").json["sync"] is None
+    assert artist.post("/api/sync", {"action": "tap"}).code == 409 and artist.get("/api/touchosc").code == 404
+
+
+def test_the_beat_is_tapped_and_moved(synced, artist):
+    for _ in range(3):
+        assert artist.post("/api/sync", {"action": "tap"}).code == 200
+        time.sleep(0.4)
+    synced.sync.tick(time.monotonic())
+    state = artist.get("/api/status").json["sync"]
+    assert state["source"] == "tap" and 110 < state["tempo"] < 160 and 0 <= state["place"] < 4
+    assert artist.post("/api/sync", {"action": "nudge", "by": 10}).code == 200 and synced.sync_offset == 10
+    assert artist.post("/api/sync", {"action": "nudge", "by": -30}).code == 200 and synced.sync_offset == -20
+    assert artist.post("/api/sync", {"action": "downbeat"}).code == 200
+    position = synced.clock.bar_position
+    assert min(position, 4 - position) <= 0.5
+    synced.sync.tracker.tempo, leaned = 100.0, []
+    synced.sync.tracker.lean = leaned.append
+    assert artist.post("/api/sync", {"action": "double"}).code == artist.post("/api/sync", {"action": "half"}).code == 200 and leaned == [200, 50]
+    assert artist.post("/api/config", {"sync_source": "link", "sync_offset": 40}).code == 200 and synced.sync_source == "link"
+
+
+@pytest.mark.parametrize("data", [
+    {}, {"action": "nudge"}, {"action": "nudge", "by": "10"}, {"action": "nudge", "by": True}, {"action": "nudge", "by": 1e9}, {"action": "fly"}, {"action": ["tap"]},
+    {"action": "pair", "id": "10.0.0.5", "on": True}, {"action": "pair", "id": "10.0.0.5"}, {"action": "pair", "on": "yes"},
+])
+def test_nonsense_moves_no_beat(synced, artist, data):
+    assert artist.post("/api/sync", data).code == 400 and synced.sync_offset == 0 and not synced.osc_paired
+
+
+def test_a_device_is_let_in_and_sent_away(synced, artist):
+    assert artist.get("/api/status").json["sync"]["osc"]["mode"] == "off"
+    assert artist.post("/api/config", {"osc": "paired"}).code == 200
+    synced.sync.tick(time.monotonic())
+    synced.sync.osc.read(b"/show/next\0\0,f\0\0?\x80\0\0", "10.0.0.5", 9000, time.monotonic())
+    osc = artist.get("/api/status").json["sync"]["osc"]
+    assert osc["asking"] == ["10.0.0.5"] and not osc["paired"]
+    assert artist.post("/api/sync", {"action": "pair", "id": "10.0.0.5", "on": True}).code == 200 and list(synced.osc_paired) == ["10.0.0.5"]
+    osc = artist.get("/api/status").json["sync"]["osc"]
+    assert osc["paired"] == ["10.0.0.5"] and not osc["asking"]
+    assert artist.post("/api/sync", {"action": "pair", "id": "10.0.0.5", "on": False}).code == 200 and not synced.osc_paired
+
+
+def test_the_layout_for_touchosc_is_a_download(synced, artist):
+    sizes = {}
+    for size in ("tablet", "phone"):
+        answer = artist.get(f"/api/touchosc?for={size}")
+        assert answer.code == 200 and f"Motion-Studio-{size}.tosc" in answer.headers["Content-Disposition"]
+        sizes[size] = zlib.decompress(answer.content)
+        assert sizes[size].startswith(b"<?xml")
+    assert sizes["tablet"] != sizes["phone"] and artist.get("/api/touchosc?for=watch").code == 404

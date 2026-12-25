@@ -24,6 +24,37 @@ Loop and Shuffle take all visuals, only the best, or only your favorites. Every 
 
 ![The controls on a phone](docs/screenshots/controls.jpg)
 
+## Mapping
+
+Put visuals on the things in your room: a wall seen from the side, a screen, a drum, the front of a DJ table. Open **Mapping** in the controls, or press <kbd>M</kbd> on a keyboard at the Pi, and choose **Zones**.
+
+![The Mapping page with zones on a picture of the room](docs/screenshots/mapping.jpg)
+
+- **Zones** are places on your stage: rectangles, ellipses and polygons. Drag their corners until they fit, with the light on the wall as your guide. A rectangle keeps the right perspective, as a poster does that you see from the side. A zone can have a soft edge, turn or mirror its picture, or cover everything around it instead.
+- **Layers** are the pictures that play at the same time. Each shows the show, one visual, a setlist, a picture, a film, a color or a black mask, with its own opacity and way of mixing. A zone can show several layers, and a layer can be on several zones, either whole on each of them or as one large picture behind all windows.
+- **Setlists** are timelines. Every part is a visual that you choose, or a shuffle of all, the best, your favorites or your own selection. Each lasts for a time, for a number of bars, or until you press Next, and begins with a melt, a fade, a cut or through black. Every layer can have its own setlist.
+
+Everything can be undone, and a mapping can be saved for each place where you play.
+
+**Find shapes** does the first part of the work. With a camera at the Raspberry Pi the projector shows stripes for half a minute, and the studio works out what stands where. Without one, take a photo of the projection with your phone: that is enough for a flat wall and what hangs on it. The studio then proposes zones on a picture of your room, and you choose.
+
+**How many layers?** That depends on the visuals, so the studio measures it all the time and shows it as **Load**. If it gets close to the limit, layers get fewer points, and then take turns to move, before any frame is late. One layer too many is refused with the reason. A Raspberry Pi 3B+ shows three hard visuals at once with 55 frames in a second. Pictures, colors and masks cost very little, and so does one layer on many zones.
+
+At the projection, the same can be done with a controller, a keyboard or a mouse:
+
+| | Controller (Xbox / PlayStation) | Keyboard | Mouse |
+|---|---|---|---|
+| Move the zone or the corner | Left stick | W A S D | Drag |
+| Turn and scale the zone | Right stick | Q, E and +, − | |
+| Next corner, next zone | X, Y / Square, Triangle | C, V | Click |
+| What the strip shows | Cross pad and A / Cross | Arrows and Enter | Click, wheel |
+| Zones, Layers, Mapping | LB, RB / L1, R1 | Tab | Click |
+| Undo, redo | In the strip | Z, Y | In the strip |
+| New, delete | In the strip | N, Delete | In the strip |
+| Close | B / Circle | Esc | Right click |
+
+The lines and handles never appear while the show is live.
+
 ## Audio inputs
 
 The studio finds everything that can give it music and takes the best by itself. Choose another one in the controls, or in the bar on the projection. It also finds out how loud the music is, so there is no level to set.
@@ -47,6 +78,22 @@ A small app for Windows, macOS and Linux that sends the sound of a computer to t
 
 A cable gives the shortest way. [link/README.md](link/README.md) has details for each system.
 
+## In time with your set
+
+The studio hears the tempo in the music and changes visuals on the first beat of a bar. It gets even closer if something in your set tells it the beat:
+
+- **DJ players and mixers** with Pro DJ Link (Pioneer DJ, AlphaTheta) or StagelinQ (Denon DJ, Numark), over their network
+- **VirtualDJ**, and other programs with OS2L
+- **Ableton Link**, which most music programs have
+- **MIDI clock**, from a cable or from a computer with Motion Studio Link
+- **You**: tap **Tap** in the controls, or <kbd>T</kbd> on a keyboard at the Pi
+
+It takes the best of them by itself. The panel **Beat** shows the tempo and where it comes from.
+
+**TouchOSC** and other programs with OSC can move everything in the show. Switch that on under **System** and download the layout for your tablet or phone there.
+
+[docs/SYNC.md](docs/SYNC.md) explains each of them, the addresses for OSC, and which gear has been tested. Players, controllers, MIDI devices and the TouchOSC app have not been yet, so please tell how it went.
+
 ## Controller, keyboard and mouse
 
 Plug an Xbox or PlayStation controller, a keyboard or a mouse into a USB port of the Raspberry Pi and play the visuals like an instrument. Nothing has to be set up, and all of them work at the same time as the phones.
@@ -65,14 +112,16 @@ Plug an Xbox or PlayStation controller, a keyboard or a mouse into a USB port of
 | Bar with everything | Menu / Options, or the cross pad | Enter | Right click |
 | The same while live | Hold Menu / Options | Hold Enter | Hold the right button |
 | Library | In the bar | L, then type a name | In the bar |
+| Tap the tempo, move the beat | In the bar | T, and [ or ] | In the bar |
 | Hold, Loop, Shuffle | In the bar | O | In the bar |
+| [Mapping](#mapping) | In the bar | M | In the bar |
 | Show this list | In the bar | H | In the bar |
 
 ## Thousands of visuals
 
 Six visuals come with the studio. To get tens of thousands more:
 
-1. Connect the Raspberry Pi to the internet with a network cable.
+1. Connect the Raspberry Pi to the internet, by cable or Wi-Fi.
 2. Open the controls and choose **System**.
 3. Tap **Download**.
 
@@ -103,7 +152,7 @@ The PC plays every preset for ten seconds, takes its picture, and grades it, whi
 ```bash
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends git \
-  python3-pygame python3-numpy python3-pil python3-qrcode gcc \
+  python3-pygame python3-numpy python3-pil python3-qrcode python3-opencv gcc \
   alsa-utils bluez-alsa-utils libasound2-plugin-bluez \
   hostapd dnsmasq iptables rfkill
 git clone https://github.com/RandyNorthrup/pi-motion-studio.git
@@ -111,6 +160,8 @@ sudo pi-motion-studio/scripts/setup_pi_ap.sh
 ```
 
 The script turns the Wi-Fi chip of the Pi into a hotspot, lets phones find it as a loudspeaker, and starts the studio with every boot. The wired network stays as it is. The script can be run again at any time and keeps the Wi-Fi password. `MS_WIFI_SSID` and `MS_WIFI_PASS` choose a name and a password.
+
+With [Pi Home](https://github.com/RandyNorthrup/pi-home), the hotspot belongs to the home screen: it can be on together with a Wi-Fi or a cable, or be off. The script then leaves the network alone, and the codes on the picture show the way that works at the moment.
 
 At its first start the studio shows two codes to scan and the password of the controls:
 
@@ -130,13 +181,13 @@ flowchart LR
     Link["Computer<br>Motion Studio Link"]
   end
   subgraph Pi[Raspberry Pi]
-    Ears["Audio inputs"] --> Engine["Engine<br>C, built at the first start"] --> Show["Show<br>OpenGL ES 2, 60 frames per second"]
+    Ears["Audio inputs"] --> Engine["Engine<br>C, built at the first start"] --> Show["Show<br>OpenGL ES 2, 60 frames per second"] --> Stage["Mapping<br>layers on zones"]
     Web["Controls<br>port 8080"] <--> Show
   end
   Line --> Ears
   Bluetooth --> Ears
   Link -- "UDP, uncompressed" --> Ears
-  Show --> Projector
+  Stage --> Projector
   Phone <-- "Wi-Fi hotspot" --> Web
 ```
 

@@ -1,7 +1,10 @@
 """The password, sessions and protection against guessing."""
 
+import json
+
 import pytest
 
+from motion_studio import auth as auth_module
 from motion_studio.auth import RATE_LIMIT_MAX_FAILS, AuthManager
 
 HERE = "127.0.0.1"
@@ -54,3 +57,26 @@ def test_guessing_is_stopped_for_the_one_who_guesses(path):
     good, message = auth.sign_in(auth.first_password, "192.168.4.55")
     assert not good and "wait" in message
     assert auth.sign_in(auth.first_password, "192.168.4.56")[0]
+
+
+# -- the network -----------------------------------------------------------------------------------
+def test_pi_home_tells_where_the_network_is(tmp_path, monkeypatch):
+    """The file of the old hotspot may still be there. It does not count any more."""
+    old, told = tmp_path / "old.json", tmp_path / "told.json"
+    old.write_text(json.dumps({"ssid": "Old", "password": "12345678", "ap_enabled": True}), encoding="utf-8")
+    monkeypatch.setattr(auth_module, "WIFI_META_FILE", old)
+    monkeypatch.setattr(auth_module, "LOCAL_WIFI_META_FILE", tmp_path / "none.json")
+    monkeypatch.delenv("PI_HOME_NETWORK", raising=False)
+    assert auth_module.load_wifi_info()["ssid"] == "Old"
+    monkeypatch.setenv("PI_HOME_NETWORK", str(told))
+    assert not auth_module.load_wifi_info()["ap_enabled"], "Pi Home knows nothing yet"
+    facts = {"ssid": "Pi Home", "password": "EXAMPLE234", "portal_url": "http://192.168.4.1", "ap_enabled": False, "addresses": ["http://192.168.1.20", "http://10.0.0.2"], "wifi": "Home"}
+    told.write_text(json.dumps(facts), encoding="utf-8")
+    wifi = auth_module.load_wifi_info()
+    assert (wifi["ssid"], wifi["ap_enabled"], wifi["eth_url"], wifi["wifi"]) == ("Pi Home", False, "http://192.168.1.20", "Home")
+    told.write_text(json.dumps({**facts, "ap_enabled": True, "addresses": []}), encoding="utf-8")
+    wifi = auth_module.load_wifi_info()
+    assert wifi["ap_enabled"] and wifi["eth_url"].endswith(".local")
+    for broken in "", "[]", "{":
+        told.write_text(broken, encoding="utf-8")
+        assert not auth_module.load_wifi_info()["ap_enabled"]

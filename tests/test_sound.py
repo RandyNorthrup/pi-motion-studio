@@ -353,6 +353,23 @@ def test_other_messages_change_nothing(network, message):
     assert laptop.hello() == link.WAIT and len(network.inputs()) == 1
 
 
+def test_ticks_of_midi_clock_are_passed_on_if_the_computer_is_known(network):
+    laptop, ticks = Laptop(network), []
+    network.ticks = lambda *tick: ticks.append(tick[:5])
+    # The same bytes are in link/src/wire.rs.
+    tick = b"MSL1\x05" + LAPTOP_ID + bytes((0, 0, 0, 0, 0, 0x16, 0xE3, 0x60, 0, 0, 0, 97, 3))
+    laptop.say(tick)
+    laptop.hello()
+    laptop.say(tick)
+    laptop.hello()
+    assert ticks == []
+    number = f"computer:{LAPTOP_ID.hex()}"
+    network.known[number] = "Laptop"
+    laptop.say(tick[:-1])
+    laptop.say(tick)
+    assert soon(lambda: ticks) == [(number, "Laptop", 1_500_000, 97, 3)]
+
+
 def test_names_are_harmless_and_there_is_a_limit(network):
     for number in range(link.MOST + 4):
         laptop = Laptop(network, "Evil\n\x1b[31m" + "x" * 90 if number else "", bytes([number]) * 16)

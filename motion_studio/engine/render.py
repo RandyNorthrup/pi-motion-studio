@@ -7,7 +7,10 @@ the end of the frame the buffer is sent in one piece and the commands run:
 * ``quad`` places a single image. ``patches`` and ``lend`` put hundreds of
   them into one draw call.
 * ``fullscreen`` runs a shader over the whole picture, and ``grid`` over a net
-  of points that may bend an image.
+  of points that may bend an image. ``patch`` draws a rectangle that looks at
+  an image in perspective, with one of several ways to mix it with what is there.
+  ``quads`` draws any number of quads at once, or only the rows of them that
+  there is time for.
 * ``draw_to`` directs drawing to an offscreen image. These run before anything
   on the display, because the Pi pays dearly for every change of target.
 
@@ -36,7 +39,14 @@ UNITS = 8                # images that a shader can use at once, as t0 to t7
 
 _QUAD = struct.Struct("<" + "4f4B" * 4)
 _WHITE, _BLACK = (255, 255, 255), (0, 0, 0, 255)
-_QUADS, _FULL, _GRID = range(3)  # kinds of commands
+_QUADS, _FULL, _GRID, _PATCH, _SHAPES = range(5)  # kinds of commands
+BLENDS = {               # how the colors of a patch and those behind it are weighed
+    "normal": (G.ONE, G.ONE_MINUS_SRC_ALPHA), "add": (G.ONE, G.ONE), "screen": (G.ONE, G.ONE_MINUS_SRC_COLOR),
+    "multiply": (G.DST_COLOR, G.ONE_MINUS_SRC_ALPHA),
+    "invert": (G.ONE_MINUS_DST_COLOR, G.ONE_MINUS_SRC_COLOR),  # white turns everything over, and gray does it in part
+    "empty": (G.ZERO, G.ZERO),       # nothing is left of either
+    "least": (G.ZERO, G.SRC_COLOR),  # the darker one of both, or their product where the graphics chip cannot compare
+}
 
 _SPRITE_VS = """
 attribute vec2 a_pos; attribute vec2 a_uv; attribute vec4 a_rgba;
@@ -57,6 +67,14 @@ void main() {
 _GRID_VS = """
 attribute vec2 a_pos; attribute vec2 a_uv; uniform vec4 u_view; varying vec2 uv; varying vec2 spot;
 void main() { uv = a_uv; spot = a_pos / vec2(1280.0, 720.0); gl_Position = vec4(a_pos * u_view.xy + u_view.zw, 0.0, 1.0); }
+"""
+_PATCH_VS = """
+attribute vec2 a_pos; uniform vec4 u_view; uniform vec4 u_box; uniform vec3 u_x; uniform vec3 u_y; uniform vec3 u_1;
+varying vec2 uv; varying vec3 spot;
+void main() {
+  uv = a_pos * 0.5 + 0.5; vec2 at = mix(u_box.xy, u_box.zw, uv);
+  spot = u_x * at.x + u_y * at.y + u_1; gl_Position = vec4(at * u_view.xy + u_view.zw, 0.0, 1.0);
+}
 """
 _COPY_FS = """
 precision mediump float; varying vec2 uv; uniform sampler2D t0; uniform vec3 u_tint;
@@ -146,6 +164,7 @@ class Texture:
         return tex
 
     def _upload(self, pixels):
+        """Send the pixels, or with None only find room for them."""
         gl = self.ren.gl
         self.ren.bind(0, self.name)
         if self.name in self._sized:
@@ -156,7 +175,7 @@ class Texture:
             for key, value in ((G.MIN_FILTER, G.LINEAR_MIPMAP_NEAREST if self.mipmap else plain),
                                (G.MAG_FILTER, plain), (G.WRAP_S, wrap), (G.WRAP_T, wrap)):
                 gl.glTexParameteri(G.TEXTURE_2D, key, value)
-            gl.glTexImage2D(G.TEXTURE_2D, 0, self.fmt, self.width, self.height, 0, self.fmt, G.UNSIGNED_BYTE, _pointer(pixels))
+            gl.glTexImage2D(G.TEXTURE_2D, 0, self.fmt, self.width, self.height, 0, self.fmt, G.UNSIGNED_BYTE, None if pixels is None else _pointer(pixels))
             self._sized.add(self.name)
         if self.mipmap:
             gl.glGenerateMipmap(G.TEXTURE_2D)
@@ -186,17 +205,21 @@ class Region:
 
 
 class Target:
-    """An offscreen image that can be drawn to and then used as a texture."""
+    """An offscreen image that can be drawn to and then used as a texture. It is empty at first, unless somebody promises to draw all of it."""
 
-    def __init__(self, renderer, width, height, *, repeat=False):
+    def __init__(self, renderer, width, height, *, repeat=False, empty=True):
         self.ren = renderer
         self.tex = Texture(renderer, width, height, G.RGBA, repeat=repeat)
-        self.tex._upload(np.zeros((height, width, 4), np.uint8))
+        self.tex._upload(None)
         gl = renderer.gl
         self.fbo = gl.one(gl.glGenFramebuffers)
         gl.glBindFramebuffer(G.FRAMEBUFFER, self.fbo)
         gl.glFramebufferTexture2D(G.FRAMEBUFFER, G.COLOR_ATTACHMENT0, G.TEXTURE_2D, self.tex.name, 0)
         status = gl.glCheckFramebufferStatus(G.FRAMEBUFFER)
+        # The graphics chip does this in no time. Sending zeros took it up to 9 ms on a Raspberry Pi 3.
+        if empty and status == G.FRAMEBUFFER_COMPLETE:
+            gl.glClearColor(0, 0, 0, 0)
+            gl.glClear(G.COLOR_BUFFER_BIT)
         gl.glBindFramebuffer(G.FRAMEBUFFER, 0)
         if status != G.FRAMEBUFFER_COMPLETE:
             raise G.GLError(f"framebuffer status {status:#x}")
@@ -225,12 +248,16 @@ class Renderer:
         gl.glPixelStorei(G.UNPACK_ALIGNMENT, 1)
         gl.glPixelStorei(G.PACK_ALIGNMENT, 1)
         gl.glBlendFunc(G.ONE, G.ONE_MINUS_SRC_ALPHA)
+        gl.glGetError()
+        gl.glBlendEquation(G.MIN)
+        self.compares = not gl.glGetError()    # an extension of ES 2 that nearly every graphics chip has
+        gl.glBlendEquation(G.FUNC_ADD)
         self._sprite = Shader(gl, _SPRITE_VS, _SPRITE_FS)
         self._effects = {}
         self._grids = {}
         self._copy = self.shader(_COPY_FS)
         self._full_vbo, self._index = gl.one(gl.glGenBuffers), gl.one(gl.glGenBuffers)
-        self._buffer = gl.one(gl.glGenBuffers)
+        self._buffer, self._shapes = gl.one(gl.glGenBuffers), gl.one(gl.glGenBuffers)
         self._waiting = [[None, None, []]]     # passes to run: target, clear color, commands
         self._shown = []                       # commands of this frame that already are on the display
         self._background = (0, 0, 0, 255)
@@ -271,6 +298,12 @@ class Renderer:
             self._effects[fragment] = self._compile(_GRID_VS, fragment, ("a_pos", "a_uv"))
         return self._effects[fragment]
 
+    def patch_shader(self, fragment):
+        """Compile an effect for ``patch``. It receives ``uv`` in the rectangle and ``spot``, the place in the image times its z."""
+        if fragment not in self._effects:
+            self._effects[fragment] = self._compile(_PATCH_VS, fragment, ("a_pos",))
+        return self._effects[fragment]
+
     def own_shader(self, fragment, *, grid=False):
         """Compile an effect for ``fullscreen`` or ``grid`` that is not kept for others. For a grid, ``spot`` is the place in the picture."""
         return self._compile(_GRID_VS if grid else _FULL_VS, fragment, ("a_pos", "a_uv") if grid else ("a_pos",), owner=self)
@@ -307,8 +340,8 @@ class Renderer:
         gl.glViewport(0, 0, *size)
         self._view = (2 / SCREEN_W, -2 / SCREEN_H * self._flip, -1.0, self._flip)
 
-    def target(self, width, height, *, repeat=False):
-        return Target(self, width, height, repeat=repeat)
+    def target(self, width, height, **facts):
+        return Target(self, width, height, **facts)
 
     def draw_to(self, target, clear=None):
         """Direct what follows to an offscreen target, or back to the display with None."""
@@ -376,6 +409,23 @@ class Renderer:
         self._quad_floats[first:first + n, :, :4] = shape + np.array((x, y, 0, 0), np.float32)
         self._quad_colors[first:first + n] = self.tint(color, alpha)
 
+    def record(self, paint):
+        """Draw with ``paint``, which may only use ``quad`` and ``patches``, and return what ``repeat`` needs to draw the same again."""
+        first, commands, self._last = self._used, self._waiting[-1][2], None
+        before = len(commands)
+        paint()
+        self._last = None
+        return bytes(self._quads[first * _QUAD.size:self._used * _QUAD.size]), [(command[1], command[3]) for command in commands[before:]]
+
+    def repeat(self, recorded):
+        """Draw what was recorded. The images have to be there still."""
+        quads, draws = recorded
+        start = self._used * _QUAD.size
+        if start + len(quads) <= len(self._quads):
+            self._quads[start:start + len(quads)] = quads
+            for name, count in draws:
+                self._reserve(name, count)
+
     def lend(self, most):
         """Memory for quads that other code writes: the address of the first, and for how many there is room.
 
@@ -396,13 +446,22 @@ class Renderer:
         """Run a full-screen effect over up to eight textures, or only between two ``rows`` (0 top, 1 bottom)."""
         self._note(_FULL, shader, self._sources(textures), blend, {**uniforms, "u_rows": rows})
 
+    def patch(self, shader, box, warp, *textures, blend="normal", **uniforms):
+        """Draw the rectangle ``box`` (left, top, right, bottom). ``warp`` is the 3 x 3 matrix from places on the display to places in an image."""
+        columns = {name: tuple(map(float, column)) for name, column in zip(("u_x", "u_y", "u_1"), np.transpose(warp), strict=True)}
+        self._note(_PATCH, shader, self._sources(textures), BLENDS[blend], {**uniforms, **columns, "u_box": tuple(map(float, box))})
+
+    def quads(self, shader, corners, *textures, blend="normal", rows=None, **uniforms):
+        """Draw quads with a ``grid_shader``, from an (n, 4, 4) array of corners (x, y, u, v). ``rows`` of an offscreen image limits that to a first and a last one."""
+        self._note(_SHAPES, shader, np.ascontiguousarray(corners, np.float32), self._sources(textures), blend, rows, uniforms)
+
     def backdrop(self, tex, tint=(1.0, 1.0, 1.0), rows=(0.0, 1.0)):
         """Copy an opaque image over the frame without blending."""
         self.fullscreen(self._copy, tex, rows=rows, u_tint=tint)
 
     @staticmethod
     def _sources(textures):
-        return tuple((tex.tex if isinstance(tex, Target) else tex).name for tex in textures)
+        return tuple(0 if tex is None else (tex.tex if isinstance(tex, Target) else tex).name for tex in textures)
 
     # -- drawing -----------------------------------------------------------------
     def flush(self):
@@ -423,6 +482,11 @@ class Renderer:
                 self._clear(clear)
                 self._run(commands)
                 self._shown += commands
+
+    def finish(self):
+        """Run everything and wait for the graphics chip, to learn how long it takes."""
+        self.flush()
+        self.gl.glFinish()
 
     @staticmethod
     def _covered(commands):
@@ -453,7 +517,7 @@ class Renderer:
                 gl.glDrawElements(G.TRIANGLES, count * 6, G.UNSIGNED_SHORT, first * 12)
             else:
                 ready = False
-                (self._run_fullscreen if kind == _FULL else self._run_grid)(*command[1:])
+                (self._run_fullscreen if kind == _FULL else self._run_grid if kind == _GRID else self._run_patch if kind == _PATCH else self._run_shapes)(*command[1:])
 
     def _begin(self, effect):
         """Set up the state shared by all quads."""
@@ -481,6 +545,20 @@ class Renderer:
         gl.glVertexAttribPointer(0, 2, G.FLOAT, 0, 0, None)
         gl.glDrawArrays(G.TRIANGLE_STRIP, 0, 4)
 
+    def _run_patch(self, shader, textures, blend, uniforms):
+        gl = self.gl
+        self._use(shader)
+        shader.set(u_view=self._view, **uniforms)
+        for unit, texture in enumerate(textures):
+            self.bind(unit, texture)
+        gl.glEnable(G.BLEND)
+        gl.glBlendFunc(*blend)
+        gl.glBindBuffer(G.ARRAY_BUFFER, self._full_vbo)
+        self._arrays(0b001)
+        gl.glVertexAttribPointer(0, 2, G.FLOAT, 0, 0, None)
+        gl.glDrawArrays(G.TRIANGLE_STRIP, 0, 4)
+        gl.glBlendFunc(*BLENDS["normal"])
+
     def _run_grid(self, shader, points, columns, textures, uniforms):
         gl = self.gl
         if (len(points), columns) not in self._grids:
@@ -498,6 +576,32 @@ class Renderer:
         gl.glVertexAttribPointer(1, 2, G.FLOAT, 0, 16, 8)
         gl.glBindBuffer(G.ELEMENT_ARRAY_BUFFER, order)
         gl.glDrawElements(G.TRIANGLES, count, G.UNSIGNED_SHORT, None)
+
+    def _run_shapes(self, shader, corners, textures, blend, rows, uniforms):
+        gl, compare = self.gl, blend == "least" and self.compares
+        self._use(shader)
+        shader.set(u_view=self._view, **uniforms)
+        for unit, texture in enumerate(textures):
+            self.bind(unit, texture)
+        gl.glEnable(G.BLEND)
+        gl.glBlendFunc(*BLENDS[blend])
+        if compare:
+            gl.glBlendEquation(G.MIN)
+        if rows:
+            gl.glEnable(G.SCISSOR_TEST)
+            gl.glScissor(0, rows[0], SCREEN_W, rows[1] - rows[0])
+        gl.glBindBuffer(G.ARRAY_BUFFER, self._shapes)
+        gl.glBufferData(G.ARRAY_BUFFER, corners.nbytes, _pointer(corners), G.STREAM_DRAW)
+        self._arrays(0b011)
+        gl.glVertexAttribPointer(0, 2, G.FLOAT, 0, 16, None)
+        gl.glVertexAttribPointer(1, 2, G.FLOAT, 0, 16, 8)
+        gl.glBindBuffer(G.ELEMENT_ARRAY_BUFFER, self._index)
+        gl.glDrawElements(G.TRIANGLES, len(corners) * 6, G.UNSIGNED_SHORT, None)
+        if rows:
+            gl.glDisable(G.SCISSOR_TEST)
+        if compare:
+            gl.glBlendEquation(G.FUNC_ADD)
+        gl.glBlendFunc(*BLENDS["normal"])
 
     def _build_grid(self, points, columns):
         gl, rows = self.gl, points // (columns + 1) - 1
@@ -543,6 +647,14 @@ class Renderer:
             ready = 2, self._read_pixels
         self._target(None)
         return ready
+
+    def read(self, target):
+        """The pixels of an offscreen image, as (rows, columns, 4). Drawing to it has to be long over, or this waits."""
+        pixels = np.zeros((target.tex.height, target.tex.width, 4), np.uint8)
+        self.gl.glBindFramebuffer(G.FRAMEBUFFER, target.fbo)
+        self.gl.glReadPixels(0, 0, target.tex.width, target.tex.height, G.RGBA, G.UNSIGNED_BYTE, _pointer(pixels))
+        self._target(None)
+        return pixels
 
     def screenshot(self):
         """Return the current back buffer as an RGB array, top row first."""

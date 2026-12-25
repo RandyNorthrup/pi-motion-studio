@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 import logging
 import sqlite3
+from time import monotonic
 
 import numpy as np
 from PIL import Image
@@ -19,6 +20,9 @@ import pygame
 from ..engine.render import SCREEN_H as H, SCREEN_W as W, Texture
 from ..gfx import AMBER, BLACK, KEY, PANEL, RED, SOFT, WHITE
 from .inputs import Inputs
+from .mapdesk import KEYS as MAP, PATIENCE as MAP_PATIENCE, MapDesk
+from .sync.clock import KINDS
+from .sync.hub import STEP
 
 log = logging.getLogger(__name__)
 
@@ -27,8 +31,8 @@ DIRECT = {
     "pad a": "next", "pad b": "back", "pad x": "splash", "pad y": "like", "pad l1": "calmer", "pad r1": "wilder",
     "pad menu": "bar", "pad view": "blackout", "pad up": "bar", "pad down": "bar", "pad left": "bar", "pad right": "bar",
     "space": "next", "n": "next", "right": "next", "backspace": "back", "left": "back", "up": "wilder", "down": "calmer",
-    "b": "splash", "f": "like", "delete": "hide", "o": "order", "l": "list", "return": "bar", "tab": "bar", "h": "help", "f1": "help", "i": "card",
-    ".": "blackout", "0": "blackout",
+    "b": "splash", "f": "like", "delete": "hide", "o": "order", "l": "list", "return": "bar", "tab": "bar", "h": "help", "f1": "help", "i": "card", "m": "map",
+    ".": "blackout", "0": "blackout", "t": "tap", "[": "later", "]": "earlier",
     "mouse": "touch", "mouse middle": "next", "mouse right": "bar", "mouse back": "back", "mouse forward": "next",
 }
 MENU = {
@@ -39,7 +43,7 @@ MENU = {
 }
 ORDERS = {"one": "Hold", "loop": "Loop", "shuffle": "Shuffle"}
 POOLS = {"all": "All", "best": "Best", "liked": "Favorites"}
-MENUS = {"bar", "list", "help", "card"}
+MENUS = {"bar", "list", "help", "card", "map"}
 LONG, LONG_FOR = ("pad menu", "return", "mouse right"), 1.0  # what opens the bar while the show is live, and after how many seconds
 TIMES = 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600
 REACTIONS = tuple(range(25, 401, 25))
@@ -71,7 +75,8 @@ class Desk:
     def __init__(self, studio, gfx, lights):
         self.studio, self.gfx, self.lights = studio, gfx, lights
         self.inputs = Inputs()
-        self.open = ""                  # "bar", "list", "help" or nothing
+        self.open = ""                  # "bar", "list", "help", "map" or nothing
+        self.pick = None                # who gets the visual that is chosen in the list, if it is not for the show
         self.focus, self.idle, self.shown, self._fresh = 1, 0.0, 0.0, True
         self._zoom_wheel = 0.0
         self.text, self.pool, self.page, self.spot = "", "all", 0, 0
@@ -93,13 +98,17 @@ class Desk:
                    lambda by: self._set("show_sensitivity", REACTIONS, by)),
             Button("Audio input", lambda: _short(self._input(), 14), lambda: self._listen(1), self._listen),
             Button("Library", lambda: "Browse", lambda: self.do("list")),
+            Button("Mapping", lambda: "Locked" if studio.live else "Edit", lambda: self.do("map")),
             Button("This visual", lambda: "Hide", lambda: self.do("hide")),
             Button("Projection", lambda: "Live" if studio.live else "Go live", self._go_live),
             Button("Controls", lambda: "Help", lambda: self.do("help")),
         ]
+        if studio.sync is not None:
+            self.buttons.insert(9, Button(self._beat_from, lambda: f"{studio.clock.tempo:.0f}" if studio.clock.tempo else "Tap", lambda: self.do("tap"), self._follow))
         if studio.home:
             self.buttons.append(Button("Studio", lambda: "Home", self._go_home))
         self.place = min(PLACE, (W - 18) / len(self.buttons))
+        self.map = MapDesk(self)
 
     # -- what can be done -----------------------------------------------------------
     def _liked(self):
@@ -118,6 +127,16 @@ class Desk:
             sound = inputs[step(tuple(inputs), ears.source.input.id, by, around=True) if ears.source and ears.source.input.id in inputs else next(iter(inputs))]
             self.studio.choose_input(sound.id, sound.name)
             self.studio.set_toast(f"Audio input: {sound.name}")
+
+    def _beat_from(self):
+        source = self.studio.clock.source
+        return KINDS[source].short if source else "Tempo"
+
+    def _follow(self, by):
+        """Take the beat from another source."""
+        self._set("sync_source", ("auto", *(source["name"] for source in sorted(self.studio.clock.sources, key=lambda source: source["title"]))), by, around=True)
+        chosen = self.studio.sync_source
+        self.studio.set_toast("The best source gives the beat" if chosen == "auto" else f"Beat from: {KINDS[chosen].title}")
 
     def _set(self, name, values, by, *, around=False):
         self.studio.apply({name: step(values, getattr(self.studio, name), by, around=around)})
@@ -141,6 +160,12 @@ class Desk:
             studio.set_toast(f"Sequence: {ORDERS[studio.show_order]}")
         elif what == "blackout":
             studio.apply({"blackout": not studio.blackout})
+        elif what in ("tap", "earlier", "later"):
+            if studio.sync is not None and what == "tap":
+                studio.sync.tap()
+            elif studio.sync is not None:
+                studio.sync.nudge(STEP if what == "earlier" else -STEP)
+                studio.set_toast(f"Beat {studio.sync_offset:+} ms")
         elif what == "card":
             studio.show_qr_overlay = not studio.show_qr_overlay
         elif what in ("like", "hide") and lights.picture is not None:
@@ -152,8 +177,21 @@ class Desk:
                 self._judge(lights.picture.id, hidden=True)
                 studio.show_wish = "next"
                 studio.set_toast("Hidden. The controls can bring it back.")
+        elif what == "map":
+            if not studio.live:     # the audience must not see the lines of the editor
+                studio.plans.switch(True)
+                self._show(what)
         elif what in ("bar", "list", "help"):
             self._show(what)
+
+    def choose(self, pick):
+        """Let somebody choose a visual for the mapping."""
+        self._show("list")
+        self.pick = pick
+
+    def close_menu(self):
+        """Close what is open. A list that was opened from the editor leads back there."""
+        self.open, self.pick = "map" if self.pick else "", None
 
     def _go_live(self):
         self.studio.apply({"live": not self.studio.live})
@@ -163,7 +201,7 @@ class Desk:
         self.studio.running = False
 
     def _show(self, what):
-        self.open, self.idle = what, 0.0
+        self.open, self.idle, self.pick = what, 0.0, None
         if what == "list":
             self.text, self.pool = "", self.studio.show_pool
             self._turn_to(0)
@@ -210,8 +248,11 @@ class Desk:
     def _in_list(self, what):
         last = len(self.entries) - 1
         if what == "ok" and self.entries:
-            self.studio.show_wish = self.entries[self.spot]["id"]
-            self.open = ""
+            if self.pick:
+                self.pick(self.entries[self.spot])
+            else:
+                self.studio.show_wish = self.entries[self.spot]["id"]
+            self.close_menu()
         elif what == "left" and self.spot > 0:
             self.spot -= 1
         elif what == "right" and self.spot < last:
@@ -260,6 +301,8 @@ class Desk:
         if self.open == "bar":
             at = round((x - self._bar_x(0)) / self.place)
             return at if abs(y - BAR_Y) < 46 and 0 <= at < len(self.buttons) else None
+        if self.open == "map":
+            return self.map.under(x, y)
         if self.open == "list":
             column, row = round((x - self._card_at(0)[0]) / STEP_X), round((y - TOP) / STEP_Y)
             at = row * COLUMNS + column
@@ -276,18 +319,23 @@ class Desk:
     def _touch(self):
         """A click with the left button."""
         x, y = self.inputs.pointer
+        if self.open == "map":
+            self.map.touch(x, y)
+            return
         under = self._under(x, y)
         if under is not None:
             self._focus(under)
             (self._in_bar if self.open == "bar" else self._in_list)("ok")
         elif self.open and not (self.open == "bar" and y > BAR_Y - 100):
-            self.open = ""
+            self.close_menu()
         elif not self.open:
             self.lights.steer.splash(x, y)
 
     def _focus(self, number):
         if self.open == "bar":
             self.focus = number
+        elif self.open == "map":
+            self.map.focus = number
         else:
             self.spot = number
 
@@ -307,6 +355,8 @@ class Desk:
             self._in_list("page back" if wheel > 0 else "page on")
         elif self.open == "bar" and self.buttons[self.focus].change:
             self.buttons[self.focus].change(1 if wheel > 0 else -1)
+        elif self.open == "map":
+            self.map.press("up" if wheel > 0 else "down")
         elif not self.open:
             self._zoom_wheel = max(-1.0, min(1.0, self._zoom_wheel + wheel * 0.5))
 
@@ -317,8 +367,10 @@ class Desk:
         inputs.update(dt)
         pressed, typed, drags, wheel = inputs.take()
         self.idle = 0.0 if pressed or typed or wheel or moved else self.idle + dt
-        if self.open and self.idle > PATIENCE:
-            self.open = ""
+        if self.open == "map" and (drags or any(inputs.stick(axis) for axis in range(4))):
+            self.idle = 0.0
+        if self.open and self.idle > (MAP_PATIENCE if self.open == "map" or self.pick else PATIENCE) or self.studio.live and (self.open == "map" or self.pick):
+            self.open, self.pick = "", None
         searching = self.open == "list"  # already before: the key that opens the list is not a part of the text
         for name in pressed:
             self._press(name)
@@ -326,12 +378,21 @@ class Desk:
         if typed and searching and self.open == "list":
             self.text = (self.text + typed).lstrip()[:40]
             self._turn_to(0)
+        while self.studio.desk_wishes:
+            self.do(self.studio.desk_wishes.popleft())
         self._hover(moved)
         if wheel:
             self._roll(wheel)
         self._steer(dt, drags)
         if self.open == "list" and self.lights.library is not None:
             self._fetch()
+
+    def wait(self, dt):
+        """The projection shows patterns for a camera. Any button ends that."""
+        self.inputs.update(dt)
+        self.open, self.idle = "map" if self.open == "map" else "", 0.0     # the editor gets what has been found
+        if any(name not in ("pad new", "pad gone") for name in self.inputs.take()[0]):
+            self.studio.finder.stop()
 
     def _hold(self):
         """While the show is live, holding a button opens the bar. It has to be let go before it counts again."""
@@ -346,7 +407,7 @@ class Desk:
             new = name == "pad new"
             self.studio.set_toast(f"Controller connected. {menu} opens the bar." if new else "Controller disconnected", "good" if new else "bad", 5.0)
             return
-        what = MENU.get(name) if self.open else None
+        what = MAP.get(name) if self.open == "map" else MENU.get(name) if self.open else None
         if self.open in ("", "bar"):
             what = what or DIRECT.get(name)
         if self.studio.live and not self.open and what in MENUS:
@@ -362,19 +423,22 @@ class Desk:
         elif what in ("help", "blackout"):
             self.do(what)
         elif what == "close":
-            self.open = ""
+            self.close_menu()
         else:
-            (self._in_bar if self.open == "bar" else self._in_list)(what)
+            {"bar": self._in_bar, "map": self.map.press, "list": self._in_list}[self.open](what)
 
     def _steer(self, dt, drags):
-        """Sticks, keys and the mouse move the picture."""
+        """Sticks, keys and the mouse move the picture, or a zone of the mapping."""
+        if self.open == "map":
+            self.map.steer(dt, drags)
         inputs, steer, free = self.inputs, self.lights.steer, not self.open
         keys = inputs.held if free else lambda *_: 0
         left_x, left_y = (inputs.stick(axis) if free else 0.0 for axis in (pygame.CONTROLLER_AXIS_LEFTX, pygame.CONTROLLER_AXIS_LEFTY))
-        steer.push_x, steer.push_y = left_x + keys("a", "d"), left_y + keys("w", "s")
-        steer.turn = inputs.stick(pygame.CONTROLLER_AXIS_RIGHTX) + keys("q", "e")
-        steer.zoom = -inputs.stick(pygame.CONTROLLER_AXIS_RIGHTY) + keys("-", "+") + self._zoom_wheel
-        steer.swirl = inputs.stick(pygame.CONTROLLER_AXIS_TRIGGERRIGHT) - inputs.stick(pygame.CONTROLLER_AXIS_TRIGGERLEFT) + keys("z", "x")
+        hand = self.studio.hand
+        steer.push_x, steer.push_y = left_x + keys("a", "d") + hand["push_x"], left_y + keys("w", "s") + hand["push_y"]
+        steer.turn = inputs.stick(pygame.CONTROLLER_AXIS_RIGHTX) + keys("q", "e") + hand["turn"]
+        steer.zoom = -inputs.stick(pygame.CONTROLLER_AXIS_RIGHTY) + keys("-", "+") + self._zoom_wheel + hand["zoom"]
+        steer.swirl = inputs.stick(pygame.CONTROLLER_AXIS_TRIGGERRIGHT) - inputs.stick(pygame.CONTROLLER_AXIS_TRIGGERLEFT) + keys("z", "x") + hand["swirl"]
         self._zoom_wheel *= max(0.0, 1 - dt * 4)
         if free:
             for drag in drags:
@@ -384,7 +448,14 @@ class Desk:
         """Draw the open menu and the pointer over the picture."""
         self.shown = min(1.0, self.shown + dt * 6) if self.open else 0.0
         if self.lights.library is not None and self.open:
-            {"bar": self._draw_bar, "list": self._draw_list, "help": self._draw_help}[self.open](self.shown)
+            {"bar": self._draw_bar, "list": self._draw_list, "help": self._draw_help, "map": self.map.draw}[self.open](self.shown)
+        pointing = self.studio.pointing
+        if pointing and not self.open and not self.studio.live and self.studio.plans.on:
+            left = pointing[2] - monotonic()
+            if left > 0:
+                self.map.mark(*pointing[:2], min(1.0, left * 3))
+            else:
+                self.studio.pointing = None
         if self.inputs.pointer and self.inputs.moved < POINTER and (self.open or not self.studio.live):
             x, y = self.inputs.pointer
             alpha = min(1.0, (POINTER - self.inputs.moved) * 3)
@@ -392,21 +463,37 @@ class Desk:
             self.gfx.draw(self.gfx.disc, x, y, 10, color=WHITE, alpha=alpha)
 
     def _draw_bar(self, alpha):
-        gfx, y, studio = self.gfx, BAR_Y + (1 - alpha) * 24, self.studio
+        studio, picture = self.studio, self.lights.picture
+        buttons = [(button.caption() if callable(button.caption) else button.caption, button.value(), button.caption == self._beat_from) for button in self.buttons]
+        beat = int(studio.clock.bar_position) if studio.clock and studio.clock.tempo else None
+        shown = alpha, picture.name if picture else "", studio.live, studio.blackout, self.focus, beat, buttons
+        self.gfx.keep("bar", shown, lambda: self._paint_bar(*shown))
+
+    def _paint_bar(self, alpha, name, live, blackout, focus, now, buttons):
+        gfx, y = self.gfx, BAR_Y + (1 - alpha) * 24
         gfx.rect(0, y - 78, W, H, PANEL, 0.95 * alpha)
-        picture = self.lights.picture
-        gfx.text(_short(picture.name, 90) if picture else "", 22, y - 54, 24, WHITE, align=0.0, alpha=alpha, fit=W - 220)
-        if studio.live:
+        gfx.text(_short(name, 90), 22, y - 54, 24, WHITE, align=0.0, alpha=alpha, fit=W - 220)
+        if live:
             gfx.plate(W - 52, y - 54, 64, 28, RED, alpha, 4)
             gfx.text("LIVE", W - 52, y - 54, 20, WHITE, alpha=alpha)
-        for number, button in enumerate(self.buttons):
-            x, chosen = self._bar_x(number), number == self.focus
-            on = button.caption == "Output" and studio.blackout or button.caption == "Projection" and studio.live
+        for number, (caption, value, ticks) in enumerate(buttons):
+            x, chosen = self._bar_x(number), number == focus
+            on = caption == "Output" and blackout or caption == "Projection" and live
             gfx.plate(x, y + 8, self.place - 6, 76, AMBER if chosen else RED if on else KEY, alpha, 6)
-            gfx.text(button.caption, x, y - 10, 18, BLACK if chosen else WHITE if on else SOFT, alpha=alpha, fit=self.place - 16)
-            gfx.text(button.value(), x, y + 18, 25, BLACK if chosen else WHITE, alpha=alpha, fit=self.place - 16)
+            gfx.text(caption, x, y - 10, 18, BLACK if chosen else WHITE if on else SOFT, alpha=alpha, fit=self.place - 16)
+            gfx.text(value, x, y + 18, 25, BLACK if chosen else WHITE, alpha=alpha, fit=self.place - 16)
+            if ticks and now is not None:   # four little lights, one for each beat of the bar
+                for beat in range(4):
+                    lit = now == beat
+                    gfx.rect(x + (beat - 1.5) * (self.place - 16) / 4 - 6, y + 36, 12, 4, (BLACK if chosen else AMBER) if lit else SOFT, alpha * (1.0 if lit else 0.35))
 
     def _draw_list(self, alpha):
+        pictures = {number: picture for number, picture in self._pictures.items() if isinstance(picture, Texture)}
+        cards = [(entry["id"], entry["name"], entry["liked"], entry["hidden"], pictures.get(entry["id"])) for entry in self.entries]
+        waiting = self._coming is not None or self._wanted is not None
+        self.gfx.keep("list", (alpha, self.text, self.pool, self.count, self.page, self.pages, self.spot, waiting, cards), lambda: self._paint_list(alpha, pictures))
+
+    def _paint_list(self, alpha, pictures):
         gfx = self.gfx
         gfx.screen(BLACK, 0.92 * alpha)
         gfx.text(self.text or "Type to search", 58, 56, 38, WHITE if self.text else SOFT, align=0.0, alpha=alpha, fit=620)
@@ -415,11 +502,11 @@ class Desk:
             gfx.text(EMPTY[self.pool] if not self.text else "Nothing found", W / 2, H / 2, 32, SOFT, alpha=alpha)
         for spot, entry in enumerate(self.entries):
             x, y = self._card_at(spot)
-            chosen, pixels = spot == self.spot, self._pictures.get(entry["id"])
+            chosen, picture = spot == self.spot, pictures.get(entry["id"])
             if chosen:
                 gfx.plate(x, y + 11, CARD[0] + 12, CARD[1] + 34, AMBER, alpha, 6)
-            if isinstance(pixels, Texture):
-                gfx.picture(pixels, x, y, *CARD, alpha=alpha * (0.3 if entry["hidden"] else 1.0))
+            if picture is not None:
+                gfx.picture(picture, x, y, *CARD, alpha=alpha * (0.3 if entry["hidden"] else 1.0))
             else:
                 gfx.rect(x - CARD[0] / 2, y - CARD[1] / 2, *CARD, KEY, alpha)
             if entry["liked"]:
@@ -428,6 +515,9 @@ class Desk:
             gfx.text(_short(entry["name"], 40), x - CARD[0] / 2 + 2, y + CARD[1] / 2 + 13, 18, BLACK if chosen else WHITE, align=0.0, alpha=alpha, fit=CARD[0] - 4)
 
     def _draw_help(self, alpha):
+        self.gfx.keep("help", (alpha, self.inputs.playstation), lambda: self._paint_help(alpha))
+
+    def _paint_help(self, alpha):
         gfx = self.gfx
         a, b, x_, y_, menu, view, l1, r1, l2, r2 = (
             ("Cross", "Circle", "Square", "Triangle", "Options", "Create", "L1", "R1", "L2", "R2") if self.inputs.playstation
@@ -446,14 +536,16 @@ class Desk:
             ("Bar while live", f"Hold {menu}", "Hold Enter", "Hold right"),
             ("Library", "In the bar", "L, then type", "In the bar"),
             ("Sequence", "In the bar", "O", "In the bar"),
+            ("Mapping", "In the bar", "M", "In the bar"),
+            ("Tap the tempo, move the beat", "In the bar", "T, and [ or ]", "In the bar"),
         )
         gfx.screen(BLACK, 0.92 * alpha)
         columns = 80, 480, 760, 1020
         for x, title in zip(columns, ("Controls", "Controller", "Keyboard", "Mouse"), strict=True):
             gfx.text(title, x, 60, 32, WHITE, align=0.0, alpha=alpha)
         for number, line in enumerate(lines):
-            y = 118 + number * 44
-            gfx.rect(80, y - 22, W - 160, 1, SOFT, 0.25 * alpha)
+            y = 106 + number * 40
+            gfx.rect(80, y - 20, W - 160, 1, SOFT, 0.25 * alpha)
             for x, text, color in zip(columns, line, (SOFT, WHITE, WHITE, WHITE), strict=True):
                 if text:
                     gfx.text(text, x, y, 25, color, align=0.0, alpha=alpha)
