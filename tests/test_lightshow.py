@@ -1,7 +1,7 @@
 """The light show: the language of MilkDrop presets, the engine, the collection and the controls."""
 
 import contextlib
-from dataclasses import replace
+from dataclasses import asdict, replace
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -19,9 +19,11 @@ import pytest
 
 from motion_studio.app import Show
 from motion_studio.engine.render import Texture
-from motion_studio.lightshow import download, ears, inputs, library as collection, presets, shaders
+from motion_studio.lightshow import download, ears, finder, inputs, library as collection, presets, shaders, shapes
 from motion_studio.lightshow.canvas import Canvas, Effects, noise
 from motion_studio.lightshow.desk import Desk
+from motion_studio.lightshow.mapdesk import ROW, STRIP
+from motion_studio.lightshow.mapping import Mapping
 from motion_studio.lightshow.eel import EelError
 from motion_studio.lightshow.library import Entry, Library
 from motion_studio.lightshow.native import EngineError, Look, engine
@@ -834,7 +836,7 @@ def test_the_audience_never_sees_a_menu_by_accident(stage, player):
 
 
 def test_blackout_works_from_everywhere(stage, player):
-    for menu in ("", "bar", "list", "help"):
+    for menu in ("", "bar", "list", "help", "map"):
         player.desk.open = menu
         player.press("BACK")
         assert stage.studio.blackout and player.desk.open == menu
@@ -845,6 +847,184 @@ def test_blackout_works_from_everywhere(stage, player):
     assert stage.studio.blackout
 
 
+# -- the mapping at the projection -------------------------------------------------------------------
+def corners(stage, number=0):
+    return np.array(stage.studio.plans.mapping.zones[number].points)
+
+
+def test_a_controller_moves_zones_and_corners(stage, player):
+    plans, desk = stage.studio.plans, player.desk
+    player.type("m")
+    assert desk.open == "map" and plans.on
+    pad, before = desk.inputs.pads[7], corners(stage)
+    pad.axes[pygame.CONTROLLER_AXIS_LEFTX] = 32767
+    stage.run(0.5)
+    pad.axes.clear()
+    moved = corners(stage) - before
+    assert 0.1 < moved[0, 0] < 0.15 and np.ptp(moved, 0).max() < 1e-6 and abs(moved[0, 1]) < 1e-6 and not stage.show.lights.steer._now[0]
+    player.press("X")
+    assert desk.map.corner == 0
+    pad.axes[pygame.CONTROLLER_AXIS_LEFTY] = 32767
+    time.sleep(0.9)     # a rest ends what one undo takes back
+    stage.run(0.3)
+    pad.axes.clear()
+    assert corners(stage)[0, 1] > 0.1 and (corners(stage)[1:, 1] == before[1:, 1]).all()
+    player.type("z")
+    assert corners(stage)[0, 1] == 0 and corners(stage)[0, 0] > 0.1
+    player.type("z")
+    np.testing.assert_allclose(corners(stage), before)
+    desk.map.corner = None
+    pad.axes[pygame.CONTROLLER_AXIS_RIGHTY] = 32767
+    stage.run(0.5)
+    pad.axes.clear()
+    size = np.ptp(corners(stage), 0)
+    assert 0.5 < size[0] < 0.8 and size[0] == pytest.approx(size[1])
+    pad.axes[pygame.CONTROLLER_AXIS_RIGHTX] = 32767
+    stage.run(0.5)
+    pad.axes.clear()
+    assert corners(stage)[0, 0] != pytest.approx(corners(stage)[3, 0], abs=0.02)
+    player.press("B")
+    assert not desk.open
+
+
+def test_keys_begin_slowly_and_no_shape_breaks(stage, player):
+    player.type("m", "c")
+    player.type("d")
+    assert 0 < corners(stage)[0, 0] < 0.004, "a short press is a small step"
+    player.send(pygame.KEYDOWN, key=pygame.K_d, unicode="d")
+    stage.run(9)
+    player.send(pygame.KEYUP, key=pygame.K_d)
+    assert 0.5 < corners(stage)[0, 0] < 1 and shapes.convex(corners(stage)), "it stops before the outline folds over"
+
+
+def test_the_mouse_takes_hold_of_corners(stage, player):
+    desk, plans = player.desk, stage.studio.plans
+    player.type("m", "n")
+    assert len(plans.mapping.zones) == 2 and desk.map.number == "z2"
+    x, y = (corners(stage, 1)[0] * (1280, 720)).tolist()
+    player.point(round(x) + 6, round(y) + 4, click=1)
+    assert desk.map.corner == 0
+    player.point(round(x) - 34, round(y) + 34, rel=(-40, 30), held=1)
+    np.testing.assert_allclose(corners(stage, 1)[0] * (1280, 720), (x - 40, y + 30), atol=0.01)
+    player.point(640, 320, click=1)
+    player.point(660, 320, rel=(20, 0), held=1)
+    assert desk.map.corner is None and corners(stage, 1)[2, 0] * 1280 == pytest.approx(0.65 * 1280 + 20)
+    player.point(20, 20, click=1)
+    assert desk.map.zone.id == "z1"
+    player.point(300, 588, click=1)
+    assert desk.map.page == 2
+    player.point(20, 20, click=3)
+    assert not desk.open
+
+
+def test_every_button_of_the_editor_works(stage, player, monkeypatch):
+    desk, studio = player.desk, stage.studio
+    monkeypatch.setattr(finder, "cameras", list)
+    player.type("m")
+    for page in range(3):
+        for number, button in enumerate(desk.map.pages[page][1]):
+            for what in "ok", "up", "down":
+                desk.map.page, desk.map.focus = page, number
+                desk.map.press(what)
+                stage.run(0.04)
+                assert Mapping.read(asdict(studio.plans.mapping)) == studio.plans.mapping, button.caption
+                desk.open = "map"
+            assert isinstance(button.value(), str)
+    desk.map.page = 0
+    for _ in range(2):
+        for _zone in studio.plans.mapping.zones:
+            desk.map.press("delete")
+            desk.map.press("delete")
+    assert not studio.plans.mapping.zones
+    for number in range(13):
+        desk.map.focus = number
+        desk.map.press("up")
+        if number not in (9, 12):
+            desk.map.press("ok")
+    stage.run(0.1)
+
+
+def test_a_visual_for_a_layer_comes_from_the_library(stage, player):
+    desk, studio = player.desk, stage.studio
+    player.type("m")
+    desk.map.page = 1
+    desk.map._choose_visual()
+    assert desk.open == "list" and stage.run(5, until=lambda: desk.entries)
+    entry = desk.entries[2]
+    desk.spot = 2
+    player.press("A")
+    content = studio.plans.mapping.layers[0].content
+    assert desk.open == "map" and (content.kind, content.key) == ("visual", entry["key"]) and studio.show_wish is None
+    desk.map._choose_visual()
+    player.press("B")
+    assert desk.open == "map" and not desk.pick
+
+
+def test_the_audience_never_sees_the_editor(stage, player):
+    desk, studio = player.desk, stage.studio
+    player.type("m")
+    studio.apply({"live": True})
+    stage.run(0.1)
+    assert not desk.open
+    player.type("m")
+    desk.do("map")
+    assert not desk.open
+    studio.pointing = ("z1", 0, time.monotonic() + 5)
+    drawn = []
+    desk.map.mark = lambda *what: drawn.append(what)
+    stage.run(0.1)
+    assert not drawn
+    studio.apply({"live": False})
+    stage.run(0.1)
+    assert drawn[0][:2] == ("z1", 0)
+
+
+def test_the_strip_gets_out_of_the_way(stage, player):
+    editor = player.desk.map
+    player.type("m", "n")
+    assert editor.top == 720 - STRIP
+    stage.studio.plans.change(stage.studio.plans.mapping.with_zone("z2", points=((0.3, 0.85), (0.6, 0.85), (0.6, 0.98), (0.3, 0.98))))
+    stage.run(0.05)
+    assert editor.top == 0 and editor.under(editor._at(3), ROW) == 3
+
+
+def test_shapes_that_were_found_become_zones(stage, player, monkeypatch):
+    desk, studio = player.desk, stage.studio
+    looking = studio.finder
+    monkeypatch.setattr(finder, "cameras", lambda: [{"id": "0", "name": "Test"}])
+    monkeypatch.setattr(finder, "works", lambda: True)
+
+    def start(_camera):
+        looking.state, looking._screen = "camera", np.zeros((180, 320), np.uint8)
+        return True
+
+    monkeypatch.setattr(looking, "start", start)
+    player.type("m")
+    desk.map._find()
+    stage.run(0.1)
+    assert not stage.gfx.ren.screenshot().any(), "nothing but the pattern"
+    looking.state, looking._screen, looking.revision = "", None, 1
+    looking.proposals = [{"shape": "rectangle", "points": [[0.1, 0.1], [0.4, 0.1], [0.4, 0.5], [0.1, 0.5]]}, {"shape": "ellipse", "points": [[0.5, 0.1], [0.7, 0.1], [0.7, 0.4], [0.5, 0.4]]}]
+    stage.run(0.1)
+    assert desk.open == "map" and desk.map.page == 3 and desk.map.taken == {0, 1}
+    player.point(770, 180, click=1)
+    assert desk.map.taken == {0}
+    desk.map._take()
+    zones = studio.plans.mapping.zones
+    assert [(zone.id, zone.name, zone.layers) for zone in zones] == [("z1", "Rectangle 1", ("l1",))] and desk.map.page == 0
+
+
+def test_any_button_ends_the_patterns(stage, player):
+    pytest.importorskip("cv2")
+    looking = stage.studio.finder
+    assert looking.show_markers()
+    stage.run(0.1)
+    shown = stage.gfx.ren.screenshot()
+    assert shown[360, 640].min() > 240 and shown[22:32, 40:90].max() < 20, "the border of the first marker"
+    player.press("A")
+    assert not looking.state and looking._screen is None
+
+
 def test_the_bar_leads_to_the_home_screen_if_there_is_one(stage, player):
     assert player.desk.buttons[-1].caption == "Controls"
     stage.studio.home = True
@@ -853,8 +1033,9 @@ def test_the_bar_leads_to_the_home_screen_if_there_is_one(stage, player):
     assert desk.buttons[-1].value() == "Home" and 0 < desk._bar_x(0) - desk.place / 2 and desk._bar_x(len(desk.buttons) - 1) + desk.place / 2 < 1280
     stage.gfx.ren.clear()
     desk.draw(1)
-    assert desk._under(desk._bar_x(13), 652) == 13
-    desk.focus = 13
+    last = len(desk.buttons) - 1
+    assert desk._under(desk._bar_x(last), 652) == last
+    desk.focus = last
     desk._in_bar("ok")
     assert not stage.studio.running
     desk._worker.shutdown()

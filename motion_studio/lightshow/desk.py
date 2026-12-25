@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 import logging
 import sqlite3
+from time import monotonic
 
 import numpy as np
 from PIL import Image
@@ -19,6 +20,7 @@ import pygame
 from ..engine.render import SCREEN_H as H, SCREEN_W as W, Texture
 from ..gfx import AMBER, BLACK, KEY, PANEL, RED, SOFT, WHITE
 from .inputs import Inputs
+from .mapdesk import KEYS as MAP, PATIENCE as MAP_PATIENCE, MapDesk
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +29,7 @@ DIRECT = {
     "pad a": "next", "pad b": "back", "pad x": "splash", "pad y": "like", "pad l1": "calmer", "pad r1": "wilder",
     "pad menu": "bar", "pad view": "blackout", "pad up": "bar", "pad down": "bar", "pad left": "bar", "pad right": "bar",
     "space": "next", "n": "next", "right": "next", "backspace": "back", "left": "back", "up": "wilder", "down": "calmer",
-    "b": "splash", "f": "like", "delete": "hide", "o": "order", "l": "list", "return": "bar", "tab": "bar", "h": "help", "f1": "help", "i": "card",
+    "b": "splash", "f": "like", "delete": "hide", "o": "order", "l": "list", "return": "bar", "tab": "bar", "h": "help", "f1": "help", "i": "card", "m": "map",
     ".": "blackout", "0": "blackout",
     "mouse": "touch", "mouse middle": "next", "mouse right": "bar", "mouse back": "back", "mouse forward": "next",
 }
@@ -39,7 +41,7 @@ MENU = {
 }
 ORDERS = {"one": "Hold", "loop": "Loop", "shuffle": "Shuffle"}
 POOLS = {"all": "All", "best": "Best", "liked": "Favorites"}
-MENUS = {"bar", "list", "help", "card"}
+MENUS = {"bar", "list", "help", "card", "map"}
 LONG, LONG_FOR = ("pad menu", "return", "mouse right"), 1.0  # what opens the bar while the show is live, and after how many seconds
 TIMES = 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600
 REACTIONS = tuple(range(25, 401, 25))
@@ -71,7 +73,8 @@ class Desk:
     def __init__(self, studio, gfx, lights):
         self.studio, self.gfx, self.lights = studio, gfx, lights
         self.inputs = Inputs()
-        self.open = ""                  # "bar", "list", "help" or nothing
+        self.open = ""                  # "bar", "list", "help", "map" or nothing
+        self.pick = None                # who gets the visual that is chosen in the list, if it is not for the show
         self.focus, self.idle, self.shown, self._fresh = 1, 0.0, 0.0, True
         self._zoom_wheel = 0.0
         self.text, self.pool, self.page, self.spot = "", "all", 0, 0
@@ -93,6 +96,7 @@ class Desk:
                    lambda by: self._set("show_sensitivity", REACTIONS, by)),
             Button("Audio input", lambda: _short(self._input(), 14), lambda: self._listen(1), self._listen),
             Button("Library", lambda: "Browse", lambda: self.do("list")),
+            Button("Mapping", lambda: "Locked" if studio.live else "Edit", lambda: self.do("map")),
             Button("This visual", lambda: "Hide", lambda: self.do("hide")),
             Button("Projection", lambda: "Live" if studio.live else "Go live", self._go_live),
             Button("Controls", lambda: "Help", lambda: self.do("help")),
@@ -100,6 +104,7 @@ class Desk:
         if studio.home:
             self.buttons.append(Button("Studio", lambda: "Home", self._go_home))
         self.place = min(PLACE, (W - 18) / len(self.buttons))
+        self.map = MapDesk(self)
 
     # -- what can be done -----------------------------------------------------------
     def _liked(self):
@@ -152,8 +157,21 @@ class Desk:
                 self._judge(lights.picture.id, hidden=True)
                 studio.show_wish = "next"
                 studio.set_toast("Hidden. The controls can bring it back.")
+        elif what == "map":
+            if not studio.live:     # the audience must not see the lines of the editor
+                studio.plans.switch(True)
+                self._show(what)
         elif what in ("bar", "list", "help"):
             self._show(what)
+
+    def choose(self, pick):
+        """Let somebody choose a visual for the mapping."""
+        self._show("list")
+        self.pick = pick
+
+    def close_menu(self):
+        """Close what is open. A list that was opened from the editor leads back there."""
+        self.open, self.pick = "map" if self.pick else "", None
 
     def _go_live(self):
         self.studio.apply({"live": not self.studio.live})
@@ -163,7 +181,7 @@ class Desk:
         self.studio.running = False
 
     def _show(self, what):
-        self.open, self.idle = what, 0.0
+        self.open, self.idle, self.pick = what, 0.0, None
         if what == "list":
             self.text, self.pool = "", self.studio.show_pool
             self._turn_to(0)
@@ -210,8 +228,11 @@ class Desk:
     def _in_list(self, what):
         last = len(self.entries) - 1
         if what == "ok" and self.entries:
-            self.studio.show_wish = self.entries[self.spot]["id"]
-            self.open = ""
+            if self.pick:
+                self.pick(self.entries[self.spot])
+            else:
+                self.studio.show_wish = self.entries[self.spot]["id"]
+            self.close_menu()
         elif what == "left" and self.spot > 0:
             self.spot -= 1
         elif what == "right" and self.spot < last:
@@ -260,6 +281,8 @@ class Desk:
         if self.open == "bar":
             at = round((x - self._bar_x(0)) / self.place)
             return at if abs(y - BAR_Y) < 46 and 0 <= at < len(self.buttons) else None
+        if self.open == "map":
+            return self.map.under(x, y)
         if self.open == "list":
             column, row = round((x - self._card_at(0)[0]) / STEP_X), round((y - TOP) / STEP_Y)
             at = row * COLUMNS + column
@@ -276,18 +299,23 @@ class Desk:
     def _touch(self):
         """A click with the left button."""
         x, y = self.inputs.pointer
+        if self.open == "map":
+            self.map.touch(x, y)
+            return
         under = self._under(x, y)
         if under is not None:
             self._focus(under)
             (self._in_bar if self.open == "bar" else self._in_list)("ok")
         elif self.open and not (self.open == "bar" and y > BAR_Y - 100):
-            self.open = ""
+            self.close_menu()
         elif not self.open:
             self.lights.steer.splash(x, y)
 
     def _focus(self, number):
         if self.open == "bar":
             self.focus = number
+        elif self.open == "map":
+            self.map.focus = number
         else:
             self.spot = number
 
@@ -307,6 +335,8 @@ class Desk:
             self._in_list("page back" if wheel > 0 else "page on")
         elif self.open == "bar" and self.buttons[self.focus].change:
             self.buttons[self.focus].change(1 if wheel > 0 else -1)
+        elif self.open == "map":
+            self.map.press("up" if wheel > 0 else "down")
         elif not self.open:
             self._zoom_wheel = max(-1.0, min(1.0, self._zoom_wheel + wheel * 0.5))
 
@@ -317,8 +347,10 @@ class Desk:
         inputs.update(dt)
         pressed, typed, drags, wheel = inputs.take()
         self.idle = 0.0 if pressed or typed or wheel or moved else self.idle + dt
-        if self.open and self.idle > PATIENCE:
-            self.open = ""
+        if self.open == "map" and (drags or any(inputs.stick(axis) for axis in range(4))):
+            self.idle = 0.0
+        if self.open and self.idle > (MAP_PATIENCE if self.open == "map" or self.pick else PATIENCE) or self.studio.live and (self.open == "map" or self.pick):
+            self.open, self.pick = "", None
         searching = self.open == "list"  # already before: the key that opens the list is not a part of the text
         for name in pressed:
             self._press(name)
@@ -338,7 +370,7 @@ class Desk:
     def wait(self, dt):
         """The projection shows patterns for a camera. Any button ends that."""
         self.inputs.update(dt)
-        self.open = ""
+        self.open, self.idle = "map" if self.open == "map" else "", 0.0     # the editor gets what has been found
         if any(name not in ("pad new", "pad gone") for name in self.inputs.take()[0]):
             self.studio.finder.stop()
 
@@ -355,7 +387,7 @@ class Desk:
             new = name == "pad new"
             self.studio.set_toast(f"Controller connected. {menu} opens the bar." if new else "Controller disconnected", "good" if new else "bad", 5.0)
             return
-        what = MENU.get(name) if self.open else None
+        what = MAP.get(name) if self.open == "map" else MENU.get(name) if self.open else None
         if self.open in ("", "bar"):
             what = what or DIRECT.get(name)
         if self.studio.live and not self.open and what in MENUS:
@@ -371,12 +403,14 @@ class Desk:
         elif what in ("help", "blackout"):
             self.do(what)
         elif what == "close":
-            self.open = ""
+            self.close_menu()
         else:
-            (self._in_bar if self.open == "bar" else self._in_list)(what)
+            {"bar": self._in_bar, "map": self.map.press, "list": self._in_list}[self.open](what)
 
     def _steer(self, dt, drags):
-        """Sticks, keys and the mouse move the picture."""
+        """Sticks, keys and the mouse move the picture, or a zone of the mapping."""
+        if self.open == "map":
+            self.map.steer(dt, drags)
         inputs, steer, free = self.inputs, self.lights.steer, not self.open
         keys = inputs.held if free else lambda *_: 0
         left_x, left_y = (inputs.stick(axis) if free else 0.0 for axis in (pygame.CONTROLLER_AXIS_LEFTX, pygame.CONTROLLER_AXIS_LEFTY))
@@ -394,7 +428,14 @@ class Desk:
         """Draw the open menu and the pointer over the picture."""
         self.shown = min(1.0, self.shown + dt * 6) if self.open else 0.0
         if self.lights.library is not None and self.open:
-            {"bar": self._draw_bar, "list": self._draw_list, "help": self._draw_help}[self.open](self.shown)
+            {"bar": self._draw_bar, "list": self._draw_list, "help": self._draw_help, "map": self.map.draw}[self.open](self.shown)
+        pointing = self.studio.pointing
+        if pointing and not self.open and not self.studio.live and self.studio.plans.on:
+            left = pointing[2] - monotonic()
+            if left > 0:
+                self.map.mark(*pointing[:2], min(1.0, left * 3))
+            else:
+                self.studio.pointing = None
         if self.inputs.pointer and self.inputs.moved < POINTER and (self.open or not self.studio.live):
             x, y = self.inputs.pointer
             alpha = min(1.0, (POINTER - self.inputs.moved) * 3)
@@ -456,14 +497,15 @@ class Desk:
             ("Bar while live", f"Hold {menu}", "Hold Enter", "Hold right"),
             ("Library", "In the bar", "L, then type", "In the bar"),
             ("Sequence", "In the bar", "O", "In the bar"),
+            ("Mapping", "In the bar", "M", "In the bar"),
         )
         gfx.screen(BLACK, 0.92 * alpha)
         columns = 80, 480, 760, 1020
         for x, title in zip(columns, ("Controls", "Controller", "Keyboard", "Mouse"), strict=True):
             gfx.text(title, x, 60, 32, WHITE, align=0.0, alpha=alpha)
         for number, line in enumerate(lines):
-            y = 118 + number * 44
-            gfx.rect(80, y - 22, W - 160, 1, SOFT, 0.25 * alpha)
+            y = 112 + number * 42
+            gfx.rect(80, y - 21, W - 160, 1, SOFT, 0.25 * alpha)
             for x, text, color in zip(columns, line, (SOFT, WHITE, WHITE, WHITE), strict=True):
                 if text:
                     gfx.text(text, x, y, 25, color, align=0.0, alpha=alpha)
