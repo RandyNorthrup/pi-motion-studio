@@ -282,7 +282,7 @@ class Canvas:
             return
         self.size, old = size, self.last
         self.last, self.next = self._targets()
-        self._finished, self._stale, self._blurs = None, True, []
+        self._stale, self._blurs = self._look is not None, []  # what a shader has made stays until it makes the next one
         self.feed(old)
 
     def lend(self, sharing=1):
@@ -317,7 +317,7 @@ class Canvas:
         ren.draw_to(None)
 
     def _draw_to_finished(self):
-        if self._finished is None:
+        if self._finished is None or (self._finished.tex.width, self._finished.tex.height) != self.size:
             self._finished = self.ren.target(*self.size)
         self.ren.draw_to(self._finished)
         self._stale = False
@@ -376,11 +376,11 @@ class Canvas:
 
 
 class Melt:
-    """A soft change from one picture to another. No two of them take the same way."""
+    """A soft change from one picture to another. No two of them take the same way, unless they are ``plain``."""
 
     COLUMNS, ROWS = 32, 18
 
-    def __init__(self, ren, rng=None):
+    def __init__(self, ren, rng=None, *, plain=False):
         self.ren, self.shader = ren, ren.grid_shader(MELT)
         rng = rng or np.random.default_rng()
         x, y = np.meshgrid(np.linspace(0, 1, self.COLUMNS + 1), np.linspace(0, 1, self.ROWS + 1))
@@ -391,7 +391,7 @@ class Melt:
             far * rng.choice((-1, 1)) + 0.12 * np.cos(rng.integers(2, 7) * np.arctan2(py, px) + a),     # from the middle or to it, as a flower
             px * math.cos(turn) + py * math.sin(turn) + 0.1 * np.sin(5 * (px * math.sin(turn) - py * math.cos(turn)) + a),  # as a wave from one side
             np.sin(3.1 * px + a + 1.3 * np.sin(4 * py + b)) + np.sin(4.3 * py + c + 1.3 * np.sin(3 * px + a)),              # in clouds
-        )[rng.integers(4)]
+        )[0 if plain else rng.integers(4)]
         size = np.ptp(when)
         self.soft = rng.uniform(0.6, 0.8) if size else 1.0  # which part of the time every place takes for itself
         when = (when - when.min()) / (size or 1.0)

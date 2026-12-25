@@ -326,6 +326,8 @@ class Desk:
         if typed and searching and self.open == "list":
             self.text = (self.text + typed).lstrip()[:40]
             self._turn_to(0)
+        while self.studio.desk_wishes:
+            self.do(self.studio.desk_wishes.popleft())
         self._hover(moved)
         if wheel:
             self._roll(wheel)
@@ -371,10 +373,11 @@ class Desk:
         inputs, steer, free = self.inputs, self.lights.steer, not self.open
         keys = inputs.held if free else lambda *_: 0
         left_x, left_y = (inputs.stick(axis) if free else 0.0 for axis in (pygame.CONTROLLER_AXIS_LEFTX, pygame.CONTROLLER_AXIS_LEFTY))
-        steer.push_x, steer.push_y = left_x + keys("a", "d"), left_y + keys("w", "s")
-        steer.turn = inputs.stick(pygame.CONTROLLER_AXIS_RIGHTX) + keys("q", "e")
-        steer.zoom = -inputs.stick(pygame.CONTROLLER_AXIS_RIGHTY) + keys("-", "+") + self._zoom_wheel
-        steer.swirl = inputs.stick(pygame.CONTROLLER_AXIS_TRIGGERRIGHT) - inputs.stick(pygame.CONTROLLER_AXIS_TRIGGERLEFT) + keys("z", "x")
+        hand = self.studio.hand
+        steer.push_x, steer.push_y = left_x + keys("a", "d") + hand["push_x"], left_y + keys("w", "s") + hand["push_y"]
+        steer.turn = inputs.stick(pygame.CONTROLLER_AXIS_RIGHTX) + keys("q", "e") + hand["turn"]
+        steer.zoom = -inputs.stick(pygame.CONTROLLER_AXIS_RIGHTY) + keys("-", "+") + self._zoom_wheel + hand["zoom"]
+        steer.swirl = inputs.stick(pygame.CONTROLLER_AXIS_TRIGGERRIGHT) - inputs.stick(pygame.CONTROLLER_AXIS_TRIGGERLEFT) + keys("z", "x") + hand["swirl"]
         self._zoom_wheel *= max(0.0, 1 - dt * 4)
         if free:
             for drag in drags:

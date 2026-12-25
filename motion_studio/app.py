@@ -22,6 +22,7 @@ from motion_studio.gfx import GfxEngine
 from motion_studio.lightshow.desk import Desk
 from motion_studio.lightshow.ears import Ears
 from motion_studio.lightshow.show import LightShow
+from motion_studio.lightshow.stage import Stage
 from motion_studio.overlays import ConnectCard, Messages
 from motion_studio.studio import Studio
 from motion_studio.web.server import start_studio_server
@@ -71,11 +72,12 @@ class Show:
     def __init__(self, studio, gfx, ears):
         self.studio, self.gfx, self.ears = studio, gfx, ears
         self.connect, self.messages, self.dark = ConnectCard(gfx), Messages(gfx), 0.0
-        self.lights = self.desk = None
+        self.lights = self.stage = self.desk = None
         self._begin()
 
     def _begin(self):
         self.lights = LightShow(self.studio, self.gfx.ren, self.ears)
+        self.stage = Stage(self.studio, self.gfx.ren, self.lights, clock=getattr(self.studio, "clock", None))
         self.desk = Desk(self.studio, self.gfx, self.lights)
         # Everything that exists now stays for long. Later collections skip it.
         gc.unfreeze()
@@ -84,7 +86,7 @@ class Show:
         gc.freeze()
 
     def close(self):
-        self.lights.close()
+        self.stage.close()
         self.desk.close()
         self.studio.show, self.studio.library = {}, None
 
@@ -97,8 +99,10 @@ class Show:
         studio.library, studio.problem = lights.library, lights.problem
         gfx.ren.clear()
         self.desk.update(dt)
-        if not lights.frame(dt):
+        if not self.stage.frame(dt):
             self.messages.loading()
+        if studio.brightness < 100:
+            gfx.screen((0, 0, 0), 1 - studio.brightness / 100)
         self.dark = min(1.0, max(0.0, self.dark + (dt if studio.blackout else -dt) / FADE))
         if self.dark:
             gfx.screen((0, 0, 0), self.dark)

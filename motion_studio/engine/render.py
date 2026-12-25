@@ -579,6 +579,14 @@ class Renderer:
         self._target(None)
         return ready
 
+    def read(self, target):
+        """The pixels of an offscreen image, as (rows, columns, 4). Drawing to it has to be long over, or this waits."""
+        pixels = np.zeros((target.tex.height, target.tex.width, 4), np.uint8)
+        self.gl.glBindFramebuffer(G.FRAMEBUFFER, target.fbo)
+        self.gl.glReadPixels(0, 0, target.tex.width, target.tex.height, G.RGBA, G.UNSIGNED_BYTE, _pointer(pixels))
+        self._target(None)
+        return pixels
+
     def screenshot(self):
         """Return the current back buffer as an RGB array, top row first."""
         self.flush()

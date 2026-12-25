@@ -7,7 +7,8 @@ matter how many corners it has.
 
 import numpy as np
 
-from ..engine.render import SCREEN_H, SCREEN_W
+from ..engine.gl import RGBA
+from ..engine.render import SCREEN_H, SCREEN_W, Texture
 from .shapes import WHOLE, box, perspective, pixels, proportion, rectangle
 
 EDGES = 4, 8, 16, 32            # sizes of the shader for outlines, which has to know the number of corners
@@ -43,10 +44,13 @@ _PLACE = """
 precision highp float; varying vec2 uv; varying vec3 spot; uniform float u_much;
 #ifdef COLOR
 uniform vec3 u_color;
-#define light u_color
+#define light vec4(u_color, 1.0)
+#elif defined(CLEAR)
+uniform sampler2D t0;
+#define light texture2D(t0, spot.xy / spot.z)
 #else
 uniform sampler2D t0;
-#define light texture2D(t0, spot.xy / spot.z).rgb
+#define light vec4(texture2D(t0, spot.xy / spot.z).rgb, 1.0)
 #endif
 #ifdef MASK
 uniform sampler2D t1;
@@ -56,7 +60,10 @@ void main() {
 #ifdef MASK
   a *= texture2D(t1, uv).a;
 #endif
-  gl_FragColor = vec4(light * a, a);
+#ifdef EDGE
+  vec2 q = abs(spot.xy / spot.z - 0.5); a *= step(max(q.x, q.y), 0.5);
+#endif
+  gl_FragColor = light * a;
 }
 """
 
@@ -115,7 +122,8 @@ class Place:
                 to_unit, seen = np.diag((1 / SCREEN_W, 1 / SCREEN_H, 1.0)), SCREEN_W / SCREEN_H
             else:
                 to_unit, seen = _turned(zone.turn, zone.flip) @ self.from_stage, 1 / self.proportion if zone.turn % 2 else self.proportion
-            crop = np.eye(3) if zone.fit == "stretch" else _middle(min(1.0, seen / shape), min(1.0, shape / seen))
+            fit = max if zone.fit == "contain" else min
+            crop = np.eye(3) if zone.fit == "stretch" else _middle(fit(1.0, seen / shape), fit(1.0, shape / seen))
             self._warps[shape] = crop @ to_unit
         return self._warps[shape]
 
@@ -161,7 +169,9 @@ class Compositor:
         if not place.visible or much <= 0:
             return
         color = picture if isinstance(picture, tuple) else None
-        parts = "".join(f"#define {name}\n" for name, wanted in (("COLOR", color is not None), ("MASK", place.masked)) if wanted)
+        clear = isinstance(picture, Texture) and picture.fmt == RGBA  # a picture may have holes, and a visual has none
+        edge = color is None and place.zone.fit == "contain"
+        parts = "".join(f"#define {name}\n" for name, wanted in (("COLOR", color is not None), ("CLEAR", clear), ("MASK", place.masked), ("EDGE", edge)) if wanted)
         shader = self.ren.patch_shader(parts + _PLACE)
         if color is not None:
             textures, values, warp = [None], {"u_color": tuple(c / 255 for c in color)}, np.eye(3)

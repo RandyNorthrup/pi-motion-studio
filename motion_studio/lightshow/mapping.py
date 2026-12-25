@@ -21,7 +21,7 @@ from .shapes import UNIT, area, convex, crossing
 log = logging.getLogger(__name__)
 
 SHAPES = "rectangle", "ellipse", "polygon"
-FITS = "window", "cover", "stretch"             # the zone is a window to the stage, or the picture is brought into the zone, without or with a changed proportion
+FITS = "window", "cover", "contain", "stretch"  # the zone is a window to the stage, or the picture fills it, lies in it as a whole, or is stretched to its size
 BLENDS = "normal", "add", "screen", "multiply"
 CONTENTS = "show", "visual", "setlist", "picture", "video", "color", "black"
 CHANGES = "melt", "fade", "cut", "black"        # how one visual of a setlist follows another

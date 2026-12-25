@@ -1,5 +1,6 @@
 """The shared state of the studio, and the table of everything that can be set."""
 
+from collections import deque
 from dataclasses import dataclass
 import os
 import secrets
@@ -9,6 +10,8 @@ import time
 from . import config
 from .gfx import AMBER, GREEN, SOFT
 from .lightshow.download import Download
+from .lightshow.mapping import Plans
+from .lightshow.parameters import controls
 
 
 @dataclass(frozen=True)
@@ -54,6 +57,7 @@ SETTINGS = {
     "show_calm": Switch(True),
     "live": Switch(False),                      # nothing but the show appears on the projection
     "blackout": Switch(False, keep=False),
+    "brightness": Number(100, 0, 100, keep=False),  # of the whole projection, in percent
     "show_qr_overlay": Switch(False, keep=False),
 }
 MOST_COMPUTERS = 20
@@ -91,6 +95,11 @@ class Studio:
         # What is on, what the controls ask for ("next", "back" or the number of a visual), and the collection.
         self.show, self.show_wish, self.library = {}, None, None
         self.ears = None
+        # The mapping, what it has to say about its layers, and what somebody wants from them: (layer, "next", "back" or the number of an entry).
+        self.plans, self.stage_report, self.layer_wishes = Plans(), {}, deque(maxlen=50)
+        self.pointing = None                # what the projection should mark while somebody edits: (zone, corner or None, until when)
+        self.hand, self.desk_wishes = dict.fromkeys(("push_x", "push_y", "turn", "zoom", "swirl"), 0.0), deque(maxlen=20)  # faders that move the picture
+        self.parameters = controls(self)
         self.download = Download()
         self.first_password = ""  # on display until somebody has signed in with it
         self.fps, self.temperature, self.power_ok, self.problem = 0.0, "n/a", True, ""
@@ -151,6 +160,7 @@ class Studio:
 
     def save(self):
         """Write changed settings. Called every few seconds, to spare the memory card."""
+        self.plans.save()
         with self.lock:
             if not self._dirty:
                 return
@@ -170,5 +180,5 @@ class Studio:
             return {
                 **{name: getattr(self, name) for name in SETTINGS}, "show": self.show, "audio": self.ears.status() if self.ears else {}, "download": self.download.report(),
                 "problem": self.problem, "note": [self.notes, self.toast[0]], "fps": round(self.fps, 1), "temperature": self.temperature,
-                "power_ok": self.power_ok, "home": self.home,
+                "power_ok": self.power_ok, "home": self.home, "mapping": {"revision": self.plans.revision, "on": self.plans.on, **self.stage_report},
             }
