@@ -1325,7 +1325,7 @@ def test_the_collection_is_fetched_and_goes_on_after_an_interruption(depot, tmp_
     path = tmp_path / "new" / "lightshow.db"
     Depot.sent_at_most = 1_500_000
     job = fetched(path, depot)
-    assert "network cable" in job.problem and not path.exists() and not job.taken()
+    assert "connected to the internet" in job.problem and not path.exists() and not job.taken()
     Depot.sent_at_most = 10**9
     job = fetched(path, depot)
     assert path.read_bytes() == Depot.file and Depot.asked[0] == 0 and Depot.asked[1] > 0

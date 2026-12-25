@@ -121,7 +121,7 @@ Plug an Xbox or PlayStation controller, a keyboard or a mouse into a USB port of
 
 Six visuals come with the studio. To get tens of thousands more:
 
-1. Connect the Raspberry Pi to the internet with a network cable.
+1. Connect the Raspberry Pi to the internet, by cable or Wi-Fi.
 2. Open the controls and choose **System**.
 3. Tap **Download**.
 

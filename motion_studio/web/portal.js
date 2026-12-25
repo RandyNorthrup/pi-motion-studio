@@ -262,7 +262,7 @@ function showCollection(download, now) {
   text("collection-title", `${(download.visuals || 0).toLocaleString("en-US")} more visuals`);
   text("collection-help", download.problem || (download.state === "loading" ? `Downloading: ${percent} %. The show goes on, and you can close this page.`
     : busy ? "Almost done. Checking the file."
-      : `The studio downloads them by itself (${(download.size / 1e9).toFixed(1)} GB). Connect the Raspberry Pi to the internet with a network cable first.`));
+      : `The studio downloads them by itself (${(download.size / 1e9).toFixed(1)} GB). Connect the Raspberry Pi to the internet first, by cable or Wi-Fi.`));
   $("collection-start").hidden = busy;
   $("collection-meter").hidden = !busy;
   $("collection-meter").setAttribute("aria-valuenow", percent);

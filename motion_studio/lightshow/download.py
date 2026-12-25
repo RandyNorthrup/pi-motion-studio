@@ -17,8 +17,8 @@ from .library import PATH
 log = logging.getLogger(__name__)
 
 URL = "https://github.com/RandyNorthrup/pi-motion-studio/releases/download/visuals-1/lightshow.db"
-VISUALS, SIZE = 0, 0    # how many visuals the file has, and how many bytes. Nothing is offered while there is no such file.
-CHECKSUM = ""           # SHA-256
+VISUALS, SIZE = 83029, 1121132544     # how many visuals the file has, and how many bytes. Nothing is offered if the size is 0.
+CHECKSUM = "cfe89e2be21e2855d7ae7291883ab6a13544eaaab11998259fbf5d9a757eeb90"  # SHA-256
 PIECE, SPARE = 1 << 20, 300 << 20  # bytes that are read at once, and that must stay free on the memory card
 
 
@@ -67,7 +67,7 @@ class Download:
             self.problem, self.state = str(failure), ""
         except OSError as error:  # the network and the memory card
             log.warning("cannot fetch the visuals: %s", error)
-            self.problem, self.state = "The download has stopped. Connect the studio to the internet with a network cable, then try again.", ""
+            self.problem, self.state = "The download has stopped. Make sure that the Raspberry Pi is connected to the internet, then try again.", ""
 
     def _load(self):
         have = self.part.stat().st_size if self.part.is_file() else 0
