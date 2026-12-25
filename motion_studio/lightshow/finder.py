@@ -168,10 +168,56 @@ def things(place, mask):
             continue
         large = cv2.GaussianBlur(cv2.resize(own.astype(np.float32), (SCREEN_W, SCREEN_H), interpolation=cv2.INTER_LINEAR), (0, 0), 4)
         contour = max(cv2.findContours((large > 0.5).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=cv2.contourArea)
-        border = np.zeros((SCREEN_H, SCREEN_W), np.uint8)
-        cv2.drawContours(border, [contour], -1, 1, 15)
-        found += [{**proposal, "thing": True} for proposal in _shapes(contour, cv2.convexHull(contour), border > 0)]
+        found.append({**_simplest(contour), "border": 1.0, "thing": True})
     return found
+
+
+def _simplest(contour):
+    """Four corners or an ellipse if one of them is close to an outline, otherwise a few corners."""
+    guesses = [("rectangle", _four_corners(contour))]
+    (x, y), (a, b), angle = cv2.fitEllipse(contour)
+    guesses.append(("ellipse", in_order(cv2.boxPoints(((x, y), (a, b), 0 if max(a, b) < 1.1 * min(a, b) else angle)))))
+    meant = _covered({"shape": "polygon", "points": contour.reshape(-1, 2)})
+    best, close = None, 0.9
+    for shape, points in guesses:
+        if points is not None:
+            cover = _covered({"shape": shape, "points": points})
+            alike = (cover & meant).sum() / max(1, (cover | meant).sum())
+            if alike > close:
+                best, close = {"shape": shape, "points": np.float32(points)}, alike
+    if best is not None:
+        return best
+    length, exact = cv2.arcLength(contour, True), 0.008
+    while len(corners := cv2.approxPolyDP(contour, exact * length, True)) > 12:
+        exact *= 1.3
+    return {"shape": "polygon", "points": np.float32(corners.reshape(-1, 2))}
+
+
+def _four_corners(contour):
+    """The four sides that fit an outline best, as corners, or None. Round corners and small dents do not matter."""
+    corners = cv2.convexHull(contour).reshape(-1, 2).astype(np.float64)
+    if len(corners) < 4:
+        return None
+    while len(corners) > 4:     # without the corner that matters least
+        one, other = corners - np.roll(corners, 1, 0), np.roll(corners, -1, 0) - corners
+        corners = np.delete(corners, np.argmin(np.abs(one[:, 0] * other[:, 1] - one[:, 1] * other[:, 0])), 0)
+    points, sides = contour.reshape(-1, 2).astype(np.float32), []
+    ends = np.roll(corners, -1, 0)
+    along = ((points[:, None] - corners) * (ends - corners)).sum(2) / ((ends - corners) ** 2).sum(1).clip(1e-6)
+    away = np.hypot(*np.moveaxis(points[:, None] - corners - along.clip(0, 1)[:, :, None] * (ends - corners), 2, 0))
+    for side in range(4):
+        own = points[(away.argmin(1) == side) & (np.abs(along[:, side] - 0.5) < 0.38)]
+        if len(own) < 8:
+            return None
+        dx, dy, x, y = cv2.fitLine(own, cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()
+        sides.append((dy, -dx, dy * x - dx * y))    # a x + b y = c
+    found = []
+    for one, other in zip([sides[-1], *sides[:-1]], sides, strict=True):
+        turn = one[0] * other[1] - one[1] * other[0]
+        if abs(turn) < 0.2:
+            return None     # these sides hardly meet
+        found.append(((one[2] * other[1] - one[1] * other[2]) / turn, (one[0] * other[2] - one[2] * other[0]) / turn))
+    return in_order(np.clip(found, 0, (SCREEN_W, SCREEN_H)))
 
 
 # -- outlines -------------------------------------------------------------------------------------------------
@@ -192,13 +238,16 @@ def outlines(picture, mask=None, known=()):
                 hull = cv2.convexHull(contour)
                 if SMALLEST * whole < cv2.contourArea(hull) < LARGEST * whole:
                     proposals += _shapes(contour, hull, near)
-    chosen = []
+    chosen, taken = [], np.zeros((SCREEN_H // 8, SCREEN_W // 8), bool)
     for proposal in sorted(proposals, key=lambda each: (-_quality(each), -each["border"])):
-        cover = _covered(proposal)
+        cover, thing = _covered(proposal), proposal.get("thing", False)
         if not cover.any() or (mask is not None and mask[4::8, 4::8][cover].mean() < 0.6):
             continue
-        if all(np.logical_and(cover, other).sum() < 0.8 * np.logical_or(cover, other).sum() for other, _ in chosen):
+        if proposal["shape"] == "polygon" and not thing and taken[cover].mean() > 0.5:
+            continue            # edges on a thing or around several of them
+        if all(np.logical_and(cover, other).sum() < (0.6 if of.get("thing") else 0.8) * np.logical_or(cover, other).sum() for other, of in chosen):
             chosen.append((cover, proposal))
+            taken |= cover & thing
         if len(chosen) == MOST:
             break
     chosen.sort(key=lambda item: -item[0].sum())
@@ -216,8 +265,8 @@ def _slopes(picture):
 
 
 def _quality(proposal):
-    """Four corners are worth more than an ellipse, and that more than many corners. What stands out is surely a thing."""
-    return {"rectangle": 2, "ellipse": 1, "polygon": 0}[proposal["shape"]] + proposal.get("thing", False) * 0.5
+    """What stands out is surely a thing. Otherwise four corners are worth more than an ellipse, and that more than many corners."""
+    return {"rectangle": 2, "ellipse": 1, "polygon": 0}[proposal["shape"]] + proposal.get("thing", False) * 3
 
 
 def _shapes(contour, hull, near):
