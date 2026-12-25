@@ -7,9 +7,11 @@ a phone the projector shows markers, and one photo of them tells where a flat
 wall is. Both end in the same thing: a picture of the room as the projector sees
 it, on which outlines are found and zones can be drawn exactly.
 
-This is the only part of the studio that needs OpenCV.
+This needs OpenCV, which takes seconds and much memory to load. So it is only
+loaded when somebody looks for zones.
 """
 
+import importlib.util
 from io import BytesIO
 import logging
 import math
@@ -23,22 +25,36 @@ from PIL import Image, ImageOps
 
 from ..engine.render import SCREEN_H, SCREEN_W, Texture
 
-try:
-    import cv2
-except ImportError:
-    cv2 = None
-
+cv2 = None      # see ``load``
 log = logging.getLogger(__name__)
 
 CELL = 4                        # points of the projector that share a number
 GRID = SCREEN_W // CELL, SCREEN_H // CELL
 CONTRAST = 14                   # levels of 255 by which the projector has to brighten a point of the camera picture
 SETTLE = 0.28                   # seconds until a camera shows what is on the wall
+PATIENCE = 600                  # seconds that the markers wait for a photo
 MOST = 16                       # zones that are proposed
 SMALLEST, LARGEST = 0.004, 0.85  # share of the projection that a proposal may cover
 MARKERS = 5, 4                  # across and down, only along the border: a marker hides what is under it
 MARKER = 96                     # points of the side of a marker
 NO_OPENCV = "This needs OpenCV on the Raspberry Pi: sudo apt install python3-opencv"
+
+
+def works():
+    """Whether OpenCV is installed."""
+    return importlib.util.find_spec("cv2") is not None
+
+
+def load():
+    """Get OpenCV ready. Raises ValueError if that does not work."""
+    global cv2
+    if cv2 is None:
+        try:
+            cv2 = importlib.import_module("cv2")
+            cv2.aruco.ArucoDetector  # noqa: B018, versions before 4.7 have none
+        except (ImportError, AttributeError) as error:
+            cv2 = None
+            raise ValueError(NO_OPENCV) from error
 
 
 # -- patterns -----------------------------------------------------------------------------------------
@@ -291,7 +307,7 @@ def read_photo(data):
 # -- cameras -------------------------------------------------------------------------------------------------------------
 def cameras():
     """The cameras at this computer as {"id", "name"}."""
-    if cv2 is None:
+    if not works():
         return []
     if not sys.platform.startswith("linux"):
         return [{"id": "0", "name": "Camera"}]
@@ -353,11 +369,13 @@ class Finder:
         self.state, self.progress, self.problem = "", 0.0, ""       # "", "camera", "photo" or "working"
         self.proposals, self.picture, self.revision = [], None, 0   # the last result: zones, and a JPEG of the projection
         self._screen, self._number, self._texture, self._of = None, 0, None, None
-        self._seen, self._over = threading.Condition(), False
+        self._seen, self._over, self._since = threading.Condition(), False, 0.0
 
     # -- for the display loop -------------------------------------------------------------------------------
     def screen(self, ren):
         """The picture for the projector as a texture, or None if the show goes on."""
+        if self.state == "photo" and time.monotonic() - self._since > PATIENCE:
+            self.stop()
         pattern = self._screen
         if pattern is None:
             self._texture = self._of = None
@@ -384,21 +402,22 @@ class Finder:
 
     # -- for the controls --------------------------------------------------------------------------------------
     def report(self):
-        return {"works": cv2 is not None, "state": self.state, "progress": round(self.progress, 2), "problem": self.problem, "proposals": self.proposals, "revision": self.revision}
+        return {"works": works(), "state": self.state, "progress": round(self.progress, 2), "problem": self.problem, "proposals": self.proposals, "revision": self.revision}
 
     def start(self, camera):
         """Look with a camera. Returns whether that is possible now."""
-        if self.state or cv2 is None:
+        if self.state:
             return False
         self.state, self.progress, self.problem, self._over = "camera", 0.0, "", False
         threading.Thread(target=self._run, args=(self._look, camera), daemon=True, name="finder").start()
         return True
 
     def show_markers(self):
-        """Get ready for a photo of a phone."""
-        if self.state or cv2 is None:
+        """Get ready for a photo of a phone. Raises ValueError without OpenCV."""
+        if self.state:
             return False
-        self.state, self.problem, self._over = "photo", "", False
+        load()
+        self.state, self.problem, self._over, self._since = "photo", "", False, time.monotonic()
         self._screen = markers()
         return True
 
@@ -435,6 +454,7 @@ class Finder:
                 self._screen = None
 
     def _look(self, number):
+        load()
         steps, photos, color = patterns(), [], None
         camera = self.camera(number)
         try:

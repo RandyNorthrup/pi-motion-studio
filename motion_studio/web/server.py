@@ -16,6 +16,7 @@ from ..lightshow.library import POOLS
 from ..overlays import portal_address
 from ..qr_util import build_wifi_qr_payload, make_qr_png
 from ..studio import SETTINGS
+from . import mapping
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +26,9 @@ PAGES = {
     "/": (WEB_DIR / "index.html", "text/html; charset=utf-8"),
     "/portal.css": (WEB_DIR / "portal.css", "text/css; charset=utf-8"),
     "/portal.js": (WEB_DIR / "portal.js", "text/javascript; charset=utf-8"),
+    "/mapping.css": (WEB_DIR / "mapping.css", "text/css; charset=utf-8"),
+    "/mapping.js": (WEB_DIR / "mapping.js", "text/javascript; charset=utf-8"),
+    "/setlist.js": (WEB_DIR / "setlist.js", "text/javascript; charset=utf-8"),
     "/medium.ttf": (ASSETS_DIR / "fonts" / "BarlowSemiCondensed-Medium.ttf", "font/ttf"),
     "/semibold.ttf": (ASSETS_DIR / "fonts" / "BarlowSemiCondensed-SemiBold.ttf", "font/ttf"),
     "/icon.svg": (WEB_DIR / "icon.svg", "image/svg+xml"),
@@ -43,7 +47,7 @@ APPLE_SUCCESS = b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY><
 PORTAL_IN_USE = 20.0    # seconds since the last request of an open portal page
 OWN_HOSTS = re.compile(r"localhost|motionstudio(\.local)?|pi\d?(\.local)?|raspberrypi(\.local)?|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+"
                        r"|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+")
-LARGEST_BODY = 65536
+LARGEST_BODY = 262144
 # What one phone may ask for, so that nobody can slow down the studio for the others. A page needs far less.
 CONNECTIONS = 24        # at the same time
 BURST, PER_SECOND = 200, 20
@@ -140,11 +144,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send(page[0].read_bytes(), page[1], cache="max-age=604800" if font else "no-cache")
         elif url.path.startswith("/light/") and self.session():
             library, number = self.studio.library, url.path[7:].removesuffix(".jpg")
+            if library is not None and number.startswith("key/"):
+                number = str(library.find(number[4:]) or "")
             picture = library.thumb(int(number)) if library is not None and number.isdecimal() and len(number) < 10 else None
             if picture is None:
                 self.refuse(404, "No such picture")
             else:
                 self.send(picture, "image/jpeg", cache="max-age=3600")
+        elif url.path.startswith("/media/") and self.session():
+            mapping.get_media(self, url.path[7:])
         elif url.path in self.GET:
             answer, open_to_all = self.GET[url.path]
             if open_to_all or self.allowed():
@@ -157,6 +165,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.server.brake(self.client)
         path = urlparse(self.path).path
+        if path in mapping.UPLOADS:
+            if self.allowed(change=True):
+                mapping.UPLOADS[path](self)
+            else:
+                self.close_connection = True
+            return
         data = self.body()
         if path not in self.POST:
             self.refuse(404, "Not found")
@@ -292,10 +306,12 @@ class Handler(BaseHTTPRequestHandler):
     GET = {  # path: (answer, whether it is open before signing in)
         "/api/me": (get_me, True), "/api/status": (get_status, False), "/api/lights": (get_lights, False), "/api/wifi": (get_wifi, False),
         "/api/qr/wifi.png": (get_wifi_code, False), "/api/qr/address.png": (get_address_code, False),
+        "/api/mapping": (mapping.get_mapping, False), "/api/found.jpg": (mapping.get_found, False),
     }
     POST = {
         "/api/login": (post_login, True), "/api/logout": (post_logout, True), "/api/password": (post_password, False),
         "/api/config": (post_config, False), "/api/lights": (post_lights, False), "/api/audio": (post_audio, False), "/api/home": (post_home, False),
+        "/api/mapping": (mapping.post_mapping, False),
     }
 
 

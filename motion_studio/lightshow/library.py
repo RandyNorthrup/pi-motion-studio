@@ -190,10 +190,10 @@ class Library:
         where = " AND ".join([_POOL[pool], *["name LIKE ? ESCAPE '\\'"] * len(words)])
         values = ["%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" for word in words]
         count = self._rows("count(*)", where, values)[0][0]
-        rows = self._rows(f"id, name, {_LIKED}, {_HIDDEN}, flashes", where, (*values, size, page * size),
+        rows = self._rows(f"id, key, name, {_LIKED}, {_HIDDEN}, flashes", where, (*values, size, page * size),
                           ("ORDER BY name COLLATE NOCASE, id" if words else _ORDER) + " LIMIT ? OFFSET ?")
-        return [{"id": i, "name": name, "liked": bool(liked), "hidden": bool(hidden), "strobe": flashes > STROBE}
-                for i, name, liked, hidden, flashes in rows], count
+        return [{"id": i, "key": own, "name": name, "liked": bool(liked), "hidden": bool(hidden), "strobe": flashes > STROBE}
+                for i, own, name, liked, hidden, flashes in rows], count
 
     def opinion(self, number):
         """Whether a picture is liked, and whether it is hidden. None if there is no such picture."""

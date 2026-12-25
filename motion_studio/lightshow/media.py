@@ -1,5 +1,6 @@
 """Pictures and films of the user, for layers of a mapping. They stay in a folder of this computer."""
 
+import importlib.util
 from io import BytesIO
 import logging
 import math
@@ -30,11 +31,7 @@ _mark = threading.Lock()
 
 def films_work():
     """Whether this computer can play films. OpenCV brings what it takes."""
-    try:
-        import cv2  # noqa: F401
-    except ImportError:
-        return False
-    return True
+    return importlib.util.find_spec("cv2") is not None
 
 
 def kind_of(name):
@@ -44,7 +41,7 @@ def kind_of(name):
 
 def _clean(name):
     stem, suffix = Path(name.replace("\\", "/").rsplit("/", 1)[-1]).stem, Path(name).suffix.lower()
-    return (re.sub(r"[^\w \-]+", " ", stem).strip()[:50].strip() or "File") + suffix
+    return (" ".join(re.sub(r"[^\w\-]+", " ", stem).split())[:50].strip() or "File") + suffix
 
 
 def files():

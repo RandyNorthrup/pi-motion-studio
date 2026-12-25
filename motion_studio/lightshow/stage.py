@@ -188,6 +188,7 @@ class Stage:
         self._told, self.load, self.crowded = 0.0, 0.0, False
         self.active, self.running = [], []      # the streams that need the engine, and those of them that nobody has faded out
         self.pace = FRAME                       # milliseconds between two frames of the display
+        studio.refusal = self.refusal
 
     @property
     def library(self):
@@ -248,6 +249,17 @@ class Stage:
             elif isinstance(what, int):
                 stream.player.runner.jump(what)
 
+    def _without_show(self, shown):
+        """Somebody works the show, but it is no part of the mapping. Next and back then belong to the lowest setlist."""
+        wish, self.studio.show_wish = self.studio.show_wish, None
+        if wish is None:
+            return
+        first = next((stream for number, stream in shown.items() if stream.moving and self._of[number][0] == "setlist"), None)
+        if wish in ("next", "back") and first is not None:
+            first.player.runner.go(1 if wish == "next" else -1)
+        else:
+            self.studio.set_toast("No zone of the mapping shows the show. Choose visuals for its layers instead.", "bad", 4.0)
+
     # -- frames -------------------------------------------------------------------------------------
     def frame(self, dt):
         """Draw the next frame. Returns False while there is nothing yet."""
@@ -271,6 +283,8 @@ class Stage:
         self.active = [stream for stream in dict.fromkeys(shown.values()) if stream.moving]
         if self._show is None or self._show not in self.active:
             lights._tell(now)
+        if all(layer.content.kind != "show" for layer in busy(mapping)):
+            self._without_show(shown)
         self._move(mapping, shown)
         self._compose(mapping, shown)
         for stream in self.active:
@@ -417,7 +431,15 @@ class Stage:
                 return
 
     def refusal(self, new):
-        """Why a mapping with more layers than now does not fit, or ""."""
+        """Why a mapping with more layers than now does not fit, or "". Any thread may ask."""
+        for _ in range(5):
+            try:
+                return self._refusal(new)
+            except RuntimeError:
+                continue    # a frame has just been measured
+        return ""
+
+    def _refusal(self, new):
         now = {layer.id for layer in busy(self.studio.plans.mapping) if layer.content.kind in KINDS} if self.studio.plans.on else set()
         more = [layer for layer in busy(new) if layer.content.kind in KINDS and layer.id not in now]
         usual = self.measured.usual()

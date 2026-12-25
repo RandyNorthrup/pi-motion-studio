@@ -1,12 +1,16 @@
 """The controls over real HTTP: the captive portal, signing in, and what is served to whom."""
 
 import http.client
+from io import BytesIO
 import json
+import time
 from types import SimpleNamespace
 
+from PIL import Image
 import pytest
 
 from motion_studio.auth import AuthManager
+from motion_studio.lightshow import finder, media
 from motion_studio.lightshow.library import Library
 from motion_studio.lightshow.native import engine
 from motion_studio.lightshow.sources import Input
@@ -167,7 +171,7 @@ def test_nothing_else_is_served(artist, path):
 
 
 @pytest.mark.parametrize("body", [b"", b"{", b"[1, 2]", b"\xff\xfe", b"null", b'{"show_seconds": Infinity}'])
-@pytest.mark.parametrize("path", ["/api/config", "/api/lights", "/api/audio", "/api/login", "/api/password"])
+@pytest.mark.parametrize("path", ["/api/config", "/api/lights", "/api/audio", "/api/mapping", "/api/login", "/api/password"])
 def test_broken_requests_get_an_answer(artist, path, body):
     assert artist.post(path, body).code in (200, 400, 401, 404)
 
@@ -291,3 +295,100 @@ def test_a_phone_that_asks_without_end_is_slowed_down(monkeypatch, phone, passwo
     count = len(naps)
     other.get("/api/status")
     assert len(naps) == count
+
+
+# -- the mapping -----------------------------------------------------------------------------------
+@pytest.fixture()
+def files(tmp_path, monkeypatch):
+    monkeypatch.setattr(media, "FOLDER", tmp_path / "media")
+
+
+def act(artist, action, code=200, **data):
+    answer = artist.post("/api/mapping", {"action": action, **data})
+    assert answer.code == code, answer.content
+    return answer.json
+
+
+def test_working_on_a_mapping(artist, studio, files):
+    begun = artist.get("/api/mapping").json
+    assert not begun["on"] and [zone["id"] for zone in begun["mapping"]["zones"]] == ["z1"] and begun["setlists"] == {} and "cameras" in begun
+    for step in 0.1, 0.2:
+        after = act(artist, "edit", edits=[{"part": "zones", "id": "z1", "value": {"soft": step}}], gesture="drag 1")
+    assert after["mapping"]["zones"][0]["soft"] == 0.2 and after["undo"]
+    assert act(artist, "undo")["mapping"] == begun["mapping"], "a whole gesture is one step"
+    assert act(artist, "redo")["mapping"]["zones"][0]["soft"] == 0.2 and act(artist, "redo", 409)["error"] == "There is nothing to do again"
+    act(artist, "save", name="Club")
+    act(artist, "switch", on=True)
+    act(artist, "edit", edits=[{"part": "zones", "do": "delete", "id": "z1"}])
+    assert studio.plans.on and act(artist, "load", name="Club")["mapping"]["zones"] and act(artist, "delete", name="Club")["saved"] == []
+    act(artist, "wish", layer="l1", what="next")
+    act(artist, "point", zone="z1", corner=2)
+    assert list(studio.layer_wishes) == [("l1", "next")] and studio.pointing[:2] == ("z1", 2)
+    status = artist.get("/api/status").json["mapping"]
+    assert status["on"] and status["revision"] == studio.plans.revision
+
+
+def test_setlists_over_the_network(artist, studio, files):
+    entry = {"id": "e1", "kind": "shuffle", "pool": "liked", "length": 8, "unit": "bars"}
+    assert act(artist, "setlist", name="Opening", setlist={"entries": [entry]})["setlists"]["Opening"]["entries"][0]["unit"] == "bars"
+    act(artist, "edit", edits=[{"part": "layers", "id": "l1", "value": {"content": {"kind": "setlist", "key": "Opening", "name": "Opening"}}}])
+    after = act(artist, "setlist", name="Warm-up", old="Opening", setlist={"entries": [entry], "end": "stop"})
+    assert list(after["setlists"]) == ["Warm-up"] and after["mapping"]["layers"][0]["content"]["key"] == "Warm-up"
+    act(artist, "setlist", 409, name="Broken", setlist={"entries": [{}]})
+    assert act(artist, "delete setlist", name="Warm-up")["setlists"] == {}
+
+
+@pytest.mark.parametrize("data, code", [
+    ({}, 400), ({"action": "burn"}, 400), ({"action": "edit"}, 409), ({"action": "switch", "on": "yes"}, 409), ({"action": "undo"}, 409), ({"action": "load", "name": "x"}, 409),
+    ({"action": "wish", "layer": "l1", "what": "next"}, 409), ({"action": "save", "name": " "}, 409), ({"action": "save"}, 409), ({"action": "forget", "key": "../auth.json"}, 409),
+    ({"action": "setlist", "name": "x", "setlist": 5}, 409), ({"action": "find", "how": "camera", "camera": "99"}, 409), ({"action": "find", "how": "magic"}, 409),
+])
+def test_what_makes_no_sense_changes_nothing(artist, studio, files, data, code):
+    before = studio.plans.report()
+    answer = artist.post("/api/mapping", data)
+    assert answer.code == code and answer.json["error"][0].isupper() and studio.plans.report() == before
+
+
+def test_one_layer_too_many_is_explained(artist, studio, files):
+    studio.refusal = lambda mapping: "This is one layer too many." if len(mapping.layers) > 1 else ""
+    answer = act(artist, "edit", 409, edits=[{"part": "layers", "do": "add", "value": {}}])
+    assert answer["error"] == "This is one layer too many." and len(studio.plans.mapping.layers) == 1
+
+
+def test_files_go_to_the_studio(phone, artist, files):
+    data = BytesIO()
+    Image.new("RGB", (300, 200), (250, 0, 0)).save(data, "PNG")
+    assert phone().post("/api/file?name=red.png", data.getvalue()).code == 401
+    assert artist.post("/api/file?name=red.png", data.getvalue(), **{"X-CSRF-Token": "wrong"}).code == 403
+    answer = artist.post("/api/file?name=red.png", data.getvalue())
+    assert answer.code == 200 and answer.json["key"] == "red.jpg" and answer.json["media"][0]["name"] == "red"
+    assert artist.get("/media/red.jpg").content[:2] == b"\xff\xd8" and phone().get("/media/red.jpg").code == 404
+    for path in "/media/..%2Fauth.json", "/media/%2E%2E/auth.json", "/media/", "/media/.red.jpg.thumb":
+        assert artist.get(path).code == 404
+    assert artist.post("/api/file?name=red.exe", b"MZ").json["error"].startswith("Only pictures")
+    assert act(artist, "forget", key="red.jpg")["media"] == [] and artist.get("/media/red.jpg").code == 404
+
+
+def test_finding_zones_over_the_network(artist, studio, files, monkeypatch):
+    pytest.importorskip("cv2")
+    assert artist.get("/api/found.jpg").code == 404 and artist.post("/api/photo", b"early").code == 409
+    studio.live = True
+    assert "Switch to Setup" in act(artist, "find", 409, how="phone")["error"]
+    studio.live = False
+    assert act(artist, "find", how="phone")["finder"]["state"] == "photo" and act(artist, "find", 409, how="phone")
+    assert artist.post("/api/photo", b"this is no photo").code == 200
+    until = time.monotonic() + 10
+    while studio.finder.state != "photo" and time.monotonic() < until:
+        time.sleep(0.01)
+    assert "cannot be read" in artist.get("/api/mapping").json["finder"]["problem"]
+    assert act(artist, "find", how="stop")["finder"]["state"] == ""
+    studio.finder.picture = b"\xff\xd8 a room"
+    assert artist.get("/api/found.jpg").content == b"\xff\xd8 a room"
+    monkeypatch.setattr(finder, "works", lambda: False)
+    assert "python3-opencv" in act(artist, "find", 409, how="phone")["error"]
+
+
+def test_a_visual_has_a_picture_under_its_key(artist):
+    first = artist.get("/api/lights").json["pictures"][0]
+    assert artist.get(f"/light/key/{first['key']}.jpg").content == artist.get(f"/light/{first['id']}.jpg").content
+    assert artist.get("/light/key/nothing.jpg").code == 404

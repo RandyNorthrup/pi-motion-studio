@@ -18,6 +18,7 @@ if sys.platform == "linux" and not os.environ.get("DISPLAY") and not os.environ.
 import pygame
 
 from motion_studio.auth import AuthManager
+from motion_studio.engine.render import SCREEN_H as H, SCREEN_W as W
 from motion_studio.gfx import GfxEngine
 from motion_studio.lightshow.desk import Desk
 from motion_studio.lightshow.ears import Ears
@@ -98,6 +99,12 @@ class Show:
         lights = self.lights
         studio.library, studio.problem = lights.library, lights.problem
         gfx.ren.clear()
+        pattern = studio.finder.screen(gfx.ren)
+        if pattern is not None:     # nothing may cover what the camera looks for
+            self.desk.wait(dt)
+            gfx.picture(pattern, W / 2, H / 2, W, H)
+            studio.finder.shown()
+            return
         self.desk.update(dt)
         if not self.stage.frame(dt):
             self.messages.loading()

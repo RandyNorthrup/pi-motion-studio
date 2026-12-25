@@ -171,11 +171,12 @@ function show() {
     else all("button", box).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === value)));
   }
 
-  all(".visual").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.visual) === now.id)));
+  all(".visual[data-visual]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.visual) === now.id)));
   if (now.id && !list.asked) loadVisuals(true);
   showAudio(sound);
   showCollection(status.download || {}, now);
   showFacts();
+  showMapping(status.mapping);
 
   // What the studio has to say appears here as well, because the projection is silent while it is live.
   const [count, note] = status.note || [0, ""];
@@ -312,6 +313,7 @@ function openTab(name) {
   document.body.dataset.tab = name;
   all("#tabs button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.tab === name)));
   scrollTo(0, 0);
+  if (name === "mapping" && csrf) loadMapping();
 }
 all("#tabs button").forEach((b) => { b.onclick = () => openTab(b.dataset.tab); });
 all("[data-live]").forEach((b) => { b.onclick = () => change({ live: b.dataset.live === "true" }); });
@@ -381,4 +383,4 @@ setInterval(() => {
 }, POLL);
 openTab("show");
 showKeys("1");
-start();
+document.addEventListener("DOMContentLoaded", start);   // the other scripts are there by then

@@ -408,6 +408,33 @@ class Plans:
             }
 
 
+def edited(mapping, edits):
+    """A mapping after some changes: {"part": "layers" or "zones", "id", "do": "set", "add", "move" or "delete", "value", "to"}.
+
+    Each change touches only what it names, so that several people and faders can work at the same time.
+    """
+    data = {"layers": [asdict(layer) for layer in mapping.layers], "zones": [asdict(zone) for zone in mapping.zones]}
+    for edit in _list(edits, 200, "changes"):
+        edit = _table(edit, "a change")
+        part, do = _one(edit.get("part"), ("layers", "zones"), "the part"), _one(edit.get("do", "set"), ("set", "add", "move", "delete"), "the change")
+        things, number = data[part], edit.get("id")
+        value, to = _table(edit.get("value", {}), "the value"), edit.get("to", len(things))
+        at = next((place for place, thing in enumerate(things) if thing["id"] == number), None)
+        if type(to) is not int:
+            raise Mistake("the place must be a number")
+        if do == "add":
+            things.insert(max(0, to), {**value, "id": fresh_id(part[0], {thing["id"] for thing in things}) if at is not None or not number else number})
+        elif at is None:
+            raise Mistake("somebody has deleted this")
+        elif do == "delete":
+            del things[at]
+        elif do == "move":
+            things.insert(max(0, to), things.pop(at))
+        else:
+            things[at] = {**things[at], **value, "id": number}
+    return Mapping.read(data)
+
+
 def fresh_id(letter, taken):
     """A number for something new."""
     return next(f"{letter}{i}" for i in range(1, 1000) if f"{letter}{i}" not in taken)

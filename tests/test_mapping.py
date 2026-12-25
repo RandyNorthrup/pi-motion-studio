@@ -1,6 +1,7 @@
 """Mapping: geometry, the model and its file, setlists, streams on zones, and the load."""
 
 from dataclasses import asdict, replace
+from io import BytesIO
 import itertools
 import json
 import math
@@ -15,7 +16,7 @@ from motion_studio.app import Show
 from motion_studio.engine.render import Texture
 from motion_studio.lightshow import library as collection, media, shapes
 from motion_studio.lightshow.compose import Compositor
-from motion_studio.lightshow.mapping import MOST_LAYERS, Content, Entry, Layer, Mapping, Mistake, Plans, Setlist, Zone
+from motion_studio.lightshow.mapping import MOST_LAYERS, Content, Entry, Layer, Mapping, Mistake, Plans, Setlist, Zone, edited
 from motion_studio.lightshow.parameters import Parameter, Registry
 from motion_studio.lightshow.setlist import Metronome, Runner, Step
 from motion_studio.lightshow.stage import FRAME, LEVELS, Costs, Measured, Stage
@@ -29,8 +30,7 @@ def test_a_picture_lies_on_a_surface_as_its_corners_say():
     middle = shapes.through(matrix, [(0.5, 0.5)])[0]
     # The diagonals of a flat surface cross in its middle, from wherever somebody looks at it.
     (x1, y1), (x3, y3), (x2, y2), (x4, y4) = corners[0], corners[2], corners[1], corners[3]
-    assert np.cross((x3 - x1, y3 - y1), middle - (x1, y1)) == pytest.approx(0, abs=1e-3) if np.lib.NumpyVersion(np.__version__) < "2.0.0" else \
-        (x3 - x1) * (middle[1] - y1) - (y3 - y1) * (middle[0] - x1) == pytest.approx(0, abs=1e-3)
+    assert (x3 - x1) * (middle[1] - y1) - (y3 - y1) * (middle[0] - x1) == pytest.approx(0, abs=1e-3)
     assert (x4 - x2) * (middle[1] - y2) - (y4 - y2) * (middle[0] - x2) == pytest.approx(0, abs=1e-3)
 
 
@@ -576,3 +576,88 @@ def test_the_controls_of_a_studio(studio):
 
 
 # -- files -----------------------------------------------------------------------------------------------------------------
+@pytest.fixture()
+def folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(media, "FOLDER", tmp_path / "media")
+    return tmp_path / "media"
+
+
+def picture(width, height, mode="RGB", kind="PNG", color=(200, 60, 20, 128)):
+    file = BytesIO()
+    Image.new(mode, (width, height), color[:len(mode)]).save(file, kind)
+    return file.getvalue()
+
+
+def test_pictures_of_the_user(folder):
+    data = picture(3000, 2000, kind="JPEG")
+    key = media.add("C:\\holiday\\../My <logo>.JPG", BytesIO(data), len(data))
+    assert key == "My logo.jpg" and media.pixels(key).shape == (720, 1080, 3), "no picture is larger than the projection"
+    assert media.add("My logo.jpg", BytesIO(data), len(data)) == "My logo 2.jpg", "nothing is overwritten"
+    clear = picture(64, 32, "RGBA")
+    see_through = media.add("clear.webp", BytesIO(clear), len(clear))
+    np.testing.assert_array_equal(media.pixels(see_through)[0, 0], (100, 30, 10, 128))
+    assert Image.open(BytesIO(media.thumb(key))).size == (270, 180) and media.thumb("nothing.jpg") is None
+    assert {file["key"] for file in media.files()} == {"My logo.jpg", "My logo 2.jpg", "clear.png"} and media.files()[0]["kind"] == "picture"
+    assert media.delete(key) and not media.delete(key) and media.path(key) is None
+    assert not [file for file in folder.iterdir() if file.suffix in (".part", ".thumb") and key in file.name]
+
+
+@pytest.mark.parametrize("name, data, length, says", [
+    ("tool.exe", b"MZ", 2, "Only pictures"), ("a.jpg", b"no picture", 10, "cannot be read"), ("a.jpg", b"", 0, "too large"), ("a.jpg", b"half", 1000, "interrupted"),
+    ("a.jpg", b"", 10 ** 9, "30 MB"),
+])
+def test_files_that_nobody_can_use(folder, name, data, length, says):
+    with pytest.raises(ValueError, match=says):
+        media.add(name, BytesIO(data), length)
+    assert not folder.exists() or not list(folder.iterdir())
+
+
+@pytest.mark.parametrize("key", ["", "../studio.json", "..\\studio.json", ".hidden.jpg", "/etc/passwd", "a/b.jpg"])
+def test_files_stay_in_their_folder(folder, key):
+    folder.mkdir()
+    (folder.parent / "studio.json").write_text("{}", encoding="utf-8")
+    assert media.path(key) is None and media.thumb(key) is None and media.pixels(key) is None and not media.delete(key)
+
+
+def test_a_film_repeats(folder, gfx, tmp_path):
+    cv2 = pytest.importorskip("cv2")
+    source = tmp_path / "film.avi"
+    writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*"MJPG"), 25, (320, 180))
+    if not writer.isOpened():
+        pytest.skip("this OpenCV cannot write films")
+    for number in range(5):
+        writer.write(np.full((180, 320, 3), 40 * number + 40, np.uint8))
+    writer.release()
+    with source.open("rb") as file:
+        key = media.add("Intro.avi", file, source.stat().st_size)
+    assert media.thumb(key)[:2] == b"\xff\xd8" and media.files()[0]["kind"] == "video"
+    film, seen, until = media.Film(gfx.ren, key), set(), time.monotonic() + 10
+    while len(seen) < 4 and time.monotonic() < until:
+        if film.image() is not None:
+            seen.add(int(film._shown[0, 0, 0]) // 40)
+        time.sleep(0.005)
+    film.close()
+    assert len(seen) >= 4 and not film.problem
+    data = b"RIFF nothing"
+    with pytest.raises(ValueError, match="cannot be played"):
+        media.add("broken.mp4", BytesIO(data), len(data))
+
+
+# -- editing by several people ---------------------------------------------------------------------------------------------
+def test_a_change_touches_only_what_it_names():
+    plan = example()
+    after = edited(plan, [{"part": "layers", "id": "l2", "value": {"blend": "multiply"}}, {"part": "zones", "id": "z1", "value": {"soft": 0.2}}])
+    assert after == plan.with_layer("l2", blend="multiply").with_zone("z1", soft=0.2)
+    after = edited(plan, [{"part": "layers", "do": "add", "id": "l7", "value": {"name": "New", "content": {"kind": "black"}}},
+                          {"part": "zones", "do": "add", "value": {"name": "Window", "layers": ["l7", "gone"]}}, {"part": "layers", "do": "move", "id": "l7", "to": 0}])
+    assert [layer.id for layer in after.layers] == ["l7", "l1", "l2"] and after.zones[-1].layers == ("l7",) and after.zones[-1].id == "z3"
+    after = edited(plan, [{"part": "layers", "do": "delete", "id": "l2"}])
+    assert [zone.layers for zone in after.zones] == [("l1",), ()], "the zones forget it as well"
+    assert edited(plan, [{"part": "layers", "do": "add", "id": "l1", "value": {}}]).layers[-1].id == "l3", "two people have added one at the same time"
+
+
+@pytest.mark.parametrize("edits", [None, [5], [{}], [{"part": "layers", "id": "l9"}], [{"part": "zones", "id": "z1", "value": {"points": 4}}], [{"part": "layers", "id": "l1", "do": "burn"}],
+                                   [{"part": "layers", "id": "l1", "do": "move", "to": "x"}], [{"part": "layers", "id": "l1", "value": 5}]])
+def test_wrong_changes_change_nothing(edits):
+    with pytest.raises(Mistake):
+        edited(example(), edits)

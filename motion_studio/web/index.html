@@ -7,6 +7,7 @@
 <title>Motion Studio</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/portal.css">
+<link rel="stylesheet" href="/mapping.css">
 </head>
 <body data-tab="show">
 
@@ -24,7 +25,7 @@
   <header class="top">
     <h1>Motion Studio</h1>
     <nav id="tabs" aria-label="Sections">
-      <button data-tab="show">Show</button><button data-tab="library">Library</button><button data-tab="system">System</button>
+      <button data-tab="show">Show</button><button data-tab="library">Library</button><button data-tab="mapping">Mapping</button><button data-tab="system">System</button>
     </nav>
     <div id="live" class="choice" role="group" aria-label="Projection">
       <button data-live="false">Setup</button><button data-live="true">Live</button>
@@ -79,6 +80,31 @@
       <p id="found"></p>
       <div id="visuals" class="visuals"></div>
       <button id="more" hidden>Show more</button>
+    </section>
+
+    <section data-page="mapping" class="mapping">
+      <div class="map-bar">
+        <div id="map-on" class="choice" role="group" aria-label="Mapping"><button data-on="false">Whole</button><button data-on="true">Zones</button></div>
+        <button id="map-undo">Undo</button><button id="map-redo">Redo</button>
+        <button id="map-saved">Save or load</button><button id="map-find">Find shapes</button>
+        <div class="map-load"><span>Load</span><div class="meter" aria-hidden="true"><i id="map-load"></i></div><b id="map-percent"></b></div>
+      </div>
+      <p id="map-off" class="problem" hidden>The projection shows one visual on the whole surface. Press Zones to use this mapping.</p>
+      <p id="map-crowded" class="problem" role="status" hidden>These layers are more than the Raspberry Pi can move in time. They are already as small as they can be. Turn one off, or let it show a picture or a color.</p>
+      <div class="map-stage">
+        <svg id="map-canvas" tabindex="0" role="application" aria-label="Zones on the projection. Arrow keys move the chosen zone or corner."></svg>
+        <div class="map-tools">
+          <button data-add-zone="rectangle" aria-label="Add a rectangle">+ Rectangle</button><button data-add-zone="ellipse" aria-label="Add an ellipse">+ Ellipse</button><button data-add-zone="polygon" aria-label="Add a polygon">+ Polygon</button>
+          <button id="map-snap" aria-pressed="true">Snap</button><button id="map-room" aria-pressed="true" hidden>Room</button>
+        </div>
+      </div>
+      <div class="map-side">
+        <div class="choice" role="group" aria-label="Parts of the mapping"><button data-part="zones">Zones</button><button data-part="layers">Layers</button><button data-part="setlists">Setlists</button></div>
+        <div id="map-zones" class="stack"></div>
+        <div id="map-layers" class="stack"></div>
+        <div id="map-setlists" class="stack"></div>
+      </div>
+      <dialog id="map-dialog"></dialog>
     </section>
 
     <section data-page="system">
@@ -146,5 +172,7 @@
 
 <div id="toast" class="toast" role="status"></div>
 <script src="/portal.js"></script>
+<script src="/setlist.js"></script>
+<script src="/mapping.js"></script>
 </body>
 </html>

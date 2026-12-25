@@ -14,6 +14,7 @@ from motion_studio.lightshow import finder
 from motion_studio.lightshow.mapping import Zone
 
 CAMERA = 960, 540
+finder.load()
 
 
 class Room:

@@ -10,6 +10,7 @@ import time
 from . import config
 from .gfx import AMBER, GREEN, SOFT
 from .lightshow.download import Download
+from .lightshow.finder import Finder
 from .lightshow.mapping import Plans
 from .lightshow.parameters import controls
 
@@ -97,6 +98,8 @@ class Studio:
         self.ears = None
         # The mapping, what it has to say about its layers, and what somebody wants from them: (layer, "next", "back" or the number of an entry).
         self.plans, self.stage_report, self.layer_wishes = Plans(), {}, deque(maxlen=50)
+        self.finder = Finder()
+        self.refusal = lambda _mapping: ""  # why a mapping with one more layer does not fit. The stage knows.
         self.pointing = None                # what the projection should mark while somebody edits: (zone, corner or None, until when)
         self.hand, self.desk_wishes = dict.fromkeys(("push_x", "push_y", "turn", "zoom", "swirl"), 0.0), deque(maxlen=20)  # faders that move the picture
         self.parameters = controls(self)

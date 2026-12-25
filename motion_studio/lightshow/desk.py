@@ -335,6 +335,13 @@ class Desk:
         if self.open == "list" and self.lights.library is not None:
             self._fetch()
 
+    def wait(self, dt):
+        """The projection shows patterns for a camera. Any button ends that."""
+        self.inputs.update(dt)
+        self.open = ""
+        if any(name not in ("pad new", "pad gone") for name in self.inputs.take()[0]):
+            self.studio.finder.stop()
+
     def _hold(self):
         """While the show is live, holding a button opens the bar. It has to be let go before it counts again."""
         held = any(self.inputs.long(name, LONG_FOR) for name in LONG)
