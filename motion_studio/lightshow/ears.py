@@ -1,63 +1,28 @@
-"""Where the light show gets its sound: a microphone, that of the webcam, or invented music.
+"""The hearing of the light show: finds everything that can give it music, and listens to one of them.
 
-Nothing that the microphone hears is kept or sent anywhere. The last fortieth of
-a second is all there ever is of it.
+What somebody has chosen comes first. Otherwise it is a computer that somebody
+has chosen before, then a phone, then anything with a cable, and the simple
+microphone of a webcam comes last.
 """
 
-from collections import Counter
 import logging
 import math
-import os
 from pathlib import Path
-import re
-import shutil
-import subprocess
+import threading
 import time
 
-import numpy as np
-
-from .native import WINDOW
+from .bluetooth import Bluetooth
+from .link import Link
+from .sources import Computer, Music, Phone, Recorder, sound_inputs, speakers
 
 log = logging.getLogger(__name__)
 
-RATE = 44100
-PIECE = WINDOW * 4              # bytes of a piece of sound: two sides with 16 bits
 LOUD = 36.0                     # how loud music gets on average, of 128. That leaves room for its beats.
 MOST_GAIN = 1500.0              # any more would turn the noise of a quiet room into a show
 NOISE, FULL = 0.006, 0.2        # the ends of the scale for ``level``
-RETRY = 5.0                     # seconds between two looks for microphones
-DEAF = 1.5                      # seconds without any sound data until it counts as lost
-
-
-def plugged_in():
-    """Changes whenever a sound device comes or goes."""
-    try:
-        return Path("/proc/asound/cards").read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
-
-
-def _of_a_camera(card):
-    """Whether a sound card belongs to a webcam."""
-    return any(Path(f"/sys/class/sound/card{card}/device").resolve().parent.glob("*/video4linux"))
-
-
-def microphones():
-    """The sound inputs of this computer, as (device for arecord, name). The best is the first: a webcam has only a simple microphone."""
-    if not shutil.which("arecord"):
-        return []
-    try:
-        listing = subprocess.run(["arecord", "-l"], capture_output=True, text=True, timeout=5, check=False,
-                                 env={**os.environ, "LC_ALL": "C"}).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
-    found = re.findall(r"^card (\d+): (\S+) \[(.*?)\], device (\d+):", listing, re.MULTILINE)
-    found.sort(key=lambda sound: _of_a_camera(sound[0]))
-    seen, named = Counter(), []
-    for _, card, name, device in found:
-        seen[name] += 1
-        named.append((f"plughw:CARD={card},DEV={device}", name if seen[name] == 1 else f"{name} ({seen[name]})"))
-    return named
+LOOK, REST = 2.0, 5.0           # seconds between two searches, and until an input that has failed is tried again
+KINDS = "computer", "phone", "line", "camera"
+NONE_FOUND = "No audio input. The visuals move to music of their own."
 
 
 class Loudness:
@@ -78,139 +43,134 @@ class Loudness:
         return min(1.0, max(0.0, math.log(max(self.heard, 1e-6) / NOISE) / math.log(FULL / NOISE)))
 
 
-class Music:
-    """A made-up tune with drums, for demonstrations and for a studio without a microphone."""
-
-    name, works = "", False
-
-    def __init__(self, seed=3):
-        rng, seconds = np.random.default_rng(seed), 16
-        t = np.arange(RATE * seconds) / RATE
-        beat = t % 0.5
-        low = np.sin(2 * np.pi * (50 * beat + 14 * (1 - np.exp(-beat * 30)))) * np.exp(-beat * 9)
-        notes = np.array([110, 130.8, 164.8, 98, 110, 146.8, 174.6, 123.5])[(t // 2).astype(int) % 8]
-        phase = 2 * np.pi * np.cumsum(notes) / RATE
-        tune = sum(np.sin(phase * k) / k for k in (1, 2, 3, 4)) * (0.6 + 0.4 * np.sin(2 * np.pi * t / 4))
-        lead = np.sin(phase * np.array([4, 5, 6, 8])[(t * 4).astype(int) % 4]) * np.exp(-(t % 0.25) * 8)
-        hiss = np.diff(rng.normal(0, 1, len(t) + 1)) * np.exp(-((t + 0.25) % 0.5) * 28)
-        part = 0.65 + 0.35 * np.sin(2 * np.pi * t / seconds)
-        both = np.stack([low + 0.24 * tune + 0.3 * lead * part + 0.14 * hiss, low + 0.24 * tune + 0.22 * lead + 0.16 * hiss * part])
-        self._sound = np.tile((both * 0.4 * 32767).clip(-32768, 32767).T.astype("<i2"), (2, 1)).tobytes()
-        self._length, self._at = RATE * seconds, 0.0
-
-    def listen(self, dt):
-        self._at = (self._at + dt * RATE) % self._length
-        at = int(self._at) * 4
-        return self._sound[at:at + PIECE]
-
-    def close(self):
-        pass
-
-
-class Microphone:
-    """Reads a sound input through arecord, which never blocks here."""
-
-    def __init__(self, device, name):
-        self.device, self.name, self.works, self.heard = device, name, True, False
-        self._process = subprocess.Popen(
-            ["arecord", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", str(RATE), "--buffer-time=200000", "--period-time=10000"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        os.set_blocking(self._process.stdout.fileno(), False)
-        self._rest, self._last = b"", time.monotonic()
-        self._sound = bytes(PIECE)
-
-    def listen(self, _dt):
-        """The newest piece of sound."""
-        now, data = time.monotonic(), self._rest
-        while True:
-            try:
-                fresh = os.read(self._process.stdout.fileno(), 1 << 16)
-            except BlockingIOError:
-                break
-            if not fresh:
-                self.works = False  # arecord has ended
-                break
-            data += fresh
-        whole = len(data) // 4 * 4
-        if whole:
-            self._last, self.heard = now, True
-            self._sound = (self._sound + data[:whole])[-PIECE:]
-        elif now - self._last > DEAF:
-            self.works = False
-        self._rest = data[whole:]
-        return self._sound
-
-    def close(self):
-        self._process.terminate()
-        try:
-            self._process.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            self._process.kill()
-            self._process.wait()
-        self._process.stdout.close()
+def _plugged_in():
+    """Changes whenever a sound device comes or goes."""
+    try:
+        return Path("/proc/asound/cards").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
 
 
 class Ears:
-    """Sound for the show, from the microphone if there is one. ``problem`` says what is wrong with it."""
+    """``studio`` says what somebody has chosen: ``input``, ``speaker`` and ``computers``. ``listen`` is called for each frame."""
 
-    def __init__(self, invent=False):
-        self.invent, self.loudness = invent, Loudness()
-        self.source, self._music, self._look_again = None, None, 0.0
-        self.found, self.wanted = [], ""        # all microphones, and the device that somebody has chosen
-        self._plugged_in, self._mute = "", set()  # what was there at the last look, and devices that have never given any sound
+    def __init__(self, studio, *, invent=False):
+        self.studio, self.invent, self.loudness = studio, invent, Loudness()
+        self.source, self._music, self._failed = None, None, {}  # inputs that did not work, and until when they are left alone
+        self.found, self.speakers = [], []
+        self.bluetooth = self.link = None
+        self._asked, self._over, self._cards = threading.Event(), False, None
+        if not invent:
+            self.bluetooth, self.link = Bluetooth(), Link(known=studio.computers, identity=studio.identity)
+            self.link.start()
+            threading.Thread(target=self._search, daemon=True, name="ears").start()
+
+    # -- searching, in the background ------------------------------------------------
+    def _search(self):
+        cables, known = [], None
+        while not self._over:
+            try:
+                cards = _plugged_in()
+                if cards != self._cards:
+                    cables, self.speakers, self._cards = sound_inputs(), speakers(), cards
+                self.bluetooth.look()
+                computers = self.link.inputs()
+                self.found = [*computers, *self.bluetooth.inputs, *cables]
+                strangers = {sound.id: sound.name for sound in computers if sound.id not in self.studio.computers}
+                for name in (strangers[key] for key in strangers.keys() - (known or set())):
+                    self.studio.set_toast(f"{name} can send its sound. Choose it as audio input.", seconds=5.0)
+                known = set(strangers)
+            except Exception:  # whatever goes wrong with one of them must not stop the search
+                log.exception("cannot look for audio inputs")
+            self._asked.wait(LOOK)
+            self._asked.clear()
+
+    def look(self):
+        """Search again without waiting."""
+        self._asked.set()
 
     @property
     def problem(self):
-        return "" if self.invent or self.source is not None else "No microphone was found. The show moves to music of its own."
+        return "" if self.invent or self.source is not None else NONE_FOUND
+
+    # -- listening ---------------------------------------------------------------------
+    def _best(self, now):
+        """The input that should be on."""
+        usable = [sound for sound in self.found if self._failed.get(sound.id, 0) <= now]
+        for sound in usable:
+            if sound.id == self.studio.input:
+                return sound
+        # A computer that nobody has chosen yet has to wait. Anybody in the network could send something.
+        usable = [sound for sound in usable if sound.kind != "computer" or sound.id in self.studio.computers]
+        return min(usable, key=lambda sound: KINDS.index(sound.kind), default=None)
+
+    def _open(self, sound):
+        if sound.kind == "computer":
+            return Computer(sound, self.link)
+        if sound.kind == "phone":
+            return Phone(sound, self._speaker())
+        return Recorder(sound)
+
+    def _speaker(self):
+        """Where the music of a phone comes out: as chosen, or else the first one, which is the headphone jack."""
+        devices, wanted = [device for device, _ in self.speakers], self.studio.speaker
+        return "" if wanted == "off" else wanted if wanted in devices else devices[0] if devices else ""
+
+    def _choose(self, now):
+        """Change to a better input if there is one."""
+        source, best = self.source, self._best(now)
+        same = source is not None and best is not None and source.input.id == best.id and getattr(source, "speaker", None) in (None, self._speaker())
+        if same or source is None and best is None:
+            return
+        self.leave()
+        if best is None:
+            return
+        try:
+            self.source = self._open(best)
+        except OSError as error:
+            log.warning("cannot use %s: %s", best.name, error)
+            self._failed[best.id] = now + REST
+        else:
+            log.info("listening to %s", best.name)
+            self.link.chosen = best.id
+            self.loudness = Loudness()
 
     def listen(self, engine, dt, fps, sensitivity=1.0):
         """Give the newest sound to the engine."""
         now = time.monotonic()
         if self.source is not None and not self.source.works:
-            log.warning("the microphone is gone")
-            if not self.source.heard:
-                self._mute.add(self.source.device)
-            self.close()
-            self._look_again = now + RETRY
-        if not self.invent and now >= self._look_again:
-            self._look_again = now + RETRY
-            there = plugged_in()
-            if there != self._plugged_in:
-                self._plugged_in = there
-                self._mute.clear()
-                self._find()
-            elif self.source is None:
-                self._find()
+            log.warning("%s is gone", self.source.input.name)
+            # One that has never given any sound is not worth many attempts.
+            self._failed[self.source.input.id] = now + (REST if self.source.heard else 60.0)
+            self.leave()
+        if not self.invent:
+            self._choose(now)
         if self.source is None:
             self._music = self._music or Music()
         sound = (self.source or self._music).listen(dt)
         engine.hear(sound, self.loudness.gain(engine.loudness(sound), dt), fps, sensitivity)
 
-    def choose(self, device):
-        """Listen to this one, or to the best for "". While it is not plugged in, the best takes its place."""
-        self.wanted, self._plugged_in, self._look_again = device, None, 0.0
-
-    def _find(self):
-        """Listen to the best microphone, also if a better one than now has been plugged in."""
-        self.found = microphones()
-        usable = sorted((sound for sound in self.found if sound[0] not in self._mute), key=lambda sound: sound[0] != self.wanted)
-        if not usable:
-            self._mute.clear()      # perhaps they work the next time
-            return
-        device, name = usable[0]
-        if self.source is not None:
-            if self.source.device == device:
-                return
-            self.close()
-        try:
-            self.source = Microphone(device, name)
-        except OSError as error:
-            log.warning("cannot use the microphone %s: %s", name, error)
-        else:
-            log.info("listening to %s", name)
-            self.loudness = Loudness()
-
-    def close(self):
+    def leave(self):
         if self.source is not None:
             self.source.close()
             self.source = None
+            self.link.chosen = ""
+
+    def status(self):
+        """For the controls."""
+        studio, bluetooth = self.studio, self.bluetooth
+        return {
+            "now": self.source.input._asdict() if self.source else None, "wanted": studio.input,
+            "inputs": [{**sound._asdict(), "known": sound.kind != "computer" or sound.id in studio.computers} for sound in self.found],
+            "bluetooth": bool(bluetooth and bluetooth.ready), "visible": bluetooth.visible if bluetooth else 0,
+            "phones": [{"id": address, "name": name, "on": on} for address, name, on in (bluetooth.paired if bluetooth else ())],
+            "speaker": "off" if studio.speaker == "off" else self._speaker(), "speakers": [{"id": device, "name": name} for device, name in self.speakers],
+        }
+
+    def close(self):
+        self._over = True
+        self._asked.set()
+        self.leave()
+        for service in (self.bluetooth, self.link):
+            if service:
+                service.close()

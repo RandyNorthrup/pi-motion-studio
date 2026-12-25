@@ -1,1 +1,1 @@
-"""Pi 2 Motion Studio package."""
+"""Motion Studio: visuals for projectors that react to music."""

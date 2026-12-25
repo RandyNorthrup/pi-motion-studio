@@ -10,7 +10,7 @@ import logging
 import pygame
 from pygame._sdl2 import controller
 
-from ..vision import SCREEN_H, SCREEN_W
+from ..engine.render import SCREEN_H, SCREEN_W
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ class Inputs:
         self.moved = 0.0                # seconds since then
         self.drags = []                 # x, y, dx, dy of the mouse while its button was held
         self.wheel = 0
-        self._held, self._down = {}, set()
+        self._held, self._down = {}, {}         # names and seconds: until they count again, and since they were pressed
         controller.init()
 
     # -- events ---------------------------------------------------------------------
@@ -87,12 +87,12 @@ class Inputs:
     def _press(self, name):
         if name:
             self.pressed.append(name)
-            self._down.add(name)
+            self._down[name] = 0.0
             if name in HOLDS:
                 self._held[name] = -FIRST
 
     def _release(self, name):
-        self._down.discard(name)
+        self._down.pop(name, None)
         self._held.pop(name, None)
 
     def _plug(self, index):
@@ -117,6 +117,8 @@ class Inputs:
                 self._press(name)
             elif much < 0.25:
                 self._release(name)
+        for name in self._down:
+            self._down[name] += dt
         for name in self._held:
             self._held[name] += dt
             if self._held[name] >= AGAIN:
@@ -130,6 +132,10 @@ class Inputs:
     def held(self, less, more):
         """-1, 0 or 1 for a pair of keys."""
         return (more in self._down) - (less in self._down)
+
+    def long(self, name, seconds):
+        """Whether something has been held down for so long."""
+        return self._down.get(name, 0.0) >= seconds
 
     def take(self):
         """(what was pressed, the text, strokes of the mouse, turns of its wheel) since the last call."""

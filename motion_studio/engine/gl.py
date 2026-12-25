@@ -10,13 +10,12 @@ import sys
 
 import pygame
 
-TRIANGLES, TRIANGLE_STRIP, POINTS = 4, 5, 0
+TRIANGLES, TRIANGLE_STRIP = 4, 5
 FLOAT, UNSIGNED_BYTE, UNSIGNED_SHORT = 0x1406, 0x1401, 0x1403
 ARRAY_BUFFER, ELEMENT_ARRAY_BUFFER, STATIC_DRAW, STREAM_DRAW = 0x8892, 0x8893, 0x88E4, 0x88E0
 TEXTURE_2D, TEXTURE0, RGB, RGBA, LUMINANCE, LUMINANCE_ALPHA = 0x0DE1, 0x84C0, 0x1907, 0x1908, 0x1909, 0x190A
 MAG_FILTER, MIN_FILTER, WRAP_S, WRAP_T = 0x2800, 0x2801, 0x2802, 0x2803
 NEAREST, LINEAR, LINEAR_MIPMAP_NEAREST, CLAMP, REPEAT = 0x2600, 0x2601, 0x2701, 0x812F, 0x2901
-CULL_FACE, CLOCKWISE, COUNTERCLOCKWISE = 0x0B44, 0x0900, 0x0901
 FRAMEBUFFER, COLOR_ATTACHMENT0, FRAMEBUFFER_COMPLETE = 0x8D40, 0x8CE0, 0x8CD5
 BLEND, ONE, ONE_MINUS_SRC_ALPHA, COLOR_BUFFER_BIT = 0x0BE2, 1, 0x0303, 0x4000
 VERTEX_SHADER, FRAGMENT_SHADER, COMPILE_STATUS, LINK_STATUS = 0x8B31, 0x8B30, 0x8B81, 0x8B82
@@ -28,8 +27,8 @@ _uptr, _iptr = C.POINTER(C.c_uint), C.POINTER(C.c_int)
 
 _SIGNATURES = {
     "glGetString": (C.c_char_p, _e), "glGetError": (_e,), "glViewport": (None, _i, _i, _i, _i),
-    "glClearColor": (None, _f, _f, _f, _f), "glClear": (None, _u), "glFinish": (None,),
-    "glEnable": (None, _e), "glDisable": (None, _e), "glBlendFunc": (None, _e, _e), "glFrontFace": (None, _e),
+    "glClearColor": (None, _f, _f, _f, _f), "glClear": (None, _u),
+    "glEnable": (None, _e), "glDisable": (None, _e), "glBlendFunc": (None, _e, _e),
     "glPixelStorei": (None, _e, _i), "glReadPixels": (None, _i, _i, _i, _i, _e, _e, _p),
     "glGenTextures": (None, _i, _uptr), "glDeleteTextures": (None, _i, _uptr), "glBindTexture": (None, _e, _u),
     "glTexParameteri": (None, _e, _e, _i),

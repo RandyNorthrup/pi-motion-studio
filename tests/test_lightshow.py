@@ -7,8 +7,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import math
 import sqlite3
-import sys
-import textwrap
 import threading
 import time
 from types import SimpleNamespace
@@ -23,12 +21,13 @@ from motion_studio.app import Show
 from motion_studio.engine.render import Texture
 from motion_studio.lightshow import download, ears, inputs, library as collection, presets, shaders
 from motion_studio.lightshow.canvas import Canvas, Effects, noise
+from motion_studio.lightshow.desk import Desk
 from motion_studio.lightshow.eel import EelError
 from motion_studio.lightshow.library import Entry, Library
 from motion_studio.lightshow.native import EngineError, Look, engine
 from motion_studio.lightshow.show import LightShow
+from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.steer import Steer
-from motion_studio.vision_worker import VisionProcess
 from scripts import import_presets
 
 ROOM = 4000
@@ -178,97 +177,6 @@ def test_soft_and_loud_music_end_up_equally_strong(eng):
 def test_sound_of_the_wrong_length_is_refused(eng):
     with pytest.raises(ValueError):
         eng.hear(b"123", 1, 60)
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="arecord exists on Linux")
-def test_the_microphone_is_heard_and_missed_when_it_is_gone(eng, tmp_path, monkeypatch):
-    recorder = tmp_path / "arecord"
-    recorder.write_text(textwrap.dedent(f"""\
-        #!{sys.executable}
-        import math, struct, sys, time
-        if "-l" in sys.argv:
-            print("**** List of CAPTURE Hardware Devices ****")
-            print("card 1: C920 [HD Pro Webcam C920], device 0: USB Audio [USB Audio]")
-            sys.exit()
-        assert "plughw:CARD=C920,DEV=0" in sys.argv
-        for i in range(30):
-            sound = b"".join(struct.pack("<2h", *[int(9000 * math.sin((i * 441 + k) * 0.05))] * 2) for k in range(441))
-            sys.stdout.buffer.write(sound[:-1]); sys.stdout.buffer.flush()
-            sys.stdout.buffer.write(sound[-1:]); sys.stdout.buffer.flush()
-            time.sleep(0.01)
-        """))
-    recorder.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path))
-    assert ears.microphones() == [("plughw:CARD=C920,DEV=0", "HD Pro Webcam C920")]
-    listening, loudest = ears.Ears(), 0.0
-    eng.start(1)
-    until = time.monotonic() + 10
-    while time.monotonic() < until:
-        listening.listen(eng, 1 / 60, 60)
-        if listening.source is None:
-            break
-        loudest = max(loudest, listening.loudness.heard)
-        time.sleep(0.01)
-    assert loudest > 0.05 and listening.source is None and "No microphone" in listening.problem
-    listening.listen(eng, 1 / 60, 60)  # goes on with music of its own
-    listening.close()
-
-
-class PluggedIn:
-    """Takes the place of ``Microphone``. The ones called "silent" never give a sound."""
-
-    def __init__(self, device, name):
-        self.device, self.name, self.works, self.heard, self.closed = device, name, "silent" not in name, "silent" not in name, False
-
-    def listen(self, _dt):
-        return bytes(ears.PIECE)
-
-    def close(self):
-        self.closed = True
-
-
-def test_a_better_microphone_is_used_as_soon_as_it_is_plugged_in(eng, monkeypatch):
-    clock, there = [0.0], [("webcam", "Webcam")]
-    monkeypatch.setattr(ears, "Microphone", PluggedIn)
-    monkeypatch.setattr(ears, "microphones", lambda: list(there))
-    monkeypatch.setattr(ears, "plugged_in", lambda: str(there))
-    monkeypatch.setattr(ears, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-    listening = ears.Ears()
-
-    def later(seconds=ears.RETRY + 0.1):
-        clock[0] += seconds
-        listening.listen(eng, 1 / 60, 60)
-        return listening.source.name if listening.source else ""
-
-    assert later() == "Webcam"
-    webcam = listening.source
-    assert later() == "Webcam" and listening.source is webcam, "nothing has changed, so it goes on without a gap"
-    there.insert(0, ("stereo", "Stereo"))
-    assert later() == "Stereo" and webcam.closed
-    there.pop(0)
-    listening.source.works = False
-    assert later() == "" and later() == "Webcam"
-    # Somebody chooses the poorer one.
-    there.insert(0, ("stereo", "Stereo"))
-    assert later() == "Stereo"
-    listening.choose("webcam")
-    assert later(0.02) == "Webcam" and later() == "Webcam"
-    listening.choose("")
-    assert later(0.02) == "Stereo"
-    there.pop(0)
-    assert later() == "Webcam"
-    # One that gives no sound does not keep the show from hearing the other.
-    there.insert(0, ("broken", "silent"))
-    assert later() == "silent"
-    assert later() == "" and later() == "Webcam" and later() == "Webcam"
-
-
-def test_the_microphone_of_a_webcam_comes_last(monkeypatch):
-    listing = "card 1: C920 [HD Pro Webcam C920], device 0: USB Audio [USB Audio]\ncard 3: Series [TASCAM DR Series], device 0: USB Audio [USB Audio]\n"
-    monkeypatch.setattr(ears.shutil, "which", lambda _: "/usr/bin/arecord")
-    monkeypatch.setattr(ears.subprocess, "run", lambda *_, **__: SimpleNamespace(stdout=listing))
-    monkeypatch.setattr(ears, "_of_a_camera", lambda card: card == "1")
-    assert ears.microphones() == [("plughw:CARD=Series,DEV=0", "TASCAM DR Series"), ("plughw:CARD=C920,DEV=0", "HD Pro Webcam C920")]
 
 
 # -- the collection ------------------------------------------------------------------------------
@@ -470,7 +378,7 @@ def test_the_warp_shader_bends_the_picture_and_the_other_one_shows_it(gfx, studi
     entries.insert(1, Entry("damaged", "x", presets.Preset(entries[0].preset.data, {}, comp=shaders.Shader("no shader", (), (), 1)), score=2.5))
     path = make(tmp_path / "lightshow.db", eng, *entries)
     studio.apply({"show_order": "loop", "show_seconds": 600, "show_pool": "all"})
-    lights = LightShow(studio, gfx.ren, invent=True, path=path)
+    lights = LightShow(studio, gfx.ren, studio.ears, path=path)
 
     def play(name, more=0.0):
         until = time.monotonic() + 30
@@ -503,46 +411,26 @@ def test_the_warp_shader_bends_the_picture_and_the_other_one_shows_it(gfx, studi
 
 
 # -- the show ---------------------------------------------------------------------------------------
-class Quiet:
-    available = enabled = music_on = True
-    volume, loop = 1.0, ""
-
-    def play(self, *_):
-        pass
-
-    play_chime = play_note = play
-
-    def update(self):
-        pass
-
-    def music(self, name):
-        self.loop = name
-
-
 @pytest.fixture()
 def stage(gfx, studio, tmp_path, monkeypatch):
-    """A studio in light show mode with pictures of its own, and a function that lets time pass."""
+    """A studio with visuals of its own, and a function that lets time pass."""
     monkeypatch.setattr(collection, "PATH", tmp_path / "lightshow.db")
-    studio.apply({"mode": "lightshow"})
-    show = Show(studio, gfx, Quiet(), demo=True)
-    now = show._started
+    show, now = Show(studio, gfx, studio.ears), time.monotonic()
 
     def run(seconds, until=None):
         nonlocal now
         for _ in range(round(seconds * 60)):
             now += 1 / 60
-            awake = show.frame(1 / 60, now)
+            show.frame(1 / 60, now)
             gfx.ren.present()
             if until and until():
                 return True
-            if show.lights is not None and (show.lights.picture is None or show.lights._coming is not None):
-                time.sleep(0.005)  # the pictures come from another thread
-        return awake if until is None else False
+            if show.lights.picture is None or show.lights._coming is not None:
+                time.sleep(0.005)  # the visuals come from another thread
+        return False
 
     yield SimpleNamespace(show=show, studio=studio, run=run, gfx=gfx)
-    if show.lights is not None:
-        show.lights.close()
-        show.desk.close()
+    show.close()
 
 
 def begin(stage):
@@ -552,7 +440,6 @@ def begin(stage):
 
 def test_the_show_begins_and_moves(stage):
     lights = begin(stage)
-    assert stage.show.scene is None and stage.show.sound.loop == ""
     stage.run(3)
     first = stage.gfx.ren.screenshot().astype(int)
     stage.run(1)
@@ -568,10 +455,63 @@ def test_one_visual_stays_for_good_and_after_a_restart(stage):
     lights.now.age = 1e6
     stage.run(3)
     assert lights.picture.id == number and stage.studio.show_order == "one"
-    stage.studio.apply({"display": "off"})
-    assert not stage.run(0.1) and stage.show.lights is None  # nobody listens while the picture is off
-    stage.studio.apply({"display": "on"})
-    assert stage.run(0.1) and begin(stage).picture.id == number
+    stage.show.close()
+    stage.show._begin()
+    assert begin(stage).picture.id == number
+
+
+def test_blackout_is_black_and_the_show_goes_on_behind_it(stage):
+    lights = begin(stage)
+    stage.studio.set_toast("A note", seconds=60)
+    stage.run(1)
+    stage.studio.apply({"blackout": True})
+    stage.run(0.1)
+    assert 0 < stage.show.dark < 1, "it fades"
+    stage.run(0.5)
+    frames = lights.now.frames
+    stage.run(0.1)
+    assert stage.gfx.ren.screenshot().max() == 0 and lights.now.frames > frames
+    stage.studio.apply({"blackout": False})
+    stage.run(0.5)
+    assert stage.gfx.ren.screenshot().max() > 60
+
+
+def test_an_audience_sees_no_notes(stage):
+    lights = begin(stage)
+    stage.run(0.2)
+    shown = []
+    stage.show.messages._note = lambda text, *_: shown.append(text)
+    stage.studio.set_toast("Connected", seconds=60)
+    stage.run(0.1)
+    assert shown and lights.now
+    stage.studio.apply({"live": True})
+    shown.clear()
+    stage.run(0.1)
+    assert not shown
+
+
+@pytest.mark.parametrize("hotspot", [True, False])
+def test_the_card_for_phones(stage, hotspot):
+    begin(stage)
+    stage.show.connect.wifi["ap_enabled"] = hotspot
+    stage.studio.first_password, stage.studio.show_qr_overlay = "abc-def", True
+    stage.run(0.1)
+    seen = stage.gfx.ren.screenshot().astype(int)
+    assert abs(seen[360, 640] - (23, 22, 20)).max() < 4, "a dark card in the middle"
+    for left, there in (300, hotspot), (750, True):
+        code = seen[200:440, left:left + 160]
+        assert ((code.min(2) > 250).mean() > 0.3 and (code.max(2) < 5).mean() > 0.3) == there
+    card = stage.show.connect.picture
+    stage.studio.first_password = ""
+    stage.run(0.1)
+    assert stage.show.connect.picture is card and stage.show.connect.shown == ""
+
+
+def test_new_visuals_are_used_without_a_restart(stage, monkeypatch):
+    lights = begin(stage)
+    monkeypatch.setattr(stage.studio.download, "taken", lambda: stage.show.lights is lights)
+    stage.run(0.1)
+    assert stage.show.lights is not lights and begin(stage).picture
 
 
 @pytest.mark.parametrize("order", ["loop", "shuffle"])
@@ -605,7 +545,7 @@ def test_next_back_and_hidden_ones(stage):
         lights.library.judge(number, hidden=True)
     assert {lights._next() for _ in range(5)} == {keep}
     lights.library.judge(keep, hidden=True)
-    assert lights._next() is None and "no visual" in lights.problem
+    assert lights._next() is None and "hidden" in lights.problem
     lights.library.judge(keep, hidden=False)
     assert lights._next() == keep and not lights.problem
 
@@ -620,7 +560,9 @@ def test_a_collection_that_cannot_be_read(stage, monkeypatch):
     monkeypatch.setattr(lights.library, "picture", broken)
     stage.studio.show_wish = "next"
     assert stage.run(5, until=lambda: "Copy it" in lights.problem)
-    assert stage.run(1) and lights.picture.id == on     # the show goes on with what it has
+    frames = lights.now.frames
+    stage.run(1)
+    assert lights.picture.id == on and lights.now.frames > frames, "the show goes on with what it has"
 
 
 def test_favorites_only(stage):
@@ -634,18 +576,10 @@ def test_favorites_only(stage):
     assert lights._next() == chosen[0]
 
 
-def test_games_come_back(stage):
-    begin(stage)
-    stage.studio.apply({"mode": "games"})
-    assert stage.run(1)
-    assert stage.show.lights is None and stage.show.scene.id == "menu" == stage.studio.scene_id
-    assert stage.studio.library is None and stage.studio.show == {}
-
-
-def test_a_broken_collection_tells_the_admin(gfx, studio, tmp_path):
+def test_a_broken_collection_is_reported(gfx, studio, tmp_path):
     broken = tmp_path / "lightshow.db"
     broken.write_bytes(b"this is no database" * 100)
-    lights = LightShow(studio, gfx.ren, invent=True, path=broken)
+    lights = LightShow(studio, gfx.ren, studio.ears, path=broken)
     for _ in range(500):
         if lights.failed:
             break
@@ -657,7 +591,7 @@ def test_a_broken_collection_tells_the_admin(gfx, studio, tmp_path):
 def test_a_damaged_picture_is_left_out(gfx, studio, eng, tmp_path):
     path = make(tmp_path / "lightshow.db", eng, Entry("broken", "zoom=1", presets.Preset(b"nonsense", {}), score=3), simple(eng, "fine", 1))
     studio.apply({"show_order": "loop"})
-    lights = LightShow(studio, gfx.ren, invent=True, path=path)
+    lights = LightShow(studio, gfx.ren, studio.ears, path=path)
     until = time.monotonic() + 30
     while lights.picture is None and time.monotonic() < until:
         gfx.ren.clear()
@@ -804,8 +738,8 @@ def test_the_bar_sets_everything_and_closes_by_itself(stage, player):
     studio, desk = stage.studio, player.desk
     player.press("START")
     assert desk.open == "bar"
-    player.press("DPAD_RIGHT", "DPAD_RIGHT")
-    assert desk.buttons[desk.focus].caption == "Order"
+    player.press("DPAD_RIGHT", "DPAD_RIGHT", "DPAD_RIGHT")
+    assert desk.buttons[desk.focus].caption == "Sequence"
     player.press("A")
     assert studio.show_order == "loop"
     player.press("DPAD_RIGHT", "DPAD_UP")
@@ -817,7 +751,7 @@ def test_the_bar_sets_everything_and_closes_by_itself(stage, player):
     stage.run(0.1)
     desk.inputs.pads[7].axes.clear()
     stage.run(0.1)
-    assert desk.buttons[desk.focus].caption == "Reaction" and not stage.show.lights.steer._now[0]
+    assert desk.buttons[desk.focus].caption == "Play from" and not stage.show.lights.steer._now[0]
     stage.run(13)
     assert not desk.open
 
@@ -852,12 +786,13 @@ def test_the_mouse_draws_and_points(stage, player):
     assert len(lights.steer._splashes) == 1
     player.point(600, 710)
     assert desk.open == "bar"
-    player.point(round(desk._bar_x(3)), 640, click=1)
+    captions = [button.caption for button in desk.buttons]
+    player.point(round(desk._bar_x(captions.index("Sequence"))), 640, click=1)
     assert studio.show_order == "loop" and desk.open == "bar"
     player.send(pygame.MOUSEWHEEL, y=1)
     stage.run(0.05)
     assert studio.show_order == "shuffle"
-    player.point(round(desk._bar_x(7)), 640, click=1)
+    player.point(round(desk._bar_x(captions.index("Library"))), 640, click=1)
     assert desk.open == "list" and stage.run(5, until=lambda: desk.entries)
     player.point(*desk._card_at(1), click=1)
     assert not desk.open and stage.run(5, until=lambda: lights.picture.id == desk.entries[1]["id"])
@@ -872,7 +807,7 @@ def test_the_help_names_the_buttons_of_the_controller(stage, player, monkeypatch
     text = stage.gfx.text
     monkeypatch.setattr(stage.gfx, "text", lambda words, *place, **more: (shown.append(words), text(words, *place, **more)))
     stage.studio.set_toast("Added to the favorites")
-    player.press("BACK")
+    player.type("h")
     assert player.desk.open == "help" and "LB, RB" in shown
     assert not stage.studio.toast[0]
     player.type("h")
@@ -884,36 +819,61 @@ def test_the_help_names_the_buttons_of_the_controller(stage, player, monkeypatch
     assert "Triangle" in shown and "L1, R1" in shown
 
 
-def test_the_escape_key_never_stops_the_studio(gfx, studio, monkeypatch):
-    def press(key, mod=0):
-        monkeypatch.setattr(pygame.event, "get", lambda: [SimpleNamespace(type=pygame.KEYDOWN, key=key, mod=mod, unicode="")])
-        gfx.pump_events(studio)
+def test_the_audience_never_sees_a_menu_by_accident(stage, player):
+    studio, desk = stage.studio, player.desk
+    studio.apply({"live": True})
+    player.press("START", "DPAD_UP")
+    player.type("l", "h", "i", "RETURN")
+    player.point(600, 710)
+    assert not desk.open and not studio.show_qr_overlay
+    player.press("START", seconds=1.1)
+    assert desk.open == "bar"
+    desk.focus = next(number for number, button in enumerate(desk.buttons) if button.caption == "Projection")
+    player.press("A")
+    assert not studio.live and not desk.open
 
-    studio.open_scene("soccer")
-    press(pygame.K_ESCAPE)
-    assert studio.running and studio.scene_id == "menu"
-    press(pygame.K_q)
-    assert studio.running
-    press(pygame.K_q, pygame.KMOD_LCTRL)
-    assert not studio.running
+
+def test_blackout_works_from_everywhere(stage, player):
+    for menu in ("", "bar", "list", "help"):
+        player.desk.open = menu
+        player.press("BACK")
+        assert stage.studio.blackout and player.desk.open == menu
+        player.press("BACK")
+        assert not stage.studio.blackout
+    player.desk.open = ""
+    player.type("PERIOD")
+    assert stage.studio.blackout
 
 
-def test_the_camera_rests_during_the_light_show(monkeypatch):
-    state = SimpleNamespace(running=True, mode="lightshow", lock=threading.Lock())
-    vision, started = VisionProcess(state), threading.Event()
+def test_the_bar_leads_to_the_home_screen_if_there_is_one(stage, player):
+    assert player.desk.buttons[-1].caption == "Controls"
+    stage.studio.home = True
+    desk = Desk(stage.studio, stage.gfx, stage.show.lights)
+    desk._show("bar")
+    assert desk.buttons[-1].value() == "Home" and 0 < desk._bar_x(0) - desk.place / 2 and desk._bar_x(len(desk.buttons) - 1) + desk.place / 2 < 1280
+    stage.gfx.ren.clear()
+    desk.draw(1)
+    assert desk._under(desk._bar_x(13), 652) == 13
+    desk.focus = 13
+    desk._in_bar("ok")
+    assert not stage.studio.running
+    desk._worker.shutdown()
 
-    def start():
-        started.set()
-        state.running = False
 
-    monkeypatch.setattr(vision, "_start_worker", start)
-    monkeypatch.setattr(vision, "_push_settings", lambda: None)
-    vision._pipe = SimpleNamespace(poll=lambda _seconds: False)
-    vision.start()
-    assert not started.wait(0.5)
-    state.mode = "games"
-    assert started.wait(2)
-    vision.join(2)
+def test_the_bar_goes_through_the_audio_inputs(stage, player):
+    ears, desk = stage.studio.ears, player.desk
+    desk._listen(1)
+    assert stage.studio.input == "", "there is nothing to choose from"
+    ears.found = [Input("line", "TASCAM", "line"), Input("webcam", "Webcam with a very long name", "camera")]
+    desk._listen(1)
+    assert stage.studio.input == "line"
+    ears.source = SimpleNamespace(input=ears.found[0], close=lambda: None)
+    desk._listen(1)
+    assert stage.studio.input == "webcam" and "Webcam" in stage.studio.toast[0]
+    ears.source = SimpleNamespace(input=ears.found[1], close=lambda: None)
+    desk._listen(1)
+    assert stage.studio.input == "line"
+    ears.source = None
 
 
 # -- the importer --------------------------------------------------------------------------------------

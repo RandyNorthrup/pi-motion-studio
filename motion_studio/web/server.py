@@ -1,10 +1,8 @@
-"""The controls: a captive portal, a small API with two roles, and the camera preview."""
+"""The controls: a captive portal and a small API behind one password."""
 
 from collections import Counter
-from functools import cache
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from io import BytesIO
 import json
 import logging
 from pathlib import Path
@@ -13,16 +11,11 @@ import threading
 import time
 from urllib.parse import parse_qs, urlparse
 
-from PIL import Image
-
-from .. import calibration, config
 from ..auth import SESSION_COOKIE, SESSION_TTL_SEC, load_wifi_info
 from ..lightshow.library import POOLS
 from ..overlays import portal_address
 from ..qr_util import build_wifi_qr_payload, make_qr_png
-from ..scenes import SCENES
 from ..studio import SETTINGS
-from ..turns import ANIMALS
 
 log = logging.getLogger(__name__)
 
@@ -32,11 +25,13 @@ PAGES = {
     "/": (WEB_DIR / "index.html", "text/html; charset=utf-8"),
     "/portal.css": (WEB_DIR / "portal.css", "text/css; charset=utf-8"),
     "/portal.js": (WEB_DIR / "portal.js", "text/javascript; charset=utf-8"),
-    "/font.ttf": (ASSETS_DIR / "fonts" / "LilitaOne-Regular.ttf", "font/ttf"),
+    "/medium.ttf": (ASSETS_DIR / "fonts" / "BarlowSemiCondensed-Medium.ttf", "font/ttf"),
+    "/semibold.ttf": (ASSETS_DIR / "fonts" / "BarlowSemiCondensed-SemiBold.ttf", "font/ttf"),
+    "/icon.svg": (WEB_DIR / "icon.svg", "image/svg+xml"),
 }
 SECURITY_HEADERS = (
     ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"),
-    ("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
+    ("Content-Security-Policy", "default-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
 )
 # Addresses phones and computers open to find out whether a network has a portal.
 PROBES = {
@@ -52,38 +47,13 @@ LARGEST_BODY = 65536
 # What one phone may ask for, so that nobody can slow down the studio for the others. A page needs far less.
 CONNECTIONS = 24        # at the same time
 BURST, PER_SECOND = 200, 20
-GUEST, ADMIN = ("player", "admin"), ("admin",)
-
-
-@cache
-def faces():
-    """The animals that stand for the phones, small enough for a phone."""
-    picture = BytesIO()
-    with Image.open(ASSETS_DIR / "sheets" / "animals.png") as sheet:
-        sheet.resize((512, 384), Image.Resampling.LANCZOS).save(picture, "PNG")
-    return picture.getvalue()
-
-
-def next_preview(studio, after, timeout=0.65):
-    """The first camera preview newer than ``after``. Never an old picture when the camera stalls."""
-    deadline = time.monotonic() + timeout
-    while studio.running and time.monotonic() < deadline:
-        with studio.lock:
-            studio.last_preview_request = time.monotonic()
-            stamp = studio.preview_ts
-            if stamp > after and time.monotonic() - stamp < 0.4 and studio.debug_jpeg:
-                return studio.debug_jpeg, stamp
-        time.sleep(0.02)
-    return b"", after
 
 
 class Handler(BaseHTTPRequestHandler):
-    """One request. ``studio``, ``auth``, ``vision`` and the catalog are set by start_studio_server."""
+    """One request. ``studio`` and ``auth`` are set by start_studio_server."""
 
-    studio = auth = vision = None
-    catalog, categories, thumbs = (), {}, {}
+    studio = auth = None
     seen = {}  # address of a phone -> when its portal page last asked for something
-    role = None  # of whoever asks, once ``allowed`` has checked it
     protocol_version = "HTTP/1.1"
     timeout = 30
 
@@ -117,19 +87,16 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return self.auth.verify_session(cookie.value) if cookie else None
 
-    def allowed(self, roles, change=False):
-        """The session if it may do this. Otherwise the refusal has been sent."""
+    def allowed(self, change=False):
+        """Whether the asker has signed in. Otherwise the refusal has been sent."""
         session = self.session()
         if session is None:
             self.refuse(401, "Please sign in")
-        elif session["role"] not in roles:
-            self.refuse(403, "Only the admin may do this")
         elif change and not self.auth.verify_csrf(session, self.headers.get("X-CSRF-Token", "")):
             self.refuse(403, "This page is out of date. Please reload it.")
         else:
-            self.role = session["role"]
-            return session
-        return None
+            return True
+        return False
 
     def body(self):
         try:
@@ -167,18 +134,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         page = PAGES.get("/" if url.path in ("/index.html", "/login") else url.path)
         if page:
-            if url.path != "/font.ttf":
+            font = url.path.endswith(".ttf")
+            if not font:
                 self.seen[self.client] = time.monotonic()
-            self.send(page[0].read_bytes(), page[1], cache="max-age=604800" if url.path == "/font.ttf" else "no-cache")
-        elif url.path == "/animals.png":
-            self.send(faces(), "image/png", cache="max-age=86400")
-        elif url.path.startswith("/thumb/"):
-            card = self.thumbs.get(url.path[7:])
-            if card is None:
-                self.refuse(404, "No such picture")
-            else:
-                self.send(card.read_bytes(), "image/jpeg", cache="max-age=86400")
-        elif url.path.startswith("/light/"):
+            self.send(page[0].read_bytes(), page[1], cache="max-age=604800" if font else "no-cache")
+        elif url.path.startswith("/light/") and self.session():
             library, number = self.studio.library, url.path[7:].removesuffix(".jpg")
             picture = library.thumb(int(number)) if library is not None and number.isdecimal() and len(number) < 10 else None
             if picture is None:
@@ -186,7 +146,9 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.send(picture, "image/jpeg", cache="max-age=3600")
         elif url.path in self.GET:
-            self.GET[url.path](self, parse_qs(url.query))
+            answer, open_to_all = self.GET[url.path]
+            if open_to_all or self.allowed():
+                answer(self, parse_qs(url.query))
         else:
             self.refuse(404, "Not found")
 
@@ -199,46 +161,22 @@ class Handler(BaseHTTPRequestHandler):
         if path not in self.POST:
             self.refuse(404, "Not found")
             return
-        answer, roles = self.POST[path]
-        if roles is None or self.allowed(roles, change=True):
+        answer, open_to_all = self.POST[path]
+        if open_to_all or self.allowed(change=True):
             answer(self, data)
 
     # -- GET ----------------------------------------------------------------------------
     def get_me(self, _query):
-        session, wifi = self.session(), load_wifi_info()
-        self.json({
-            "authenticated": session is not None, "role": session["role"] if session else None, "csrf": session["csrf"] if session else "",
-            "player_pin_required": self.auth.player_pin_required, "wifi_ssid": wifi["ssid"], "setup_complete": self.studio.setup_complete,
-        })
-
-    def get_catalog(self, _query):
-        self.json({"categories": self.categories, "scenes": self.catalog, "animals": ANIMALS})
+        session = self.session()
+        self.json({"signed_in": session is not None, "csrf": session["csrf"] if session else ""})
 
     def get_status(self, _query):
-        session = self.session()
         self.seen[self.client] = time.monotonic()
-        if session:
-            self.studio.turns.hear(self.client)
-        self.json(self.studio.status(admin=bool(session) and session["role"] == "admin", phone=self.client))
-
-    def get_cameras(self, _query):
-        if self.allowed(ADMIN):
-            self.studio.look_for_cameras()
-            self.json({"cameras": self.studio.detected_cameras, "screen_cam_id": self.studio.screen_cam_id, "player_cam_id": self.studio.player_cam_id})
-
-    def get_snapshot(self, query):
-        if self.allowed(ADMIN):
-            picture = self.vision.capture_camera_jpeg(query.get("cam_id", [""])[0]) if self.vision else b""
-            if picture:
-                self.send(picture, "image/jpeg")
-            else:
-                self.refuse(503, "No picture from this camera")
+        self.json(self.studio.status())
 
     def get_wifi(self, _query):
-        if self.allowed(ADMIN):
-            wifi = load_wifi_info()
-            self.json({"ssid": wifi["ssid"], "password": wifi.get("password", ""), "address": portal_address(wifi),
-                       "player_pin_required": self.auth.player_pin_required})
+        wifi = load_wifi_info()
+        self.json({"ssid": wifi["ssid"], "password": wifi.get("password", ""), "address": portal_address(wifi)})
 
     def _code(self, text):
         picture = make_qr_png(text, 280)
@@ -248,145 +186,64 @@ class Handler(BaseHTTPRequestHandler):
             self.refuse(503, "The qrcode package is not installed")
 
     def get_wifi_code(self, _query):
-        if self.allowed(ADMIN):
-            wifi = load_wifi_info()
-            self._code(build_wifi_qr_payload(wifi["ssid"], wifi.get("password", "")))
+        wifi = load_wifi_info()
+        self._code(build_wifi_qr_payload(wifi["ssid"], wifi.get("password", "")))
 
     def get_address_code(self, _query):
         self._code(portal_address(load_wifi_info()))
 
     def get_lights(self, query):
-        """One page of the pictures for the light show."""
-        if not self.allowed(ADMIN):
-            return
+        """One page of the library."""
         library, page, pool = self.studio.library, query.get("page", ["0"])[0], query.get("pool", ["all"])[0]
         if library is None:
-            self.refuse(409, "The light show is not on")
+            self.refuse(409, "The visuals are still loading")
         elif pool not in POOLS or not page.isdecimal() or len(page) > 6:
             self.refuse(400, "Unknown list")
         else:
             pictures, count = library.search(query.get("q", [""])[0][:80], pool, int(page))
             self.json({"pictures": pictures, "count": count})
 
-    def get_preview(self, _query):
-        if self.allowed(ADMIN):
-            picture, _ = next_preview(self.studio, time.monotonic())
-            if picture:
-                self.send(picture, "image/jpeg")
-            else:
-                self.refuse(503, "The camera sends no picture")
-
-    def get_stream(self, _query):
-        if not self.allowed(ADMIN):
-            return
-        self.close_connection = True
-        self.send_response(200)
-        for name, value in (("Content-Type", "multipart/x-mixed-replace; boundary=frame"), ("Cache-Control", "no-store"), *SECURITY_HEADERS):
-            self.send_header(name, value)
-        self.end_headers()
-        stamp = time.monotonic()
-        try:
-            while self.studio.running:
-                picture, stamp = next_preview(self.studio, stamp)
-                if picture:
-                    head = f"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(picture)}\r\n\r\n"
-                    self.wfile.write(head.encode() + picture + b"\r\n")
-                time.sleep(0.12)
-        except OSError:
-            pass  # the page was closed
-
     # -- POST ---------------------------------------------------------------------------
-    def post_login(self, data):
-        role = data.get("role", "player")
-        if role == "admin":
-            good, message = self.auth.authenticate_admin(str(data.get("password", "")), self.client)
-        elif role == "player":
-            good, message = self.auth.authenticate_player(str(data.get("pin", "")), self.client)
-        else:
-            self.refuse(400, "Unknown role")
-            return
-        if not good:
-            self.refuse(429 if "wait" in message.lower() else 401, message)
-            return
-        if role == "admin" and self.studio.first_password:
-            self.studio.first_password, self.studio.show_qr_overlay = "", False
-        token, csrf = self.auth.issue_session(role)
+    def _signed_in(self):
+        """Send a new session. The cookie is out of reach for scripts."""
+        token, csrf = self.auth.issue_session()
         cookie = f"{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_TTL_SEC}"
-        self.json({"ok": True, "role": role, "csrf": csrf, "setup_complete": self.studio.setup_complete}, headers=[("Set-Cookie", cookie)])
+        self.json({"signed_in": True, "csrf": csrf}, headers=[("Set-Cookie", cookie)])
+
+    def post_login(self, data):
+        good, message = self.auth.sign_in(str(data.get("password", "")), self.client)
+        if not good:
+            self.refuse(429 if "wait" in message else 401, message)
+            return
+        if self.studio.first_password:
+            self.studio.first_password, self.studio.show_qr_overlay = "", False
+        self._signed_in()
 
     def post_logout(self, _data):
         self.json({"ok": True}, headers=[("Set-Cookie", f"{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")])
 
-    def _may_play(self):
-        """Take the turn if this phone may have it. Otherwise the refusal has been sent."""
-        rule, host = self.studio.phones, self.role == "admin"
-        if self.studio.mode != "games":
-            self.refuse(409, "A light show is on right now")
-            return False
-        if rule == "host" and not host:
-            self.refuse(403, "Games are chosen on the picture here")
-        elif self.studio.turns.take(self.client, host=host, shared=rule == "everyone"):
-            return True
+    def post_password(self, data):
+        good, message = self.auth.change_password(str(data.get("password") or ""))
+        if good:
+            self._signed_in()
         else:
-            self.refuse(409, "Somebody else is playing. You can be next!")
-        return False
+            self.refuse(400, message)
 
-    def _change(self, data, guest):
-        studio = self.studio
-        scene = SCENES.get(data.get("scene")) if isinstance(data.get("scene"), str) else None
-        if guest and scene is not None and scene.category == "setup" and scene.id != "menu":
-            self.refuse(403, "Only the admin may do this")
-            return
-        if (self.role != "admin" or scene is not None or data.get("reset_scene") is True) and not self._may_play():
-            return
-        refused = studio.apply({k: v for k, v in data.items() if k in SETTINGS}, guest=guest)
-        if "scene" in data and not studio.open_scene(data["scene"]):
-            refused["scene"] = "is unknown"
-        if data.get("reset_scene") is True:
-            studio.reset_scene_req = True
-        if data.get("clear_canvas") is True:
-            studio.clear_canvas_req = True
+    def post_config(self, data):
+        refused = self.studio.apply({name: value for name, value in data.items() if name in SETTINGS})
         if refused:
-            self.json({"ok": False, "error": "; ".join(f"{name} {why}" for name, why in refused.items()), "refused": refused}, 400)
+            self.json({"error": "; ".join(f"{name} {why}" for name, why in refused.items()), "refused": refused}, 400)
         else:
             self.json({"ok": True})
 
-    def post_play(self, data):
-        self._change(data, guest=True)
-
-    def post_turn(self, data):
-        """Get in line for the remote, keep it, or hand it on."""
-        studio, turns, action = self.studio, self.studio.turns, data.get("action")
-        if action not in ("ask", "leave", "stay", "stop"):
-            self.refuse(400, "Unknown action")
-            return
-        if action == "ask" and studio.mode != "games":
-            self.refuse(409, "A light show is on right now")
-            return
-        if action == "stop":
-            if not self._may_play():
-                return
-            studio.open_scene("menu")
-            turns.stop()
-        elif action == "ask" and studio.phones == "turns":
-            turns.ask(self.client)
-        elif action != "ask":
-            (turns.leave if action == "leave" else turns.stay)(self.client)
-        self.json({"ok": True})
-
     def post_lights(self, data):
-        """What the admin wants from the light show, and thinks of its pictures."""
+        """What somebody wants to see, and thinks of a visual."""
         studio, library, action, number = self.studio, self.studio.library, data.get("action"), data.get("id")
         if library is None:
-            self.refuse(409, "The light show is not on")
+            self.refuse(409, "The visuals are still loading")
             return
         if action in ("next", "back"):
             studio.show_wish = action
-        elif action == "microphone":
-            if data.get("id") not in ("", *(sound["id"] for sound in studio.show.get("microphones", ()))):
-                self.refuse(404, "No such microphone")
-                return
-            studio.choose_microphone(data["id"])
         elif action == "download":
             if not studio.download.start():
                 self.refuse(409, "The visuals are already on their way")
@@ -405,74 +262,40 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.json({"ok": True})
 
-    def post_config(self, data):
-        self._change(data, guest=False)
-
-    def post_clock(self, data):
-        seconds = data.get("local_seconds")
-        if isinstance(seconds, (int, float)) and 1.7e9 < seconds < 1e11:
-            self.studio.set_clock(seconds)
-            self.json({"ok": True})
+    def post_audio(self, data):
+        """Choose an input or a speaker, and let phones connect."""
+        ears, action, number = self.studio.ears, data.get("action"), data.get("id")
+        names = {"": ""} | {sound.id: sound.name for sound in ears.found}
+        if action == "input" and isinstance(number, str) and number in names:
+            self.studio.choose_input(number, names[number])
+        elif action == "speaker" and number in ("", "off", *(device for device, _ in ears.speakers)):
+            self.studio.choose_speaker(number)
+        elif action == "visible" and isinstance(data.get("on"), bool):
+            if not (ears.bluetooth and ears.bluetooth.show(data["on"])):
+                self.refuse(409, "Bluetooth is not available")
+                return
+        elif action == "forget" and isinstance(number, str) and ears.bluetooth and ears.bluetooth.forget(number):
+            ears.look()
         else:
-            self.refuse(400, "Not a time")
-
-    def post_calibrate(self, _data):
-        self.studio.calib_request = "all"
+            self.refuse(400, "This is not there any more")
+            return
         self.json({"ok": True})
 
-    def post_corners(self, data):
-        try:
-            good = calibration.apply_corners(self.studio, data.get("points"))
-        except (TypeError, ValueError):
-            good = False
-        if good:
-            self.studio.set_toast("Calibration saved", "good")
-            self.json({"ok": True})
-        else:
-            self.refuse(400, "Mark the four corners of the picture, clockwise from the top left")
-
-    def post_clear_calibration(self, _data):
-        calibration.clear(self.studio, self.studio.view_mode if self.studio.view_mode in calibration.SURFACES else "wall")
-        self.studio.set_toast("Calibration removed")
+    def post_home(self, _data):
+        """End the studio, if there is a home screen that takes over."""
+        if not self.studio.home:
+            self.refuse(409, "There is no home screen")
+            return
         self.json({"ok": True})
+        self.studio.running = False
 
-    def post_cameras(self, data):
-        self.studio.assign_cameras(data.get("screen_cam_id"), data.get("player_cam_id"))
-        self.studio.set_toast("Cameras changed")
-        self.json({"ok": True})
-
-    def post_setup_done(self, _data):
-        config.update(setup_complete=True)
-        self.studio.setup_complete = True
-        self.studio.apply({"show_grid": False, "show_qr_overlay": False})
-        self.studio.set_toast("Ready to play!", "good")
-        self.json({"ok": True})
-
-    def post_access(self, data):
-        done = []
-        for key, change in (("admin_password", self.auth.update_admin_password), ("player_pin", self.auth.update_player_pin)):
-            if key in data and (data[key] or key == "player_pin"):
-                good, message = change(str(data[key] or ""))
-                if not good:
-                    self.refuse(400, message)
-                    return
-                done.append(message)
-        self.json({"ok": True, "message": ". ".join(done) or "Nothing changed"})
-
-    GET = {
-        "/api/auth/me": get_me, "/api/catalog": get_catalog, "/api/status": get_status, "/api/admin/cameras": get_cameras,
-        "/api/admin/camera_snap.jpg": get_snapshot, "/api/admin/wifi": get_wifi, "/api/qr/wifi.png": get_wifi_code,
-        "/api/qr/url.png": get_address_code, "/preview.jpg": get_preview, "/stream.mjpg": get_stream,
-        "/api/lights": get_lights,
+    GET = {  # path: (answer, whether it is open before signing in)
+        "/api/me": (get_me, True), "/api/status": (get_status, False), "/api/lights": (get_lights, False), "/api/wifi": (get_wifi, False),
+        "/api/qr/wifi.png": (get_wifi_code, False), "/api/qr/address.png": (get_address_code, False),
     }
-    # Who may post what. None: before signing in.
     POST = {
-        "/api/auth/login": (post_login, None), "/api/auth/logout": (post_logout, None), "/api/play": (post_play, GUEST),
-        "/api/turn": (post_turn, GUEST), "/api/lights": (post_lights, ADMIN),
-        "/api/config": (post_config, ADMIN), "/api/admin/clock": (post_clock, ADMIN), "/api/calibrate": (post_calibrate, ADMIN),
-        "/api/manual_quad": (post_corners, ADMIN), "/api/clear_calib": (post_clear_calibration, ADMIN),
-        "/api/admin/cameras": (post_cameras, ADMIN), "/api/admin/wizard_complete": (post_setup_done, ADMIN),
-        "/api/admin/auth_settings": (post_access, ADMIN),
+        "/api/login": (post_login, True), "/api/logout": (post_logout, True), "/api/password": (post_password, False),
+        "/api/config": (post_config, False), "/api/lights": (post_lights, False), "/api/audio": (post_audio, False), "/api/home": (post_home, False),
     }
 
 
@@ -512,12 +335,9 @@ class Server(ThreadingHTTPServer):
         log.debug("request from %s ended early", client_address, exc_info=True)
 
 
-def start_studio_server(studio, catalog, auth, vision=None, *, categories=None, port=8080, host="0.0.0.0"):
+def start_studio_server(studio, auth, *, port=8080, host="0.0.0.0"):
     """Serve the controls from background threads."""
-    handler = type("StudioHandler", (Handler,), {
-        "studio": studio, "auth": auth, "vision": vision, "catalog": catalog, "categories": categories or {}, "seen": {},
-        "thumbs": {path.name: path for path in (ASSETS_DIR / "cards").glob("*.jpg")},
-    })
+    handler = type("StudioHandler", (Handler,), {"studio": studio, "auth": auth, "seen": {}})
     server = Server((host, port), handler)
     threading.Thread(target=server.serve_forever, daemon=True, name="web").start()
     return server

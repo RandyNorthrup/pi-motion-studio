@@ -1,17 +1,16 @@
-"""Shared fixtures. Tests never touch the settings of the person who runs them."""
+"""Shared fixtures. Tests never touch the settings of the person who runs them, and need no sound."""
 
 import os
 
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
-import numpy as np
 import pygame
 import pytest
 
 from motion_studio import config
 from motion_studio.engine.gl import GLError
 from motion_studio.gfx import GfxEngine
-from motion_studio.scenes import SCENES
+from motion_studio.lightshow.ears import Ears
 from motion_studio.studio import Studio
 
 
@@ -22,7 +21,11 @@ def own_settings_file(tmp_path, monkeypatch):
 
 @pytest.fixture()
 def studio():
-    return Studio(SCENES)
+    """A studio that plays to made-up music."""
+    studio = Studio()
+    studio.ears = Ears(studio, invent=True)
+    yield studio
+    studio.ears.close()
 
 
 @pytest.fixture(scope="session")
@@ -36,13 +39,3 @@ def gfx():
         pytest.skip(f"no OpenGL ES 2: {error}")
     yield engine
     pygame.quit()
-
-
-@pytest.fixture()
-def person():
-    """Draws a round person of the given radius into an empty tracking mask."""
-    def draw(x, y, radius=60):
-        yy, xx = np.mgrid[:90, :160] * 8 + 4
-        return ((np.hypot(xx - x, yy - y) < radius) * 255).astype(np.uint8)
-
-    return draw

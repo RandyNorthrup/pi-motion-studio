@@ -13,7 +13,6 @@ import numpy as np
 from ..engine.gl import GLError
 from ..engine.render import Texture
 from .canvas import MOST_AREA, Canvas, Effects, Melt, prepare
-from .ears import Ears
 from .eel import EelError
 from .library import Library
 from .native import EngineError, engine
@@ -29,8 +28,8 @@ COSTS = 100, 240, 420   # calculations for a point of the picture, up to which t
 SLOW, BUSY = 1 / 54, 0.015  # seconds for a frame, and of them for the engine
 WATCH = 1.5             # seconds until it is clear how quick a picture is
 PAST = 50
-NOTHING = "There is no visual to show. Bring back a hidden one in the controls."
-UNREADABLE = "The collection of visuals cannot be read. Copy it to the studio again, then switch to Games and back."
+NOTHING = "Every visual is hidden. Bring one back in the controls."
+UNREADABLE = "The collection of visuals cannot be read. Copy it to the studio again and restart."
 
 
 class Act:
@@ -56,8 +55,8 @@ class Act:
 class LightShow:
     """``frame`` advances and draws. The slow parts get ready in the background, ``ready`` tells when."""
 
-    def __init__(self, studio, ren, *, invent=False, path=None):
-        self.studio, self.ren, self.ears = studio, ren, Ears(invent)
+    def __init__(self, studio, ren, ears, *, path=None):
+        self.studio, self.ren, self.ears = studio, ren, ears
         self.engine = self.library = None
         self.steer = Steer()
         self.failed = ""
@@ -227,8 +226,6 @@ class LightShow:
         studio, now = self.studio, time.monotonic()
         dt = max(dt, 1e-3)
         self._fps += (1 / dt - self._fps) * 0.05
-        if studio.microphone != self.ears.wanted:
-            self.ears.choose(studio.microphone)
         self.ears.listen(self.engine, dt, self._fps, studio.show_sensitivity / 100)
         self._choose(dt)
         self._tell(now)
@@ -300,11 +297,9 @@ class LightShow:
         self._told, picture = now, self.picture
         self.studio.show = {
             "id": picture.id if picture else None, "name": picture.name if picture else "", "liked": bool(picture and picture.id in self.library.liked),
-            "level": round(self.ears.loudness.level, 2), "own": self.library.own, "microphone": "" if self.ears.source is None else self.ears.source.name,
-            "microphones": [{"id": device, "name": name} for device, name in self.ears.found],
+            "left": None if self.now is None or self.studio.show_order == "one" else max(0, round(self.studio.show_seconds - self.now.age)),
+            "level": round(self.ears.loudness.level, 2), "own": self.library.own,
         }
 
     def close(self):
-        """Let go of the microphone."""
-        self.ears.close()
         self._worker.shutdown(wait=False, cancel_futures=True)

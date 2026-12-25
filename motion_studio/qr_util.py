@@ -1,69 +1,41 @@
-"""QR Code generation helpers for Wi-Fi Auto-Connect & Portal URLs.
-
-Generates crisp scannable QR matrices and PNG bytes for both:
-- On-screen HDMI Connect Overlay (rendered via SDL2 GPU)
-- Web Admin UI Connect / Share card
-"""
+"""QR codes for the Wi-Fi and for the address of the controls."""
 
 from io import BytesIO
+
 import numpy as np
+from PIL import Image
 
 
-def _escape_wifi(val: str) -> str:
-    for ch in ("\\", ";", ",", ":", '"'):
-        val = val.replace(ch, "\\" + ch)
-    return val
+def _escape(text):
+    for mark in ("\\", ";", ",", ":", '"'):
+        text = text.replace(mark, "\\" + mark)
+    return text
 
 
-def build_wifi_qr_payload(ssid: str, password: str = "") -> str:
-    """Return standard Android/iOS Wi-Fi QR code string."""
-    s = _escape_wifi(ssid or "MotionStudio")
-    if password:
-        p = _escape_wifi(password)
-        return f"WIFI:T:WPA;S:{s};P:{p};;"
-    return f"WIFI:T:nopass;S:{s};;"
+def build_wifi_qr_payload(ssid, password=""):
+    """The text of a code with which phones join a Wi-Fi."""
+    return f"WIFI:T:WPA;S:{_escape(ssid)};P:{_escape(password)};;" if password else f"WIFI:T:nopass;S:{_escape(ssid)};;"
 
 
-def make_qr_matrix(data: str) -> np.ndarray | None:
-    """Return a boolean 2D numpy array (True = black module) with 4-module quiet zone."""
+def make_qr_matrix(text):
+    """The code as rows of True for black, with a quiet zone, or None without the package qrcode."""
     try:
-        import qrcode  # type: ignore
-
-        qr = qrcode.QRCode(
-            version=None,
-            error_correction=qrcode.constants.ERROR_CORRECT_M,
-            box_size=1,
-            border=3,
-        )
-        qr.add_data(data)
-        qr.make(fit=True)
-        mat = qr.get_matrix()
-        return np.array(mat, dtype=bool)
-    except Exception:
+        import qrcode
+    except ImportError:
         return None
+    code = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=1, border=3)
+    code.add_data(text)
+    code.make(fit=True)
+    return np.array(code.get_matrix(), dtype=bool)
 
 
-def make_qr_png(data: str, size_px: int = 260) -> bytes:
-    """Render a crisp PNG QR code into memory (returns b'' if qrcode lib unavailable)."""
-    mat = make_qr_matrix(data)
-    if mat is None:
+def make_qr_png(text, size):
+    """The code as a PNG that is about ``size`` pixels wide, or nothing without the package qrcode."""
+    modules = make_qr_matrix(text)
+    if modules is None:
         return b""
-    h, w = mat.shape
-    scale = max(2, size_px // max(1, w))
-    img_arr = np.where(mat, 12, 255).astype(np.uint8)
-    big = np.repeat(np.repeat(img_arr, scale, axis=0), scale, axis=1)
-    try:
-        from PIL import Image
-
-        im = Image.fromarray(big, mode="L").convert("RGB")
-        buf = BytesIO()
-        im.save(buf, format="PNG", optimize=True)
-        return buf.getvalue()
-    except Exception:
-        try:
-            import cv2
-
-            ok, enc = cv2.imencode(".png", big)
-            return enc.tobytes() if ok else b""
-        except Exception:
-            return b""
+    scale = max(2, size // len(modules))
+    pixels = np.where(modules, 12, 255).astype(np.uint8).repeat(scale, axis=0).repeat(scale, axis=1)
+    out = BytesIO()
+    Image.fromarray(pixels).save(out, format="PNG", optimize=True)
+    return out.getvalue()

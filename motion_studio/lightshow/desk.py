@@ -1,7 +1,9 @@
-"""Works the light show from the studio itself, with a game controller, a keyboard or a mouse.
+"""Works the show from the studio itself, with a game controller, a keyboard or a mouse.
 
-A bar at the lower edge has everything that can be set, and a wall of pictures
-all visuals. Both close by themselves. The most common things need neither.
+The most common things need no menu. A bar at the lower edge has everything that
+can be set, and a wall of pictures all visuals. Both close by themselves. While
+the show is live, they only open after their button has been held for a while,
+so that the audience never sees them by accident.
 """
 
 from collections import namedtuple
@@ -14,10 +16,8 @@ import numpy as np
 from PIL import Image
 import pygame
 
-from ..engine.render import Texture
-from ..gfx import GOLD, GREEN, WHITE
-from ..overlays import NIGHT, SOFT
-from ..vision import SCREEN_H as H, SCREEN_W as W
+from ..engine.render import SCREEN_H as H, SCREEN_W as W, Texture
+from ..gfx import AMBER, BLACK, KEY, PANEL, RED, SOFT, WHITE
 from .inputs import Inputs
 
 log = logging.getLogger(__name__)
@@ -25,29 +25,32 @@ log = logging.getLogger(__name__)
 # What the buttons do while no menu is open, and while one is.
 DIRECT = {
     "pad a": "next", "pad b": "back", "pad x": "splash", "pad y": "like", "pad l1": "calmer", "pad r1": "wilder",
-    "pad menu": "bar", "pad view": "help", "pad up": "bar", "pad down": "bar", "pad left": "bar", "pad right": "bar",
+    "pad menu": "bar", "pad view": "blackout", "pad up": "bar", "pad down": "bar", "pad left": "bar", "pad right": "bar",
     "space": "next", "n": "next", "right": "next", "backspace": "back", "left": "back", "up": "wilder", "down": "calmer",
     "b": "splash", "f": "like", "delete": "hide", "o": "order", "l": "list", "return": "bar", "tab": "bar", "h": "help", "f1": "help", "i": "card",
+    ".": "blackout", "0": "blackout",
     "mouse": "touch", "mouse middle": "next", "mouse right": "bar", "mouse back": "back", "mouse forward": "next",
 }
 MENU = {
-    "pad a": "ok", "pad b": "close", "pad x": "pool", "pad y": "like", "pad l1": "page back", "pad r1": "page on", "pad menu": "close", "pad view": "help",
+    "pad a": "ok", "pad b": "close", "pad x": "pool", "pad y": "like", "pad l1": "page back", "pad r1": "page on", "pad menu": "close", "pad view": "blackout",
     **{f"{device}{way}": way for device in ("", "pad ", "stick ") for way in ("up", "down", "left", "right")},
     "return": "ok", "escape": "close", "tab": "pool", "f1": "help", "f2": "like", "page up": "page back", "page down": "page on", "backspace": "erase",
     "delete": "hide", "mouse": "touch", "mouse right": "close", "mouse back": "page back", "mouse forward": "page on",
 }
-ORDERS = {"one": "One stays", "loop": "Loop", "shuffle": "Shuffle"}
-POOLS = {"all": "All", "best": "The best", "liked": "Favorites"}
+ORDERS = {"one": "Hold", "loop": "Loop", "shuffle": "Shuffle"}
+POOLS = {"all": "All", "best": "Best", "liked": "Favorites"}
+MENUS = {"bar", "list", "help", "card"}
+LONG, LONG_FOR = ("pad menu", "return", "mouse right"), 1.0  # what opens the bar while the show is live, and after how many seconds
 TIMES = 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600
 REACTIONS = tuple(range(25, 401, 25))
 PATIENCE = 12.0         # seconds until an open menu closes
 POINTER = 2.5           # seconds until the pointer of the mouse disappears
 COLUMNS, ROWS = 4, 3
 CARD, STEP_X, STEP_Y, TOP = (272, 153), 296, 194, 194
-BAR_Y, PLACE = 640, 136
+BAR_Y, PLACE = 652, 97        # and the most room for one of its buttons
 EMPTY = {"all": "Nothing found", "best": "Nothing found", "liked": "No favorites yet. Y or F2 makes one."}
 
-Button = namedtuple("Button", "caption value press change")
+Button = namedtuple("Button", "caption value press change", defaults=(None,))
 
 
 def _seconds(value):
@@ -69,32 +72,52 @@ class Desk:
         self.studio, self.gfx, self.lights = studio, gfx, lights
         self.inputs = Inputs()
         self.open = ""                  # "bar", "list", "help" or nothing
-        self.focus, self.idle, self.shown = 1, 0.0, 0.0
+        self.focus, self.idle, self.shown, self._fresh = 1, 0.0, 0.0, True
         self._zoom_wheel = 0.0
         self.text, self.pool, self.page, self.spot = "", "all", 0, 0
         self.entries, self.count = [], 0
         self._pictures, self._wanted, self._coming = {}, None, None
         self._worker = ThreadPoolExecutor(1, "desk")
         self.buttons = [
-            Button("Before", lambda: "Back", lambda: self.do("back"), None),
-            Button("After", lambda: "Next", lambda: self.do("next"), None),
-            Button("This one", lambda: "Favorite" if self._liked() else "Like", lambda: self.do("like"), None),
-            Button("Order", lambda: ORDERS[studio.show_order], lambda: self._set("show_order", tuple(ORDERS), 1, around=True),
+            Button("Previous", lambda: "Back", lambda: self.do("back")),
+            Button("Next up", lambda: "Next", lambda: self.do("next")),
+            Button("Output", lambda: "Black" if studio.blackout else "Blackout", lambda: self.do("blackout")),
+            Button("Favorite", lambda: "Yes" if self._liked() else "No", lambda: self.do("like")),
+            Button("Sequence", lambda: ORDERS[studio.show_order], lambda: self._set("show_order", tuple(ORDERS), 1, around=True),
                    lambda by: self._set("show_order", tuple(ORDERS), by, around=True)),
-            Button("Time for each", lambda: _seconds(studio.show_seconds), lambda: self._set("show_seconds", TIMES, 1, around=True),
+            Button("Change every", lambda: _seconds(studio.show_seconds), lambda: self._set("show_seconds", TIMES, 1, around=True),
                    lambda by: self._set("show_seconds", TIMES, by)),
-            Button("Reaction", lambda: f"{studio.show_sensitivity} %", lambda: self._set("show_sensitivity", REACTIONS, 1, around=True),
-                   lambda by: self._set("show_sensitivity", REACTIONS, by)),
-            Button("Show", lambda: POOLS[studio.show_pool], lambda: self._set("show_pool", tuple(POOLS), 1, around=True),
+            Button("Play from", lambda: POOLS[studio.show_pool], lambda: self._set("show_pool", tuple(POOLS), 1, around=True),
                    lambda by: self._set("show_pool", tuple(POOLS), by, around=True)),
-            Button("Pick one", lambda: "Pictures", lambda: self.do("list"), None),
-            Button("Never again", lambda: "Hide", lambda: self.do("hide"), None),
+            Button("Sensitivity", lambda: f"{studio.show_sensitivity} %", lambda: self._set("show_sensitivity", REACTIONS, 1, around=True),
+                   lambda by: self._set("show_sensitivity", REACTIONS, by)),
+            Button("Audio input", lambda: _short(self._input(), 14), lambda: self._listen(1), self._listen),
+            Button("Library", lambda: "Browse", lambda: self.do("list")),
+            Button("This visual", lambda: "Hide", lambda: self.do("hide")),
+            Button("Projection", lambda: "Live" if studio.live else "Go live", self._go_live),
+            Button("Controls", lambda: "Help", lambda: self.do("help")),
         ]
+        if studio.home:
+            self.buttons.append(Button("Studio", lambda: "Home", self._go_home))
+        self.place = min(PLACE, (W - 18) / len(self.buttons))
 
     # -- what can be done -----------------------------------------------------------
     def _liked(self):
         picture = self.lights.picture
         return picture is not None and picture.id in self.lights.library.liked
+
+    def _input(self):
+        source = self.lights.ears.source
+        return source.input.name if source else "None"
+
+    def _listen(self, by):
+        """Go to another audio input."""
+        ears = self.lights.ears
+        inputs = {sound.id: sound for sound in ears.found}
+        if inputs:
+            sound = inputs[step(tuple(inputs), ears.source.input.id, by, around=True) if ears.source and ears.source.input.id in inputs else next(iter(inputs))]
+            self.studio.choose_input(sound.id, sound.name)
+            self.studio.set_toast(f"Audio input: {sound.name}")
 
     def _set(self, name, values, by, *, around=False):
         self.studio.apply({name: step(values, getattr(self.studio, name), by, around=around)})
@@ -112,23 +135,32 @@ class Desk:
             lights.steer.splash()
         elif what in ("wilder", "calmer"):
             self._set("show_sensitivity", REACTIONS, 1 if what == "wilder" else -1)
-            studio.set_toast(f"Reaction to the music: {studio.show_sensitivity} %")
+            studio.set_toast(f"Sensitivity {studio.show_sensitivity} %")
         elif what == "order":
             self._set("show_order", tuple(ORDERS), 1, around=True)
-            studio.set_toast(ORDERS[studio.show_order])
+            studio.set_toast(f"Sequence: {ORDERS[studio.show_order]}")
+        elif what == "blackout":
+            studio.apply({"blackout": not studio.blackout})
         elif what == "card":
             studio.show_qr_overlay = not studio.show_qr_overlay
         elif what in ("like", "hide") and lights.picture is not None:
             if what == "like":
                 liked = not self._liked()
                 self._judge(lights.picture.id, liked=liked)
-                studio.set_toast("Added to the favorites" if liked else "No longer a favorite", "good" if liked else "info")
+                studio.set_toast("Added to favorites" if liked else "Removed from favorites", "good" if liked else "info")
             else:
                 self._judge(lights.picture.id, hidden=True)
                 studio.show_wish = "next"
-                studio.set_toast("Hidden. The controls on your phone can bring it back.")
+                studio.set_toast("Hidden. The controls can bring it back.")
         elif what in ("bar", "list", "help"):
             self._show(what)
+
+    def _go_live(self):
+        self.studio.apply({"live": not self.studio.live})
+        self.open = ""
+
+    def _go_home(self):
+        self.studio.running = False
 
     def _show(self, what):
         self.open, self.idle = what, 0.0
@@ -226,7 +258,7 @@ class Desk:
     def _under(self, x, y):
         """The number of the button or picture at a place, or None."""
         if self.open == "bar":
-            at = round((x - self._bar_x(0)) / PLACE)
+            at = round((x - self._bar_x(0)) / self.place)
             return at if abs(y - BAR_Y) < 46 and 0 <= at < len(self.buttons) else None
         if self.open == "list":
             column, row = round((x - self._card_at(0)[0]) / STEP_X), round((y - TOP) / STEP_Y)
@@ -235,7 +267,7 @@ class Desk:
         return None
 
     def _bar_x(self, number):
-        return W / 2 + (number - (len(self.buttons) - 1) / 2) * PLACE
+        return W / 2 + (number - (len(self.buttons) - 1) / 2) * self.place
 
     @staticmethod
     def _card_at(spot):
@@ -264,7 +296,7 @@ class Desk:
         if not moved or self.inputs.pointer is None:
             return
         x, y = self.inputs.pointer
-        if not self.open and y > H - 60:
+        if not self.open and not self.studio.live and y > H - 60:
             self._show("bar")
         under = self._under(x, y)
         if under is not None:
@@ -290,6 +322,7 @@ class Desk:
         searching = self.open == "list"  # already before: the key that opens the list is not a part of the text
         for name in pressed:
             self._press(name)
+        self._hold()
         if typed and searching and self.open == "list":
             self.text = (self.text + typed).lstrip()[:40]
             self._turn_to(0)
@@ -300,16 +333,25 @@ class Desk:
         if self.open == "list" and self.lights.library is not None:
             self._fetch()
 
+    def _hold(self):
+        """While the show is live, holding a button opens the bar. It has to be let go before it counts again."""
+        held = any(self.inputs.long(name, LONG_FOR) for name in LONG)
+        if held and self._fresh and self.studio.live and not self.open:
+            self._show("bar")
+        self._fresh = not held
+
     def _press(self, name):
         if name in ("pad new", "pad gone"):
             menu = "Options" if self.inputs.playstation else "Menu"
             new = name == "pad new"
-            self.studio.set_toast(f"Controller connected. {menu} opens the bar." if new else "Controller disconnected", "good" if new else "info", 5.0)
+            self.studio.set_toast(f"Controller connected. {menu} opens the bar." if new else "Controller disconnected", "good" if new else "bad", 5.0)
             return
         what = MENU.get(name) if self.open else None
         if self.open in ("", "bar"):
             what = what or DIRECT.get(name)
-        if self.open == "help" and not name.startswith("stick"):
+        if self.studio.live and not self.open and what in MENUS:
+            return
+        if self.open == "help" and not name.startswith("stick") and what != "blackout":
             self.open = ""
         elif self.lights.library is None or what is None:
             return
@@ -317,7 +359,7 @@ class Desk:
             self._touch()
         elif not self.open:
             self.do(what)
-        elif what == "help":
+        elif what in ("help", "blackout"):
             self.do(what)
         elif what == "close":
             self.open = ""
@@ -343,45 +385,47 @@ class Desk:
         self.shown = min(1.0, self.shown + dt * 6) if self.open else 0.0
         if self.lights.library is not None and self.open:
             {"bar": self._draw_bar, "list": self._draw_list, "help": self._draw_help}[self.open](self.shown)
-        if self.inputs.pointer and self.inputs.moved < POINTER:
+        if self.inputs.pointer and self.inputs.moved < POINTER and (self.open or not self.studio.live):
             x, y = self.inputs.pointer
             alpha = min(1.0, (POINTER - self.inputs.moved) * 3)
-            self.gfx.draw(self.gfx.disc, x, y, 26, color=NIGHT, alpha=0.7 * alpha)
-            self.gfx.draw(self.gfx.disc, x, y, 16, color=GOLD, alpha=alpha)
+            self.gfx.draw(self.gfx.disc, x, y, 18, color=BLACK, alpha=0.8 * alpha)
+            self.gfx.draw(self.gfx.disc, x, y, 10, color=WHITE, alpha=alpha)
 
     def _draw_bar(self, alpha):
-        gfx, y = self.gfx, BAR_Y + (1 - alpha) * 40
-        gfx.plate(W / 2, y - 24, W - 24, 164, NIGHT, 0.9 * alpha, 36)
+        gfx, y, studio = self.gfx, BAR_Y + (1 - alpha) * 24, self.studio
+        gfx.rect(0, y - 78, W, H, PANEL, 0.95 * alpha)
         picture = self.lights.picture
-        name = _short(picture.name, 80) if picture else ""
-        gfx.text(name, W / 2, y - 76, 26, GOLD if self._liked() else WHITE, edge=None, alpha=alpha, fit=W - 90)
+        gfx.text(_short(picture.name, 90) if picture else "", 22, y - 54, 24, WHITE, align=0.0, alpha=alpha, fit=W - 220)
+        if studio.live:
+            gfx.plate(W - 52, y - 54, 64, 28, RED, alpha, 4)
+            gfx.text("LIVE", W - 52, y - 54, 20, WHITE, alpha=alpha)
         for number, button in enumerate(self.buttons):
             x, chosen = self._bar_x(number), number == self.focus
-            gfx.plate(x, y, PLACE - 10, 84, GOLD if chosen else (66, 46, 122), alpha, 20, shadow=False)
-            ink = NIGHT if chosen else WHITE
-            gfx.text(button.caption, x, y - 20, 18, NIGHT if chosen else SOFT, edge=None, alpha=alpha, fit=PLACE - 22)
-            gfx.text(button.value(), x, y + 11, 27, ink, edge=None, alpha=alpha, fit=PLACE - 24)
+            on = button.caption == "Output" and studio.blackout or button.caption == "Projection" and studio.live
+            gfx.plate(x, y + 8, self.place - 6, 76, AMBER if chosen else RED if on else KEY, alpha, 6)
+            gfx.text(button.caption, x, y - 10, 18, BLACK if chosen else WHITE if on else SOFT, alpha=alpha, fit=self.place - 16)
+            gfx.text(button.value(), x, y + 18, 25, BLACK if chosen else WHITE, alpha=alpha, fit=self.place - 16)
 
     def _draw_list(self, alpha):
         gfx = self.gfx
-        gfx.rect(0, 0, W, H, NIGHT, 0.88 * alpha)
-        gfx.text(self.text or "Type to search", 58, 56, 40, WHITE if self.text else SOFT, edge=None, align=0.0, alpha=alpha, fit=620)
-        gfx.text(f"{POOLS[self.pool]}: {self.count:,}   Page {self.page + 1:,} of {self.pages:,}", W - 58, 56, 28, GOLD, edge=None, align=1.0, alpha=alpha)
+        gfx.screen(BLACK, 0.92 * alpha)
+        gfx.text(self.text or "Type to search", 58, 56, 38, WHITE if self.text else SOFT, align=0.0, alpha=alpha, fit=620)
+        gfx.text(f"{POOLS[self.pool]}  {self.count:,}    Page {self.page + 1:,} of {self.pages:,}", W - 58, 56, 26, SOFT, align=1.0, alpha=alpha)
         if not self.entries and self._coming is None and self._wanted is None:
-            gfx.text(EMPTY[self.pool] if not self.text else "Nothing found", W / 2, H / 2, 44, SOFT, edge=None, alpha=alpha)
+            gfx.text(EMPTY[self.pool] if not self.text else "Nothing found", W / 2, H / 2, 32, SOFT, alpha=alpha)
         for spot, entry in enumerate(self.entries):
             x, y = self._card_at(spot)
             chosen, pixels = spot == self.spot, self._pictures.get(entry["id"])
             if chosen:
-                gfx.plate(x, y + 9, CARD[0] + 18, CARD[1] + 34, GOLD, alpha, 16, shadow=False)
+                gfx.plate(x, y + 11, CARD[0] + 12, CARD[1] + 34, AMBER, alpha, 6)
             if isinstance(pixels, Texture):
-                gfx.draw(pixels, x, y, *CARD, alpha=alpha * (0.3 if entry["hidden"] else 1.0))
+                gfx.picture(pixels, x, y, *CARD, alpha=alpha * (0.3 if entry["hidden"] else 1.0))
             else:
-                gfx.rect(x - CARD[0] / 2, y - CARD[1] / 2, *CARD, (52, 38, 96), alpha)
+                gfx.rect(x - CARD[0] / 2, y - CARD[1] / 2, *CARD, KEY, alpha)
             if entry["liked"]:
-                gfx.draw(gfx.disc, x + CARD[0] / 2 - 18, y - CARD[1] / 2 + 18, 24, color=GOLD, alpha=alpha)
-                gfx.draw(gfx.disc, x + CARD[0] / 2 - 18, y - CARD[1] / 2 + 18, 12, color=NIGHT, alpha=alpha)
-            gfx.text(_short(entry["name"], 34), x, y + CARD[1] / 2 + 11, 17, NIGHT if chosen else WHITE, edge=None, alpha=alpha, fit=CARD[0])
+                gfx.plate(x + CARD[0] / 2 - 46, y - CARD[1] / 2 + 16, 80, 22, BLACK, 0.85 * alpha, 4)
+                gfx.text("Favorite", x + CARD[0] / 2 - 46, y - CARD[1] / 2 + 16, 18, AMBER, alpha=alpha)
+            gfx.text(_short(entry["name"], 40), x - CARD[0] / 2 + 2, y + CARD[1] / 2 + 13, 18, BLACK if chosen else WHITE, align=0.0, alpha=alpha, fit=CARD[0] - 4)
 
     def _draw_help(self, alpha):
         gfx = self.gfx
@@ -390,26 +434,29 @@ class Desk:
             else ("A", "B", "X", "Y", "Menu", "View", "LB", "RB", "LT", "RT"))
         lines = (
             ("Next visual", a, "Space or right", "Wheel button"),
-            ("The one before", b, "Backspace or left", "Side button"),
+            ("Previous visual", b, "Backspace or left", "Side button"),
+            ("Blackout", view, "Period or 0", ""),
             ("Splash", x_, "B", "Click"),
             ("Favorite", y_, "F", ""),
-            ("Reaction to the music", f"{l1}, {r1}", "Up, down", ""),
+            ("Sensitivity", f"{l1}, {r1}", "Up, down", ""),
             ("Push the picture", "Left stick", "W A S D", "Drag"),
             ("Turn and zoom", "Right stick", "Q E and + -", "Wheel"),
             ("Swirl", f"{l2}, {r2}", "Z, X", ""),
             ("Bar with everything", f"{menu} or cross pad", "Enter", "Right click"),
-            ("All pictures", "In the bar", "L, then type", "In the bar"),
-            ("One, loop, shuffle", "In the bar", "O", "In the bar"),
-            ("This help", view, "H", ""),
+            ("Bar while live", f"Hold {menu}", "Hold Enter", "Hold right"),
+            ("Library", "In the bar", "L, then type", "In the bar"),
+            ("Sequence", "In the bar", "O", "In the bar"),
         )
-        gfx.plate(W / 2, H / 2, 1200, 680, NIGHT, 0.93 * alpha, 44)
-        columns = (80, 0.0), (520, 0.0), (790, 0.0), (1030, 0.0)
-        for (x, align), title in zip(columns, ("Light show", "Controller", "Keyboard", "Mouse"), strict=True):
-            gfx.text(title, x, 66, 34, GOLD, edge=None, align=align, alpha=alpha)
+        gfx.screen(BLACK, 0.92 * alpha)
+        columns = 80, 480, 760, 1020
+        for x, title in zip(columns, ("Controls", "Controller", "Keyboard", "Mouse"), strict=True):
+            gfx.text(title, x, 60, 32, WHITE, align=0.0, alpha=alpha)
         for number, line in enumerate(lines):
-            for (x, align), text, color in zip(columns, line, (WHITE, GREEN, GREEN, GREEN), strict=True):
+            y = 118 + number * 44
+            gfx.rect(80, y - 22, W - 160, 1, SOFT, 0.25 * alpha)
+            for x, text, color in zip(columns, line, (SOFT, WHITE, WHITE, WHITE), strict=True):
                 if text:
-                    gfx.text(text, x, 120 + number * 46, 27, color, edge=None, align=align, alpha=alpha)
+                    gfx.text(text, x, y, 25, color, align=0.0, alpha=alpha)
 
     def close(self):
         self.inputs.close()

@@ -7,7 +7,7 @@ is on display, and the visual goes on from there.
 
 import numpy as np
 
-from ..vision import SCREEN_H, SCREEN_W
+from ..engine.render import SCREEN_H, SCREEN_W
 
 SPEED = 0.45            # widths of the picture in a second, with a stick at its end
 TURN, SWIRL = 1.3, 3.2  # radians in a second

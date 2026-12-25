@@ -1,12 +1,7 @@
-"""Secure Role-Based Authentication, Signed Sessions, CSRF & Rate Limiting.
+"""The password of the controls, signed sessions, protection against forged requests, and a limit for guessing.
 
-Two roles:
-- 'player': 1-tap Guest access (or optional Admin-configured Player PIN).
-            Restricted strictly to browsing/launching scenes, pause, reset, audio & speed.
-- 'admin':  Strong password (auto-generated on first boot, stored as salted scrypt hash).
-            Full access to Setup Wizard, dual-camera assignment, calibration, tuning & settings.
-
-Zero hardcoded credentials — secrets are generated locally with `secrets` and stored with 0600 perms.
+There is no built-in secret. The first password and the signing key are made at
+the first start and stored so that only the user of the studio can read them.
 """
 
 from collections import deque
@@ -17,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import socket
 import threading
 import time
 
@@ -56,13 +52,22 @@ def generate_readable_password() -> str:
     return f"{p1}-{p2}"
 
 
+def network_address() -> str:
+    """Where the studio is in its network, or its name there if it cannot tell."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect(("192.0.2.1", 9))  # an address that nobody has. This only looks up the way and sends nothing
+            return probe.getsockname()[0]
+        except OSError:
+            return f"{socket.gethostname()}.local"
+
+
 def load_wifi_info() -> dict:
-    """Read active Wi-Fi AP SSID, passphrase, and portal URL from system or user metadata."""
+    """The hotspot of the setup script, if there is one, and the addresses of the controls."""
     default = {
         "ssid": os.environ.get("MS_WIFI_SSID", "MotionStudio"),
         "password": os.environ.get("MS_WIFI_PASS", ""),
         "portal_url": os.environ.get("MS_PORTAL_URL", "http://192.168.4.1"),
-        "eth_url": "http://192.168.88.2:8080",
         "ap_enabled": False,
     }
     for path in (WIFI_META_FILE, LOCAL_WIFI_META_FILE):
@@ -74,6 +79,7 @@ def load_wifi_info() -> dict:
                     break
             except Exception:
                 pass
+    default["eth_url"] = f"http://{network_address()}:8080"
     return default
 
 
@@ -82,7 +88,7 @@ class AuthManager:
         self.path = auth_path or AUTH_FILE
         self.lock = threading.Lock()
         self._failures: dict[str, deque[float]] = {}
-        self.first_boot_admin_password: str | None = None
+        self.first_password: str | None = None  # until somebody has signed in with it
         self._data = self._load_or_init()
 
     def _load_or_init(self) -> dict:
@@ -95,20 +101,10 @@ class AuthManager:
             except Exception:
                 pass
 
-        # First boot: generate cryptographic signing key & initial Admin password
-        initial_pw = os.environ.get("MS_ADMIN_PASSWORD") or generate_readable_password()
-        salt_hex, hash_hex = _hash_secret(initial_pw)
-        data = {
-            "signing_key": secrets.token_hex(32),
-            "admin_salt": salt_hex,
-            "admin_hash": hash_hex,
-            "player_pin_required": False,
-            "player_pin_salt": "",
-            "player_pin_hash": "",
-            "admin_password_changed": False,
-            "admin_seen": False,
-        }
-        self.first_boot_admin_password = initial_pw
+        password = os.environ.get("MS_ADMIN_PASSWORD") or generate_readable_password()
+        salt_hex, hash_hex = _hash_secret(password)
+        data = {"signing_key": secrets.token_hex(32), "admin_salt": salt_hex, "admin_hash": hash_hex, "admin_seen": False}
+        self.first_password = password
         self._persist(data)
         return data
 
@@ -122,11 +118,6 @@ class AuthManager:
             file.flush()
             os.fsync(file.fileno())
         fresh.replace(self.path)
-
-    @property
-    def player_pin_required(self) -> bool:
-        with self.lock:
-            return bool(self._data.get("player_pin_required", False))
 
     def is_rate_limited(self, client_ip: str) -> bool:
         now = time.monotonic()
@@ -150,81 +141,39 @@ class AuthManager:
         with self.lock:
             self._failures.pop(client_ip, None)
 
-    def authenticate_admin(self, password: str, client_ip: str) -> tuple[bool, str]:
+    def sign_in(self, password: str, client_ip: str) -> tuple[bool, str]:
         if self.is_rate_limited(client_ip):
-            return False, "Too many failed attempts. Please wait 60 seconds."
+            return False, "Too many attempts. Please wait a minute."
         with self.lock:
-            salt = self._data.get("admin_salt", "")
-            expected = self._data.get("admin_hash", "")
-        if _verify_secret(password, salt, expected):
-            self._clear_failures(client_ip)
-            with self.lock:
-                self.first_boot_admin_password = None
-                if not self._data.get("admin_seen", True):
-                    self._data["admin_seen"] = True
-                    self._persist(self._data)
-            return True, "ok"
-        self._record_failure(client_ip)
-        return False, "Invalid Admin password"
-
-    def authenticate_player(self, pin: str, client_ip: str) -> tuple[bool, str]:
-        if self.is_rate_limited(client_ip):
-            return False, "Too many failed attempts. Please wait 60 seconds."
+            salt, expected = self._data["admin_salt"], self._data["admin_hash"]
+        if not _verify_secret(password, salt, expected):
+            self._record_failure(client_ip)
+            return False, "This is not the password"
+        self._clear_failures(client_ip)
         with self.lock:
-            req = bool(self._data.get("player_pin_required", False))
-            salt = self._data.get("player_pin_salt", "")
-            expected = self._data.get("player_pin_hash", "")
-        if not req:
-            return True, "ok"
-        if _verify_secret(pin, salt, expected):
-            self._clear_failures(client_ip)
-            return True, "ok"
-        self._record_failure(client_ip)
-        return False, "Invalid Player PIN"
-
-    def update_admin_password(self, new_password: str) -> tuple[bool, str]:
-        pw = (new_password or "").strip()
-        if len(pw) < 6:
-            return False, "Admin password must be at least 6 characters"
-        salt_hex, hash_hex = _hash_secret(pw)
-        with self.lock:
-            self._data["admin_salt"] = salt_hex
-            self._data["admin_hash"] = hash_hex
-            self._data["admin_password_changed"] = self._data["admin_seen"] = True
-            self.first_boot_admin_password = None
-            self._persist(self._data)
-        return True, "Admin password updated"
-
-    def update_player_pin(self, pin: str | None) -> tuple[bool, str]:
-        cleaned = (pin or "").strip()
-        with self.lock:
-            if not cleaned:
-                self._data["player_pin_required"] = False
-                self._data["player_pin_salt"] = ""
-                self._data["player_pin_hash"] = ""
+            self.first_password = None
+            if not self._data.get("admin_seen", True):
+                self._data["admin_seen"] = True
                 self._persist(self._data)
-                return True, "Player PIN cleared (1-tap Guest access enabled)"
-            if len(cleaned) < 4 or len(cleaned) > 12:
-                return False, "Player PIN must be 4–12 characters"
-            salt_hex, hash_hex = _hash_secret(cleaned)
-            self._data["player_pin_required"] = True
-            self._data["player_pin_salt"] = salt_hex
-            self._data["player_pin_hash"] = hash_hex
-            self._persist(self._data)
-        return True, "Player PIN enabled"
+        return True, ""
 
-    def issue_session(self, role: str) -> tuple[str, str]:
+    def change_password(self, new_password: str) -> tuple[bool, str]:
+        password = (new_password or "").strip()
+        if len(password) < 6:
+            return False, "Use at least 6 characters"
+        salt_hex, hash_hex = _hash_secret(password)
+        with self.lock:
+            # A new signing key ends all sessions, also the one of whoever knew the old password.
+            self._data |= {"admin_salt": salt_hex, "admin_hash": hash_hex, "admin_seen": True, "signing_key": secrets.token_hex(32)}
+            self.first_password = None
+            self._persist(self._data)
+        return True, ""
+
+    def issue_session(self) -> tuple[str, str]:
         """Return (signed_cookie_token, csrf_token)."""
         csrf = secrets.token_urlsafe(24)
-        payload = {
-            "role": role,
-            "csrf": csrf,
-            "exp": int(time.time()) + SESSION_TTL_SEC,
-            "jti": secrets.token_hex(8),
-        }
-        raw = base64.urlsafe_b64encode(
-            json.dumps(payload, separators=(",", ":")).encode("utf-8")
-        ).decode("ascii")
+        payload = {"role": "admin", "csrf": csrf, "exp": int(time.time()) + SESSION_TTL_SEC, "jti": secrets.token_hex(8)}
+        raw = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8")).decode("ascii")
         with self.lock:
             key = bytes.fromhex(self._data["signing_key"])
         sig = hmac.new(key, raw.encode("ascii"), hashlib.sha256).hexdigest()
@@ -243,7 +192,7 @@ class AuthManager:
             payload = json.loads(base64.urlsafe_b64decode(raw.encode("ascii")).decode("utf-8"))
             if int(payload.get("exp", 0)) < int(time.time()):
                 return None
-            if payload.get("role") not in ("player", "admin"):
+            if payload.get("role") != "admin":
                 return None
             return payload
         except Exception:

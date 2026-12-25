@@ -4,16 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pi-motion-studio"
-version = "3.0.0"
-description = "Interactive floor and wall projections for the Raspberry Pi: 30 games and worlds that react to people, tracked with a webcam and controlled from a phone"
+version = "4.0.0"
+description = "Visuals for projectors that react to music, on a Raspberry Pi: MilkDrop presets, audio from a cable, a phone or a computer, and controls for phone, game controller, keyboard and mouse"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
 authors = [{ name = "Randy Northrup" }]
-keywords = ["raspberry-pi", "projection-mapping", "interactive-floor", "interactive-wall", "opencv", "opengl-es", "optical-flow", "games", "captive-portal"]
+keywords = ["raspberry-pi", "vj", "visuals", "live-performance", "music-visualizer", "milkdrop", "projector", "opengl-es", "bluetooth-audio", "captive-portal"]
 dependencies = [
     "numpy>=1.24",
-    "opencv-python-headless>=4.8",
     "pygame>=2.5",
     "Pillow>=10.0",
     "qrcode>=7.4",
@@ -21,6 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "opencv-python-headless>=4.8",  # reads the QR codes in the tests
     "pytest>=8.0",
     "ruff>=0.8",
     "bandit>=1.7",
@@ -31,8 +31,7 @@ include = ["motion_studio*"]
 
 [tool.setuptools.package-data]
 motion_studio = [
-    "assets/*.json", "assets/*.png", "assets/audio/*.ogg", "assets/bg/*.jpg", "assets/cards/*.jpg", "assets/fonts/*", "assets/lightshow/*",
-    "assets/sheets/*.png", "assets/world/*", "lightshow/engine.c", "web/index.html", "web/portal.*",
+    "assets/fonts/*", "assets/lightshow/*", "lightshow/engine.c", "web/index.html", "web/portal.*", "web/icon.svg",
 ]
 
 [tool.ruff]
@@ -42,14 +41,13 @@ target-version = "py311"
 [tool.ruff.lint]
 select = ["E", "F", "W", "S", "B", "UP"]
 ignore = [
-    "E501",  # line length relaxed for readable game layout tables
-    "S311",  # standard pseudo-random is intentional for game physics & visual particles
+    "E501",  # long lines keep tables readable
+    "S311",  # chance decides what is shown, and nothing that has to be secret
     "S104",  # binding 0.0.0.0 is intentional for LAN / Wi-Fi AP captive portal server
-    "S603",  # subprocess calls invoke fixed system utilities (v4l2-ctl, vcgencmd)
+    "S603",  # only fixed programs of the system are started (arecord, busctl)
     "S607",  # fixed system tool names on Raspberry Pi OS
-    "S110",  # best-effort hardware telemetry/audio fallbacks
-    "S112",  # best-effort audio driver probing
-    "E701",  # compact single-line physics boundary clamps
+    "S110",  # hardware that is not there
+    "S112",  # the same in loops
 ]
 
 [tool.ruff.lint.per-file-ignores]
