@@ -42,6 +42,7 @@ const held = new Map();   // settings that are being changed: the studio may lag
 async function get(path) {
   const answer = await fetch(path, { cache: "no-store" });
   if (answer.status === 401) signedOut();
+  if (answer.status === 404 && path === "/api/status") location.replace("/");  // the home screen has come back, with a page of its own
   if (!answer.ok) throw new Error(`${path}: ${answer.status}`);
   return answer.json();
 }

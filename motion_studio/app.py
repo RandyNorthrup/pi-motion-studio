@@ -2,11 +2,13 @@
 """Motion Studio: the display loop and the start of everything else."""
 
 import argparse
+import contextlib
 import gc
 import logging
 import os
 from pathlib import Path
 import signal
+import socket
 import sys
 import threading
 import time
@@ -109,6 +111,16 @@ class Show:
             self.messages.draw(now, studio.toast, "" if lights.now else studio.problem)
 
 
+def take_display():
+    """Pi Home shows a picture of its own while this program loads. Ask it for the display, and wait until that is free."""
+    number = os.environ.pop("PI_HOME_DISPLAY", "")
+    if number.isdecimal():
+        with contextlib.suppress(OSError), socket.socket(fileno=int(number)) as line:
+            line.settimeout(5)
+            line.send(b".")
+            line.recv(1)
+
+
 def main(arguments=None):
     parser = argparse.ArgumentParser(description="Visuals for projectors that react to music")
     parser.add_argument("--demo", action="store_true", help="play to made-up music instead of an audio input")
@@ -128,6 +140,7 @@ def main(arguments=None):
     if auth.first_password:
         # Until the first sign-in this card is the only way to learn the password.
         studio.first_password, studio.show_qr_overlay = auth.first_password, True
+    take_display()
     gfx = GfxEngine(hidden=options.hidden)
     log.info("renderer: %s", gfx.ren.description)
     Telemetry(studio).start()
