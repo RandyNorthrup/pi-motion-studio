@@ -9,22 +9,46 @@ bandit -r motion_studio -c pyproject.toml -ll
 python -m pytest
 ```
 
-CI runs the same. The tests draw every scene with the real renderer in a hidden window. Without OpenGL ES 2 those tests are skipped. On a Linux machine without a display, use `xvfb-run -a python -m pytest`.
+CI runs the same. The tests draw with the real renderer in a hidden window. Without OpenGL ES 2 those tests are skipped. On a Linux machine without a display, use `xvfb-run -a python -m pytest`.
 
-## Adding a scene
+For the app in [`link`](link), which needs Rust:
 
-1. Write a subclass of `Scene`, or of `Game` for something with rounds and a score, in the fitting module under `motion_studio/scenes/`, and add it to `SCENES` at the end of that module. The controls, the program and the tests pick it up from there. [`stage.py`](motion_studio/stage.py) explains what a scene can fill in.
-2. Ask `room.field` who is where. `room.blobs` holds single contacts with a velocity.
-3. Put a 1280 × 720 backdrop into `assets/bg` and sprites into a sheet with [`scripts/build_art.py`](scripts/build_art.py).
-4. Run `python scripts/capture_cards.py <scene>` to take its picture for the controls.
+```bash
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+## Where things are
+
+| | |
+|---|---|
+| [`app.py`](motion_studio/app.py) | The display loop and the start of everything else |
+| [`studio.py`](motion_studio/studio.py) | What all parts share, and the table of everything that can be set |
+| [`lightshow/show.py`](motion_studio/lightshow/show.py) | Chooses visuals, and leads from one to the next |
+| [`lightshow/player.py`](motion_studio/lightshow/player.py), [`setlist.py`](motion_studio/lightshow/setlist.py) | What every stream of visuals can do, and one that follows a timeline |
+| [`lightshow/mapping.py`](motion_studio/lightshow/mapping.py) | Layers, zones, setlists and their file: nothing but data that has been checked |
+| [`lightshow/stage.py`](motion_studio/lightshow/stage.py), [`compose.py`](motion_studio/lightshow/compose.py) | Run the layers, measure what they cost, and draw them on the zones |
+| [`lightshow/finder.py`](motion_studio/lightshow/finder.py) | Finds zones with a camera or a photo |
+| [`lightshow/parameters.py`](motion_studio/lightshow/parameters.py) | Every control under a path such as `/layer/1/opacity`, for controllers and other programs |
+| [`lightshow/canvas.py`](motion_studio/lightshow/canvas.py), [`engine.c`](motion_studio/lightshow/engine.c) | Draw a visual |
+| [`lightshow/ears.py`](motion_studio/lightshow/ears.py) | Finds the audio inputs and listens to one of them |
+| [`lightshow/desk.py`](motion_studio/lightshow/desk.py), [`mapdesk.py`](motion_studio/lightshow/mapdesk.py) | Game controller, keyboard, mouse, and the menus on the projection |
+| [`web`](motion_studio/web) | The controls and their server |
+| [`lightshow/sync`](motion_studio/lightshow/sync) | One steady beat for the show, and a module for everything that may give it. [docs/SYNC.md](docs/SYNC.md) names the protocols |
+| [`lightshow/osc.py`](motion_studio/lightshow/osc.py), [`touchosc.py`](motion_studio/lightshow/touchosc.py) | Control over OSC, and the layout for TouchOSC |
+| [`link`](link) | The app that sends the sound of a computer |
+
+A new setting is one line in `SETTINGS` of `studio.py`. The server accepts it from there, and saves it.
+
+## A new audio input
+
+Write a class with `input`, `works`, `heard`, `listen(dt)` and `close()` in [`lightshow/sources.py`](motion_studio/lightshow/sources.py). `listen` returns the newest 1024 frames of 44.1 kHz stereo at once and never waits. Let `Ears` find it and open it.
 
 ## Keeping 60 frames per second
 
 A Raspberry Pi 3 has about 16 ms for each frame, on one slow core and a small graphics chip.
 
-- Move and draw objects as NumPy arrays with one `sheet.draw(...)`, not in a loop. Neighboring draws from one image are combined into one call.
-- Reading textures is the bottleneck of the graphics chip. A full-screen picture costs almost 3 ms, one of half the size about half of that. Layer few of them, and use `gfx.backdrop(name, share)` for dim or blurred ones.
-- The field only changes when the camera delivers, about every second frame. Sample it when `room.news` is true and remember the result.
-- Things that lie still can be drawn once with `ren.keep(paint)` and shown again with `ren.repeat(kept)`. If they cover much of the screen, paint them onto an offscreen backdrop, as Magic Garden does.
-- Spread other expensive work over several frames.
-- Try it on the device: `python3 -m motion_studio.app --demo 2` there shows simulated players. The controls display the frame rate. With a camera there is a little less time for each frame, so test that as well.
+- Reading textures is the bottleneck of the graphics chip. A full-screen picture costs almost 3 ms, one of half the size about half of that.
+- Everything that may wait, such as the memory card, Bluetooth or the compiler of the shaders, belongs on another thread, or into small steps.
+- Neighboring draws from one image are combined into one call, so what belongs together belongs into one image.
+- Try it on the device: the controls display the frame rate and the temperature. `python3 scripts/bench_layers.py` measures there what layers, sizes and the parts of a frame cost, while the studio is stopped. `--only outlines` runs a single part of it in less than a minute.

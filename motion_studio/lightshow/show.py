@@ -1,0 +1,223 @@
+"""Runs the light show: chooses visuals from the collection and lets them follow each other."""
+
+import random
+import statistics
+import time
+
+from .player import SHORT, SIZES, House, Player, scaled
+
+MELT = 4.5              # seconds from one visual to the next, if nobody has asked for it
+PART = 0.6              # share of the time of a visual that a change may take
+SLOW, BUSY = 1 / 54, 0.015  # seconds for a frame, and of them for the engine
+WATCH = 1.5             # seconds until it is clear how quick a picture is
+PROBES = 3, 5, 7        # frames of a new visual that are measured, while it is still faint
+FULL = 15.5             # milliseconds that the graphics chip may take for a frame
+DISPLAY = 6.0           # and those of them for the display, until that has been measured
+PAST = 50
+NOTHING = "Every visual is hidden. Bring one back in the controls."
+STROBING = "Only visuals that strobe are left, and they stay out. Bring others back in the controls."
+
+
+class LightShow(Player):
+    """``frame`` advances and draws. The slow parts get ready in the background, ``ready`` tells when."""
+
+    def __init__(self, studio, ren, ears, *, path=None):
+        super().__init__(House(ren, ears, path))
+        self.studio, self.ears, self.steer = studio, ears, self.house.steer
+        self.past, self.list, self._list_of, self.deck = [], [], None, []
+        self._watched, self._took = 0.0, 0.0
+        self._probes, self._display = [], []            # milliseconds for a frame of a new visual, and to put a picture on the display
+        self._asked, self._nothing = False, ""          # whether somebody waits for the next one, and why there is none
+        self._bar = None                                # the bar in which the next one has begun to wait
+        self._told = self._last = 0.0
+
+    @property
+    def engine(self):
+        return self.house.engine
+
+    @property
+    def library(self):
+        return self.house.library
+
+    @property
+    def failed(self):
+        return self.house.failed
+
+    @property
+    def ready(self):
+        return self.library is not None
+
+    @property
+    def problem(self):
+        return self.failed or self._nothing or self.ears.problem
+
+    @property
+    def seconds(self):
+        return self.studio.show_seconds
+
+    # -- choosing ------------------------------------------------------------------------------
+    def _next(self):
+        """The number of the visual that follows. None if there is nothing to show."""
+        number = self._choice()
+        self._nothing = "" if number is not None else STROBING if self.studio.show_calm and self.library.ids("all", False) else NOTHING
+        return number
+
+    def _choice(self):
+        """The next one of the list in a loop, otherwise a random one."""
+        studio, library, order = self.studio, self.library, self.studio.show_order
+        wanted = studio.show_pool, studio.show_calm, library.changes
+        if wanted != self._list_of:
+            self._list_of = wanted
+            self._broken.clear()
+            self.list = library.ids(studio.show_pool, studio.show_calm) or library.ids("all", studio.show_calm)
+            allowed = set(self.list)
+            self.deck = [number for number in self.deck if number in allowed]
+        on = self.picture.id if self.picture else None
+        if order == "loop":
+            start = self.list.index(on) + 1 if on in self.list else 0
+            return next((number for number in self.list[start:] + self.list[:start] if number not in self._broken), None)
+        # Every visual comes once before any comes twice.
+        for _ in range(2):
+            while self.deck:
+                number = self.deck.pop()
+                if number not in self._broken:
+                    return number
+            self.deck = [number for number in self.list if number != on] or list(self.list)
+            random.shuffle(self.deck)
+        return None
+
+    def _first(self):
+        """Go on with the visual that was on last, unless the order is random."""
+        last = self.library.find(self.studio.show_key) if self.studio.show_key and self.studio.show_order != "shuffle" else None
+        return self._next() if last is None or self.library.opinion(last)[1] else last
+
+    def _failed(self, _number):
+        # If nobody asked for just this one, the next one follows.
+        if self._chosen and not self._nothing:
+            self._ask(self._next)
+
+    def _choose(self):
+        studio, wish = self.studio, self.studio.show_wish
+        studio.show_wish = None
+        self._asked |= wish is not None
+        if wish == "back":
+            if len(self.past) > 1:
+                self.past.pop()
+                self._ask(self.past.pop())
+        elif wish == "next":
+            self._ask(self._next)
+        elif wish is not None:
+            self._ask(wish)
+        elif self._coming is None and self._getting_ready is None and not self.failed:
+            if self.now is None:
+                self._ask(self._next if self.past else self._first)
+            elif studio.show_order != "one" and self.now.age > studio.show_seconds:
+                self._ask(self._next)
+        self._get_ready()
+
+    def _may_begin(self):
+        """A change that nobody waits for comes with the first beat of a bar, if the beat is known."""
+        clock = self.studio.clock
+        if self._asked or self.now is None or clock is None or not clock.tempo:
+            return True
+        waited, self._bar = self._bar, clock.bar
+        return clock.bar_position < 0.25 or waited is not None and waited != clock.bar
+
+    def _begin(self, picture, effects, seconds=0.0, way="melt"):
+        seconds = min(SHORT if self._asked or self.now is None else MELT, self.studio.show_seconds * PART)
+        super()._begin(picture, effects, seconds, way)
+        self._asked, self._bar = False, None
+        self.studio.remember_visual(picture.key)
+        self.past = [*self.past[-PAST:], picture.id]
+        self._watched = self._took = self._engine_took = 0.0
+        self._probes = []
+        self._told = 0.0
+
+    # -- frames ----------------------------------------------------------------------
+    def step(self, dt, now):
+        """Everything of a frame but the picture. Returns False while there is no visual yet."""
+        self._choose()
+        self._tell(now)
+        if self.now is None:
+            return False
+        self._pass(dt)
+        return True
+
+    def frame(self, dt):
+        """Draw the next frame. Returns False while there is none yet."""
+        if not self.ready:
+            return False
+        now, dt = time.monotonic(), max(dt, 1e-3)
+        self.house.listen(dt, self.studio.show_sensitivity / 100)
+        if not self.step(dt, now):
+            return False
+        self.house.time += dt
+        self._watch(now)
+        self.steer.advance(dt)
+        act = self.now
+        if act.frames in PROBES and act.picture.id not in self.house.heavy:
+            took = self._measure(self.move, self.steer)
+            if act.frames - 1 in PROBES:    # and not the visual that is leaving
+                self._probes.append(took)
+                self._fit(act)
+        else:
+            self.move(self.steer)
+        if self.change >= 1 and len(self._display) < len(PROBES):
+            self._display.append(self._measure(self.show))
+        else:
+            self.show()
+        self._light_up(now, self._seen)
+        return True
+
+    def _measure(self, work, *arguments):
+        """How many milliseconds the graphics chip takes for something. Waiting for it costs a moment, so this is rare."""
+        self.ren.finish()
+        work(*arguments)
+        began = time.perf_counter()
+        self.ren.finish()
+        return (time.perf_counter() - began) * 1000
+
+    def _fit(self, act):
+        """Once a new visual has been measured, give it the largest size that the graphics chip draws in time."""
+        if len(self._probes) < len(PROBES):
+            return
+        took, room = statistics.median(self._probes), FULL - (statistics.median(self._display) if self._display else DISPLAY)
+        level = next((level for level, size in enumerate(SIZES) if scaled(took, size, act.canvas.size) <= room), len(SIZES) - 1)
+        self.house.heavy[act.picture.id] = level
+        if level != act.level:
+            act.level = level
+            act.canvas.resize(SIZES[level])
+
+    def _seen(self):
+        seen = self.ren.sample_scene()
+        return None if seen is None else seen[1]
+
+    def _watch(self, now):
+        """Use a smaller picture for visuals that the graphics chip cannot draw in time."""
+        took, self._last = now - self._last, now
+        act = self.now
+        if self.change < 1 or took > 0.5 or act.level == len(SIZES) - 1:
+            self._took = self._watched = self._engine_took = 0.0
+            return
+        self._took += took
+        self._watched += 1
+        if self._took > WATCH:
+            if self._took / self._watched > SLOW and self._engine_took / self._watched < BUSY:
+                act.level += 1
+                act.canvas.resize(SIZES[act.level])
+                self.house.heavy[act.picture.id] = act.level
+            self._took = self._watched = self._engine_took = 0.0
+
+    def _tell(self, now):
+        """Let the controls know what is on."""
+        if now - self._told < 0.2:
+            return
+        self._told, picture = now, self.picture
+        self.studio.show = {
+            "id": picture.id if picture else None, "name": picture.name if picture else "", "liked": bool(picture and picture.id in self.library.liked),
+            "left": None if self.now is None or self.studio.show_order == "one" else max(0, round(self.studio.show_seconds - self.now.age)),
+            "level": round(self.ears.loudness.level, 2), "own": self.library.own,
+        }
+
+    def close(self):
+        self.house.close()

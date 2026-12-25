@@ -1,7 +1,9 @@
 # Installed by setup_pi_ap.sh, which fills in the user and the folder.
 [Unit]
-Description=Motion Studio, interactive projections for walls and floors
-After=sound.target motion-studio-ap-net.service
+Description=Motion Studio, visuals for projectors that react to music
+After=sound.target bluetooth.target motion-studio-ap-net.service
+# There is one projector: starting the studio stops the games, and the other way round.
+Conflicts=motion-games.service
 
 [Service]
 Type=simple
@@ -9,7 +11,6 @@ User=@USER@
 SupplementaryGroups=video render input audio
 WorkingDirectory=@FOLDER@
 Environment=SDL_VIDEODRIVER=kmsdrm
-Environment=SDL_AUDIODRIVER=alsa
 ExecStart=/usr/bin/python3 -u -m motion_studio.app
 Restart=on-failure
 RestartSec=3

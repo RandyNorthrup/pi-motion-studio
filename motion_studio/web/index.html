@@ -3,228 +3,208 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#1b1040">
+<meta name="theme-color" content="#0d0c0b">
 <title>Motion Studio</title>
-<link rel="icon" href="/thumb/planet_earth.jpg">
+<link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/portal.css">
+<link rel="stylesheet" href="/mapping.css">
+<link rel="stylesheet" href="/sync.css">
 </head>
-<body>
-<svg class="icons" aria-hidden="true">
-  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 4.8v14.4a1 1 0 0 0 1.5.9l12-7.2a1 1 0 0 0 0-1.8l-12-7.2A1 1 0 0 0 8 4.800z" transform="translate(-2)"/></symbol>
-  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="5" y="4" width="5" height="16" rx="1.6"/><rect x="14" y="4" width="5" height="16" rx="1.6"/></symbol>
-  <symbol id="i-restart" viewBox="0 0 24 24"><path d="M12 5V2L7 6.5 12 11V8a5 5 0 1 1-5 5H4a8 8 0 1 0 8-8z"/></symbol>
-  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M3 9v6h4l6 5V4L7 9H3zm13-.8v7.600a4.2 4.2 0 0 0 0-7.600zm0-5v2.200a7 7 0 0 1 0 13.200v2.200a9 9 0 0 0 0-17.600z"/></symbol>
-  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M3 9v6h4l6 5V4L7 9H3zm18.5.9-1.4-1.4-2.3 2.3-2.3-2.3-1.4 1.4 2.3 2.3-2.3 2.3 1.4 1.4 2.3-2.3 2.3 2.3 1.4-1.4-2.3-2.300z"/></symbol>
-  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L15 3.500h-4L10.6 6a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.600a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.4 2.500h4l.4-2.500a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.400zM13 15a3 3 0 1 1 0-6 3 3 0 0 1 0 6z" transform="translate(-1)"/></symbol>
-  <symbol id="i-check" viewBox="0 0 24 24"><path d="m9.5 17.5-5-5 1.9-1.9 3.1 3.1 8.1-8.1 1.9 1.900z"/></symbol>
-  <symbol id="i-wipe" viewBox="0 0 24 24"><path d="M15 2 9.5 9.500l5 4L20 6zM8.3 10.9 3 17l3 1-1 3 4 1 5-6.500z"/></symbol>
-</svg>
+<body data-tab="show">
 
-<main id="gate" hidden>
-  <div class="gate">
-    <h1 class="logo">Motion Studio</h1>
-    <form id="pin-form" class="card stack">
-      <label for="pin">Enter the player PIN</label>
-      <input id="pin" type="password" inputmode="numeric" autocomplete="off" required>
-      <p class="error" role="alert"></p>
-      <button class="big">Let's play</button>
-    </form>
-    <button class="link" data-open="admin-dialog">Sign in as admin</button>
-  </div>
+<main id="gate" class="gate" hidden>
+  <form id="sign-in" class="stack">
+    <h1>Motion Studio</h1>
+    <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+    <p class="error" role="alert"></p>
+    <button class="main">Sign in</button>
+    <p>At the first start, the projection shows the password.</p>
+  </form>
 </main>
 
 <div id="studio" hidden>
   <header class="top">
-    <h1 class="logo">Motion Studio</h1>
-    <nav id="tabs" class="admin" aria-label="Sections">
-      <button data-tab="play" aria-current="true">Play</button>
-      <button data-tab="program">Program</button>
-      <button data-tab="camera">Camera</button>
-      <button data-tab="system">Settings</button>
+    <h1>Motion Studio</h1>
+    <nav id="tabs" aria-label="Sections">
+      <button data-tab="show">Show</button><button data-tab="library">Library</button><button data-tab="mapping">Mapping</button><button data-tab="system">System</button>
     </nav>
-    <button class="round guest" data-open="admin-dialog" aria-label="Admin sign-in"><svg><use href="#i-gear"/></svg></button>
+    <div id="live" class="choice" role="group" aria-label="Projection">
+      <button data-live="false">Setup</button><button data-live="true">Live</button>
+    </div>
   </header>
 
-  <p id="problem" class="problem" role="status" hidden></p>
-
-  <section data-page="play">
-    <article id="now" class="now">
-      <img id="now-picture" alt="">
-      <div class="now-text">
-        <p class="kicker" id="now-state">Now playing</p>
+  <div class="pages">
+    <section data-page="show" class="stack">
+      <p id="problem" class="problem" role="status" hidden></p>
+      <div id="stranger" class="problem line" role="status" hidden><span id="stranger-name"></span><button id="stranger-use" class="main">Use it</button></div>
+      <article class="monitor">
+        <div class="screen"><img id="now-picture" alt=""><b id="black" hidden>Blackout</b><i id="left" aria-hidden="true"></i></div>
         <h2 id="now-name"></h2>
-        <p id="now-description"></p>
-        <div class="row">
-          <button id="pause" class="big"><svg><use href="#i-pause"/></svg><span>Pause</span></button>
-          <button id="restart"><svg><use href="#i-restart"/></svg>Restart</button>
-          <button id="wipe"><svg><use href="#i-wipe"/></svg>Clear</button>
-          <button id="sound" aria-label="Sound"><svg><use href="#i-sound"/></svg></button>
-          <div id="players" class="choice" data-setting="play_mode">
-            <button data-value="1p">1 team</button><button data-value="2p">2 teams</button>
+      </article>
+      <div class="transport">
+        <button id="back">Back</button>
+        <button id="next" class="main">Next</button>
+        <button id="blackout" aria-pressed="false">Blackout</button>
+        <button id="like" aria-pressed="false">Favorite</button>
+        <button id="hide">Hide</button>
+      </div>
+
+      <div class="panel stack">
+        <div class="line"><h3>Audio in</h3><span id="ear"></span></div>
+        <div class="meter" aria-hidden="true"><i id="level"></i></div>
+        <label class="fader">Sensitivity <output></output><input type="range" min="25" max="400" step="25" data-setting="show_sensitivity" data-unit=" %"></label>
+      </div>
+
+      <div id="sync" class="panel stack" hidden>
+        <div class="line"><h3>Beat</h3><span id="beat-from"></span></div>
+        <div class="beat"><b id="tempo"></b><div id="beats" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>
+        <p id="track" hidden></p>
+        <div class="taps"><button id="tap">Tap</button><button id="downbeat">Beat 1 now</button></div>
+        <div class="nudge"><button data-nudge="-10">Later</button><span id="offset"></span><button data-nudge="10">Earlier</button></div>
+      </div>
+
+      <div class="panel stack">
+        <h3>Sequence</h3>
+        <div class="choice" data-setting="show_order">
+          <button data-value="one">Hold</button><button data-value="loop">Loop</button><button data-value="shuffle">Shuffle</button>
+        </div>
+        <p id="order-help"></p>
+        <div id="cycle" class="stack">
+          <label class="fader">Change every <output></output><input type="range" min="5" max="600" step="5" data-setting="show_seconds" data-unit=" s"></label>
+          <div class="line"><h3>Play from</h3></div>
+          <div class="choice" data-setting="show_pool">
+            <button data-value="all">All</button><button data-value="best">Best</button><button data-value="liked">Favorites</button>
           </div>
         </div>
-        <details>
-          <summary>Sound and speed</summary>
-          <label class="slide">Volume <output></output><input type="range" min="0" max="100" step="5" data-setting="volume" data-unit="%"></label>
-          <label class="slide">Speed <output></output><input type="range" min="0.5" max="1.6" step="0.1" data-setting="game_speed" data-unit="×"></label>
-          <label class="switch">Music <input type="checkbox" data-setting="music_on"></label>
-        </details>
       </div>
-    </article>
-    <div id="categories" class="chips" role="group" aria-label="Categories"></div>
-    <div id="scenes" class="scenes"></div>
-  </section>
+    </section>
 
-  <section data-page="program" hidden>
-    <div class="card stack">
-      <h2>Change scenes automatically</h2>
-      <p>The studio moves on by itself. A running round is always played to its end.</p>
-      <label class="switch">Automatic program <input type="checkbox" data-setting="autoplay"></label>
-      <label class="slide">Minutes for each scene <output></output><input type="range" min="1" max="30" data-setting="autoplay_minutes" data-unit=" min"></label>
-      <h3>Scenes in the program <small id="playlist-count"></small></h3>
-      <div id="playlist" class="scenes small"></div>
-      <p class="floor-only">Scenes made for a wall stand upright, so the program leaves them out on a floor. Tap one to add it.</p>
-      <div class="row"><button id="playlist-all">Use every scene that fits</button></div>
-    </div>
-    <div class="card stack">
-      <h2>Opening hours</h2>
-      <div class="choice" data-setting="display">
-        <button data-value="on">Always on</button><button data-value="hours">Opening hours</button><button data-value="off">Picture off</button>
+    <section data-page="library" class="stack">
+      <div class="find">
+        <input id="search" type="search" placeholder="Search visuals" aria-label="Search visuals" autocomplete="off">
+        <div id="pool" class="choice">
+          <button data-pool="all" aria-pressed="true">All</button><button data-pool="liked" aria-pressed="false">Favorites</button><button data-pool="hidden" aria-pressed="false">Hidden</button>
+        </div>
       </div>
-      <div class="row" id="hours">
-        <label>From <input type="time" data-setting="open_from"></label>
-        <label>until <input type="time" data-setting="open_until"></label>
-      </div>
-      <p>Studio clock: <b id="clock">unknown</b>. The clock is set each time an admin opens this page.</p>
-    </div>
-  </section>
+      <p id="found"></p>
+      <div id="visuals" class="visuals"></div>
+      <button id="more" hidden>Show more</button>
+    </section>
 
-  <section data-page="camera" hidden>
-    <div class="card stack">
-      <h2>Where is the picture?</h2>
-      <div class="choice" data-setting="view_mode">
-        <button data-value="wall">Wall or screen</button><button data-value="floor">Floor</button><button data-value="mirror">Mirror</button>
+    <section data-page="mapping" class="mapping">
+      <div class="map-bar">
+        <div id="map-on" class="choice" role="group" aria-label="Mapping"><button data-on="false">Whole</button><button data-on="true">Zones</button></div>
+        <button id="map-undo">Undo</button><button id="map-redo">Redo</button>
+        <button id="map-saved">Save or load</button><button id="map-find">Find shapes</button>
+        <div class="map-load"><span>Load</span><div class="meter" aria-hidden="true"><i id="map-load"></i></div><b id="map-percent"></b></div>
       </div>
-      <p id="view-help"></p>
-    </div>
-    <div class="card stack" id="calibration">
-      <h2>Calibration</h2>
-      <p id="calibration-state" class="state"></p>
-      <div class="row">
-        <button class="big" id="calibrate">Calibrate now</button>
-        <button id="corners">Mark corners by hand</button>
-        <button id="uncalibrate">Remove</button>
-        <button data-open="wizard">Setup guide</button>
+      <p id="map-off" class="problem" hidden>The projection shows one visual on the whole surface. Press Zones to use this mapping.</p>
+      <p id="map-crowded" class="problem" role="status" hidden>These layers are more than the Raspberry Pi can move in time. They are already as small as they can be. Turn one off, or let it show a picture or a color.</p>
+      <div class="map-stage">
+        <svg id="map-canvas" tabindex="0" role="application" aria-label="Zones on the projection. Arrow keys move the chosen zone or corner."></svg>
+        <div class="map-tools">
+          <button data-add-zone="rectangle" aria-label="Add a rectangle">+ Rectangle</button><button data-add-zone="ellipse" aria-label="Add an ellipse">+ Ellipse</button><button data-add-zone="polygon" aria-label="Add a polygon">+ Polygon</button>
+          <button id="map-snap" aria-pressed="true">Snap</button><button id="map-room" aria-pressed="true" hidden>Room</button>
+        </div>
       </div>
-      <label class="switch">Test grid on the picture <input type="checkbox" data-setting="show_grid"></label>
-      <label class="switch floor-only">Turn the floor view by 180° <input type="checkbox" data-setting="floor_rotate_180"></label>
-    </div>
-    <div class="card stack">
-      <h2>Camera view</h2>
-      <p id="corner-help" class="state" hidden>Tap the four corners of the picture in the upper view: top left, top right, bottom right, bottom left.</p>
-      <div class="view"><img id="stream" alt="Live camera view"><canvas id="marks" width="640" height="840"></canvas></div>
-      <div class="row"><button id="swap">Swap the two cameras</button></div>
-      <label class="switch mirror-only">Mirror image <input type="checkbox" data-setting="flip_h"></label>
-      <label class="slide mirror-only">Strength of the mirror image <output></output><input type="range" min="12" max="100" data-setting="mirror_alpha" data-unit="%"></label>
-    </div>
-    <div class="card stack">
-      <h2>Tracking</h2>
-      <h3>Size of the picture</h3>
-      <div class="choice" id="size">
-        <button data-size="small">Monitor</button><button data-size="medium">Large TV</button><button data-size="huge">Projector</button>
+      <div class="map-side">
+        <div class="choice" role="group" aria-label="Parts of the mapping"><button data-part="zones">Zones</button><button data-part="layers">Layers</button><button data-part="setlists">Setlists</button></div>
+        <div id="map-zones" class="stack"></div>
+        <div id="map-layers" class="stack"></div>
+        <div id="map-setlists" class="stack"></div>
       </div>
-      <details>
-        <summary>Fine tuning</summary>
-        <div class="choice" data-setting="track_mode"><button data-value="motion">People</button><button data-value="bright">Flashlights</button></div>
-        <label class="slide">Contrast needed (lower reacts sooner) <output></output><input type="range" min="8" max="80" data-setting="threshold"></label>
-        <label class="slide">Smallest object <output></output><input type="range" min="4" max="240" data-setting="min_area"></label>
-        <label class="slide">Smoothing <output></output><input type="range" min="0" max="80" data-setting="smoothing" data-unit="%"></label>
-        <label class="slide">Flashlight brightness <output></output><input type="range" min="120" max="252" data-setting="bright_threshold"></label>
-        <div class="choice" data-setting="cam_exposure"><button data-value="auto">Automatic exposure</button><button data-value="monitor">Fixed, for bright screens</button></div>
-      </details>
-    </div>
-  </section>
+      <dialog id="map-dialog"></dialog>
+    </section>
 
-  <section data-page="system" hidden>
-    <div class="card stack">
-      <h2>On the picture</h2>
-      <label class="switch">Show how to connect a phone <input type="checkbox" data-setting="show_qr_overlay"></label>
-      <label class="switch">Hide scores and hints <input type="checkbox" data-setting="minimal_hud"></label>
-    </div>
-    <div class="card stack">
-      <h2>Connect more phones</h2>
-      <div class="codes">
-        <figure><img id="code-wifi" alt="Code to join the Wi-Fi"><figcaption>1. Join <b id="wifi-name"></b><br><span id="wifi-password"></span></figcaption></figure>
-        <figure><img id="code-address" alt="Code to open the controls"><figcaption>2. Open <b id="wifi-address"></b></figcaption></figure>
+    <section data-page="system">
+      <div id="collection" class="panel stack" hidden>
+        <h3 id="collection-title"></h3>
+        <p id="collection-help"></p>
+        <button id="collection-start" class="main">Download</button>
+        <div id="collection-meter" class="progress" role="progressbar" aria-label="Download" aria-valuemin="0" aria-valuemax="100" hidden><i id="collection-done"></i></div>
       </div>
-    </div>
-    <form class="card stack" id="access-form">
-      <h2>Access</h2>
-      <label>Player PIN <input id="new-pin" type="text" inputmode="numeric" autocomplete="off" minlength="4" maxlength="12"></label>
-      <p>Without a PIN, everybody on the Wi-Fi gets straight to the controls.</p>
-      <label>New admin password <input id="new-password" type="password" autocomplete="new-password" minlength="6"></label>
-      <p class="error" role="alert"></p>
-      <button class="big">Save</button>
-    </form>
-    <div class="card stack">
-      <h2>System</h2>
-      <dl id="facts"></dl>
-      <div class="row"><button id="logout">Sign out</button></div>
-    </div>
-  </section>
-
-  <footer id="mini" class="mini" hidden>
-    <img id="mini-picture" alt=""><b id="mini-name"></b>
-    <button id="mini-pause" class="round" aria-label="Pause"><svg><use href="#i-pause"/></svg></button>
-  </footer>
-</div>
-
-<dialog id="admin-dialog">
-  <form method="dialog"><button class="round close" aria-label="Close">×</button></form>
-  <form id="admin-form" class="stack">
-    <h2>Admin sign-in</h2>
-    <p>For camera setup, the program and access.</p>
-    <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
-    <p class="error" role="alert"></p>
-    <button class="big">Sign in</button>
-  </form>
-</dialog>
-
-<dialog id="wizard">
-  <form method="dialog"><button class="round close" aria-label="Close">×</button></form>
-  <div class="stack">
-    <p class="kicker" id="step-count"></p>
-    <div data-step class="stack">
-      <h2>Where is the picture?</h2>
-      <div class="choice tall" data-setting="view_mode">
-        <button data-value="wall">Wall or screen</button><button data-value="floor">Floor</button><button data-value="mirror">Mirror</button>
+      <div class="panel stack">
+        <h3>Audio input</h3>
+        <div id="inputs" class="choice tall"></div>
+        <p>For a cable from a mixer, plug a USB audio interface with a line input into the Raspberry Pi. Its round jack only plays sound.</p>
       </div>
-      <p>For walls and floors the camera looks at the picture. In the mirror view it looks at the players.</p>
-    </div>
-    <div data-step class="stack">
-      <h2>Which camera sees the picture?</h2>
-      <div id="cameras" class="codes"></div>
-    </div>
-    <div data-step class="stack">
-      <h2>Aim the camera</h2>
-      <p>Move the camera until all four edges of the picture are inside the upper view, with a little space around them. Then fix it in place.</p>
-      <div class="view"><img id="aim" alt="Live camera view"></div>
-    </div>
-    <div data-step class="stack">
-      <h2>Calibrate</h2>
-      <p>Nine dots appear one after another. Keep people out of the picture for ten seconds.</p>
-      <button class="big" id="wizard-calibrate">Calibrate now</button>
-      <p id="wizard-state" class="state"></p>
-    </div>
-    <div data-step class="stack">
-      <h2>Try it</h2>
-      <p>The picture now shows a test grid. Yellow rings should follow your hands or feet, also near the corners.</p>
-    </div>
-    <div class="row between"><button id="step-back">Back</button><button id="step-next" class="big">Next</button></div>
+      <div class="panel stack">
+        <h3>Music from a phone</h3>
+        <p id="bluetooth-help"></p>
+        <button id="bluetooth"></button>
+        <div id="phones" class="stack"></div>
+        <div id="speaker-box" class="stack">
+          <p>The phone itself is silent then. Its music comes out here:</p>
+          <div id="speakers" class="choice tall"></div>
+        </div>
+      </div>
+      <div class="panel stack">
+        <h3>Music from a computer</h3>
+        <p>Start Motion Studio Link on the computer that plays the music. It is there for Windows, macOS and Linux, at github.com/RandyNorthrup/pi-motion-studio under Releases. Connect the computer to this Wi-Fi, or with a network cable.</p>
+      </div>
+      <div id="sync-box" class="panel stack" hidden>
+        <h3>Beat from</h3>
+        <div id="sync-sources" class="choice tall"></div>
+        <div id="sync-hearing" class="stack">
+          <p>Heard twice as fast, or half as fast?</p>
+          <div class="choice"><button data-sync="half">½</button><button data-sync="double">× 2</button></div>
+        </div>
+        <label class="fader">Show ahead of the music <output></output><input type="range" min="-500" max="500" step="10" data-setting="sync_offset" data-unit=" ms"></label>
+        <p>Projectors take a moment. Raise this if the picture comes after the beat.</p>
+      </div>
+      <div id="osc-box" class="panel stack" hidden>
+        <h3>TouchOSC and other OSC</h3>
+        <div class="choice" data-setting="osc">
+          <button data-value="off">Off</button><button data-value="paired">Chosen devices</button><button data-value="open">Everybody</button>
+        </div>
+        <p id="osc-help"></p>
+        <div id="osc-devices" class="stack"></div>
+        <dl id="osc-facts"></dl>
+        <p>In TouchOSC, choose Connections, OSC, UDP, and enter these. Then open one of these layouts in the app:</p>
+        <div class="line"><a class="button" href="/api/touchosc?for=tablet" download>For a tablet</a><a class="button" href="/api/touchosc?for=phone" download>For a phone</a></div>
+      </div>
+      <div class="panel stack">
+        <h3>Strobe filter</h3>
+        <label class="switch">Leave out visuals that strobe <input type="checkbox" data-setting="show_calm"></label>
+        <p>Fast flashes can trigger seizures. If you turn the filter off, warn your audience.</p>
+      </div>
+      <div class="panel stack">
+        <h3>Playing by hand</h3>
+        <p>Plug an Xbox or PlayStation controller, a keyboard or a mouse into the Raspberry Pi.</p>
+        <div id="device" class="choice">
+          <button data-device="1" aria-pressed="true">Controller</button><button data-device="2" aria-pressed="false">Keyboard</button><button data-device="3" aria-pressed="false">Mouse</button>
+        </div>
+        <dl id="keys"></dl>
+      </div>
+      <div class="panel stack">
+        <h3>Connect another device</h3>
+        <div class="codes">
+          <figure id="join"><img id="code-wifi" alt="Code to join the Wi-Fi"><figcaption>Wi-Fi <b id="wifi-name"></b><span id="wifi-password"></span></figcaption></figure>
+          <figure><img id="code-address" alt="Code to open the controls"><figcaption>Controls <b id="wifi-address"></b></figcaption></figure>
+        </div>
+        <p id="other-way" hidden></p>
+        <label class="switch">Show these codes on the projection <input type="checkbox" data-setting="show_qr_overlay"></label>
+      </div>
+      <form id="change-password" class="panel stack">
+        <h3>Password</h3>
+        <label>New password <input id="new-password" type="password" autocomplete="new-password" minlength="6" required></label>
+        <p class="error" role="alert"></p>
+        <button>Change password</button>
+        <p>This signs out all other devices.</p>
+      </form>
+      <div class="panel stack">
+        <h3>Raspberry Pi</h3>
+        <dl id="facts"></dl>
+        <div class="line"><button id="home" hidden>Back to the home screen</button><button id="sign-out">Sign out</button></div>
+      </div>
+    </section>
   </div>
-</dialog>
+</div>
 
 <div id="toast" class="toast" role="status"></div>
 <script src="/portal.js"></script>
+<script src="/sync.js"></script>
+<script src="/setlist.js"></script>
+<script src="/mapping.js"></script>
 </body>
 </html>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>Motion Studio Link</string>
+	<key>CFBundleDisplayName</key><string>Motion Studio Link</string>
+	<key>CFBundleIdentifier</key><string>io.github.randynorthrup.motion-studio-link</string>
+	<key>CFBundleExecutable</key><string>motion-studio-link</string>
+	<key>CFBundleIconFile</key><string>icon</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>@VERSION@</string>
+	<key>CFBundleVersion</key><string>@VERSION@</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.music</string>
+	<key>LSMinimumSystemVersion</key><string>14.6</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSAudioCaptureUsageDescription</key><string>The sound of this Mac moves the visuals of Motion Studio.</string>
+	<key>NSMicrophoneUsageDescription</key><string>An audio input of this Mac can move the visuals of Motion Studio.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>The app sends the sound to Motion Studio in your network.</string>
+</dict>
+</plist>

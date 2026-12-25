@@ -4,23 +4,16 @@ Drawing a new word with a font takes the Pi several frames. Placing letters
 takes a fraction of a millisecond, and all text shares one draw call.
 """
 
-from collections import OrderedDict
+from collections import OrderedDict, namedtuple
 import json
 import unicodedata
 
-import cv2
 import numpy as np
+from PIL import Image
 
 from .engine.render import Texture
 
-
-class Word:
-    """The corners (x, y, u, v) of a word's letters around its center."""
-
-    __slots__ = ("face", "rim", "width")
-
-    def __init__(self, width, face, rim):
-        self.width, self.face, self.rim = width, face, rim
+Word = namedtuple("Word", "width face")  # the face: the corners (x, y, u, v) of its letters around its center, or None
 
 
 class Letters:
@@ -28,42 +21,39 @@ class Letters:
 
     def __init__(self, ren, folder):
         layout = json.loads((folder / "letters.json").read_text(encoding="utf-8"))
-        pixels = cv2.imread(str(folder / "letters.png"), cv2.IMREAD_UNCHANGED)
-        self.tex = Texture.from_array(ren, pixels[:, :, (0, -1)])
+        pixels = np.asarray(Image.open(folder / "letters.png").convert("L"))
+        self.tex = Texture.from_array(ren, np.dstack((pixels, pixels)))
         self._kerning = layout["kerning"]
-        self._sizes = [(int(size), entry["rim"], entry["letters"]) for size, entry in layout["sizes"].items()]
+        self._sizes = [(int(size), letters) for size, letters in layout["sizes"].items()]
         self._words = OrderedDict()
 
-    def word(self, text, size, rim=True):
+    def word(self, text, size):
         """Place the letters of ``text``, from the drawn size that fits best."""
-        key = text, size, rim
+        key = text, size
         word = self._words.get(key)
         if word is None:
-            word = self._words[key] = self._place(text, size, rim)
+            word = self._words[key] = self._place(text, size)
             if len(self._words) > self.KEEP:
                 self._words.popitem(last=False)
         else:
             self._words.move_to_end(key)
         return word
 
-    def _place(self, text, size, rim):
-        drawn, pad, letters = next((entry for entry in self._sizes if entry[0] * 1.08 >= size), self._sizes[-1])
+    def _place(self, text, size):
+        drawn, letters = next((entry for entry in self._sizes if entry[0] * 1.08 >= size), self._sizes[-1])
         if not all(c in letters for c in text):
             text = "".join(c if c in letters else plain(c, letters) for c in text)
-        pen, before = 0.0, ""
-        rims, faces = [], []
+        pen, before, boxes = 0.0, "", []
         for c in text:
             pen += self._kerning.get(before + c, 0.0) * drawn
-            advance, *parts = letters[c]
-            for found, out in zip(parts, (rims, faces), strict=True):
-                if found:
-                    x, y, w, h, u, v = found
-                    out.append((pen + x, y, pen + x + w, y + h, u, v, u + w, v + h))
+            advance, found = letters[c]
+            if found:
+                x, y, w, h, u, v = found
+                boxes.append((pen + x, y, pen + x + w, y + h, u, v, u + w, v + h))
             pen += advance
             before = c
-        scale, middle = size / drawn, pen / 2
-        width = (pen + 2 * (pad if rim else 2)) * scale
-        return Word(width, self._corners(faces, scale, middle), self._corners(rims, scale, middle) if rim else None)
+        scale = size / drawn
+        return Word((pen + 4) * scale, self._corners(boxes, scale, pen / 2))
 
     def _corners(self, boxes, scale, middle):
         if not boxes:

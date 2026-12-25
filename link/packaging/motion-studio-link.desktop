@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Motion Studio Link
+Comment=Send the sound of this computer to Motion Studio
+Exec=motion-studio-link
+Icon=motion-studio-link
+Categories=AudioVideo;Audio;
+Terminal=false

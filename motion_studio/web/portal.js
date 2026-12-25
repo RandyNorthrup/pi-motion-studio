@@ -3,32 +3,49 @@
 const $ = (id) => document.getElementById(id);
 const all = (query, root = document) => [...root.querySelectorAll(query)];
 
-const SIZES = {
-  small: { min_area: 44, threshold: 30, smoothing: 30 },
-  medium: { min_area: 24, threshold: 26, smoothing: 28 },
-  huge: { min_area: 14, threshold: 22, smoothing: 34 },
+const ORDER_HELP = {
+  one: "The visual stays until you change it, also after a restart.",
+  loop: "The visuals follow each other in the order of the library.",
+  shuffle: "Random order. Each visual comes once before any comes twice.",
 };
-const VIEW_HELP = {
-  wall: "The camera looks at the wall or screen that shows the picture.",
-  floor: "The camera looks down at the picture on the floor.",
-  mirror: "The camera stands at the screen and looks at the players, who see themselves in the picture.",
+const NOTHING = {
+  all: "There are no visuals.",
+  liked: "No favorites yet. Press Favorite while a visual is on.",
+  hidden: "No visual is hidden.",
 };
-const SURFACES = { above: "Floor", front: "Wall", any: "Floor or wall" };
-const POLL = 1000;
+const KEYS = [  // what, and how: controller, keyboard, mouse
+  ["Next visual", "A / Cross", "Space or →", "Wheel button"],
+  ["Previous visual", "B / Circle", "Backspace or ←", "Side button"],
+  ["Blackout", "View / Create", ". or 0", ""],
+  ["Splash", "X / Square", "B", "Click"],
+  ["Favorite", "Y / Triangle", "F", ""],
+  ["Sensitivity", "LB RB / L1 R1", "↑ ↓", ""],
+  ["Push the picture", "Left stick", "W A S D", "Drag"],
+  ["Turn and zoom", "Right stick", "Q E and + −", "Wheel"],
+  ["Swirl", "LT RT / L2 R2", "Z X", ""],
+  ["Bar with everything", "Menu / Options", "Enter", "Right click"],
+  ["The same while live", "Hold Menu", "Hold Enter", "Hold right button"],
+  ["Library", "In the bar", "L, then type", "In the bar"],
+  ["Mapping", "In the bar", "M", "In the bar"],
+  ["Tap the tempo", "In the bar", "T", "In the bar"],
+  ["Move the beat", "", "[ and ]", ""],
+  ["All controls", "In the bar", "H", "In the bar"],
+];
+const KINDS = { line: "Cable", camera: "Webcam", phone: "Bluetooth", computer: "Network" };
+const HOME = "Back to the home screen";
+const POLL = 330;         // milliseconds between two looks at the state while the show page is open. Otherwise every third.
 
-let me = { csrf: "", role: null };
+let csrf = "";
 let status = {};
-let categories = {};
-let scenes = [];
-let category = "all";
-let tab = "play";
-let step = 0;
-let corners = null;       // points marked so far, or null
-const held = new Map();   // settings the user is changing: the server may lag behind
+let list = { pool: "all", page: 0, shown: 0, asked: 0 };
+let notes = null;         // how many notes of the studio have been shown
+const held = new Map();   // settings that are being changed: the studio may lag behind
 
 /* ---------- talking to the studio ---------- */
 async function get(path) {
   const answer = await fetch(path, { cache: "no-store" });
+  if (answer.status === 401) signedOut();
+  if (answer.status === 404 && (path === "/api/status" || path === "/api/me")) location.replace("/");  // the home screen has come back, with a page of its own
   if (!answer.ok) throw new Error(`${path}: ${answer.status}`);
   return answer.json();
 }
@@ -36,29 +53,39 @@ async function get(path) {
 async function post(path, data = {}) {
   let answer;
   try {
-    answer = await fetch(path, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": me.csrf },
-      body: JSON.stringify(data),
-    });
+    answer = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify(data) });
   } catch {
-    toast("The studio does not answer. Is this phone still on its Wi-Fi?");
-    return null;
+    toast("No connection. Is this device still on the Wi-Fi of the studio?");
+    return { error: "No connection" };
   }
   const result = await answer.json().catch(() => ({}));
   if (answer.ok) return result;
-  if (answer.status === 401 && path !== "/api/auth/login") start();
-  else if (path !== "/api/auth/login") toast(result.error || "That did not work");
+  if (answer.status === 401 && path !== "/api/login") signedOut();
   return { error: result.error || "That did not work" };
 }
 
-const isAdmin = () => me.role === "admin";
-const change = async (data) => {
+// Shows the change at once. Returns whether the studio has accepted it.
+async function change(data) {
   Object.assign(status, data);
   show();
-  await post(isAdmin() ? "/api/config" : "/api/play", data);
+  const { error } = await post("/api/config", data);
+  if (error) toast(error);
   await refresh();
-};
+  return !error;
+}
+
+async function lights(data) {
+  const { error } = await post("/api/lights", data);
+  if (error) toast(error);
+  await refresh();
+  return !error;
+}
+
+async function audio(data) {
+  const { error } = await post("/api/audio", data);
+  if (error) toast(error);
+  await refresh();
+}
 
 function toast(text) {
   const box = $("toast");
@@ -68,332 +95,251 @@ function toast(text) {
   toast.timer = setTimeout(() => box.classList.remove("show"), 2600);
 }
 
+function text(id, value) {
+  if ($(id).textContent !== value) $(id).textContent = value;
+}
+
 /* ---------- signing in ---------- */
+function signedOut() {
+  csrf = "";
+  $("gate").hidden = false;
+  $("studio").hidden = true;
+}
+
 async function start() {
   try {
-    me = await get("/api/auth/me");
-    if (!me.authenticated && !me.player_pin_required) {
-      // Nothing to ask: go straight to the controls.
-      const result = await post("/api/auth/login", { role: "player" });
-      if (result && !result.error) me = { ...me, ...result, authenticated: true };
-    }
-    $("gate").hidden = Boolean(me.authenticated);
-    $("studio").hidden = !me.authenticated;
-    if (me.authenticated) await enter();
+    const me = await get("/api/me");
+    if (me.signed_in) enter(me.csrf); else signedOut();
   } catch {
     toast("Connecting to the studio…");
     setTimeout(start, 1500);
   }
 }
 
-async function enter() {
-  if (!scenes.length) {
-    const catalog = await get("/api/catalog");
-    ({ categories, scenes } = catalog);
-    build();
-  }
-  all(".admin").forEach((e) => { e.hidden = !isAdmin(); });
-  all(".guest").forEach((e) => { e.hidden = isAdmin(); });
-  if (isAdmin()) {
-    const now = new Date();
-    post("/api/admin/clock", { local_seconds: now.getTime() / 1000 - now.getTimezoneOffset() * 60 });
-    loadAccess();
-  }
-  openTab(isAdmin() ? tab : "play");
+/* How another phone gets here. The hotspot of the Raspberry Pi may come and go. */
+async function ways() {
+  const wifi = await get("/api/wifi");
+  $("join").hidden = !wifi.hotspot;
+  text("wifi-name", wifi.ssid);
+  text("wifi-password", wifi.password);
+  text("wifi-address", wifi.address.replace("http://", ""));
+  const other = !wifi.hotspot ? `The phone has to be in the same ${wifi.wifi ? `Wi-Fi: ${wifi.wifi}` : "network"}.`
+    : wifi.other ? `Already in ${wifi.other[0]}? Open ${wifi.other[1]}` : "";
+  $("other-way").hidden = !other;
+  text("other-way", other);
+  const now = encodeURIComponent(`${wifi.hotspot} ${wifi.address}`); // another picture for another way
+  if (wifi.hotspot) $("code-wifi").src = `/api/qr/wifi.png?${now}`;
+  $("code-address").src = `/api/qr/address.png?${now}`;
+}
+
+function loadWays() {
+  ways().catch(() => { /* they come with the next look at this page */ });
+}
+
+async function enter(token) {
+  csrf = token;
+  $("gate").hidden = true;
+  $("studio").hidden = false;
+  list.asked = 0;
   await refresh();
-  if (isAdmin() && !me.setup_complete) openWizard();
-}
-
-async function signIn(role, data, form) {
-  const result = await post("/api/auth/login", { role, ...data });
-  form.querySelector(".error").textContent = result?.error || "";
-  if (!result || result.error) return;
-  form.reset();
-  all("dialog[open]").forEach((d) => d.close());
-  await start();
-}
-
-/* ---------- building the page from the catalog ---------- */
-function card(scene, onclick, mark) {
-  const button = document.createElement("button");
-  button.className = "scene";
-  button.dataset.scene = scene.id;
-  const picture = document.createElement("img");
-  picture.src = scene.thumb;
-  picture.alt = "";
-  picture.loading = "lazy";
-  const name = document.createElement("b");
-  name.textContent = scene.name;
-  const surface = document.createElement("small");
-  surface.textContent = SURFACES[scene.camera];
-  button.append(picture, name, surface);
-  if (mark) {
-    const badge = document.createElement("span");
-    badge.className = "mark";
-    badge.innerHTML = '<svg><use href="#i-check"/></svg>';
-    button.append(badge);
-  }
-  button.onclick = onclick;
-  return button;
-}
-
-function build() {
-  for (const [id, name] of [["all", "All"], ...Object.entries(categories)]) {
-    const button = document.createElement("button");
-    button.textContent = name;
-    button.dataset.category = id;
-    button.onclick = () => { category = id; filter(); };
-    $("categories").append(button);
-  }
-  for (const scene of scenes) {
-    $("scenes").append(card(scene, () => {
-      change({ scene: scene.id, paused: false });
-      scrollTo({ top: 0, behavior: "smooth" });
-    }));
-    if (scene.category !== "setup") $("playlist").append(card(scene, () => togglePlaylist(scene.id), true));
-  }
-  filter();
-}
-
-function filter() {
-  all("button", $("categories")).forEach((b) => {
-    b.setAttribute("aria-pressed", String(b.dataset.category === category));
-    b.hidden = b.dataset.category === "setup" && !isAdmin();
-  });
-  all(".scene", $("scenes")).forEach((b) => {
-    const own = scenes.find((s) => s.id === b.dataset.scene).category;
-    b.hidden = category === "all" ? own === "setup" : own !== category;
-  });
-}
-
-const playable = () => scenes.filter((s) => s.category !== "setup").map((s) => s.id);
-
-// An empty list means every scene that suits the surface.
-const suited = () => playable().filter((id) => status.view_mode !== "floor" || scenes.find((s) => s.id === id).floor);
-const program = () => status.playlist?.length ? status.playlist : suited();
-
-function togglePlaylist(id) {
-  const chosen = new Set(program());
-  if (chosen.has(id)) chosen.delete(id); else chosen.add(id);
-  if (!chosen.size) { toast("Keep at least one scene"); return; }
-  const list = playable().filter((s) => chosen.has(s));
-  change({ playlist: list.join() === suited().join() ? [] : list });
+  loadWays();
 }
 
 /* ---------- showing the state ---------- */
-const icon = (button, name) => button.querySelector("use").setAttribute("href", `#i-${name}`);
-function text(id, value) {
-  if ($(id).textContent !== value) $(id).textContent = value;
-}
-
 async function refresh() {
   try {
     const fresh = await get("/api/status");
     for (const [name, until] of held) if (until > Date.now()) delete fresh[name]; else held.delete(name);
     Object.assign(status, fresh);
     show();
-  } catch { /* the next poll tries again */ }
+  } catch { /* the next look tries again */ }
 }
 
-function stateText(scene) {
-  if (status.asleep) return "The picture is off";
-  if (status.paused) return "Paused";
-  if (!scene.game) return "Now playing";
-  if (status.phase === "play") return `Round running: ${status.score} points`;
-  return status.best ? `Best score: ${status.best}` : "Waiting for players";
+function picture(image, number) {
+  const source = `/light/${number}.jpg`;
+  image.hidden = !number;
+  if (number && image.getAttribute("src") !== source) image.src = source;
 }
 
 function show() {
-  const scene = scenes.find((s) => s.id === status.scene);
-  if (!scene) return;
-  for (const id of ["now-picture", "mini-picture"]) if ($(id).getAttribute("src") !== scene.thumb) $(id).src = scene.thumb;
-  text("now-name", scene.name);
-  text("mini-name", scene.name);
-  text("now-description", scene.description);
-  text("now-state", stateText(scene));
-  $("players").hidden = !scene.versus;
-  $("players").firstElementChild.textContent = scene.computer ? "Against the computer" : "1 team";
-  $("wipe").hidden = !scene.clears;
-  for (const id of ["pause", "mini-pause"]) icon($(id), status.paused ? "play" : "pause");
-  $("pause").querySelector("span").textContent = status.paused ? "Resume" : "Pause";
-  icon($("sound"), status.audio_on ? "sound" : "mute");
-  $("sound").setAttribute("aria-pressed", String(Boolean(status.audio_on)));
-  all(".scene", $("scenes")).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.scene === status.scene)));
+  const now = status.show || {};
+  picture($("now-picture"), now.id);
+  text("now-name", now.name || "Loading visuals…");
+  for (const id of ["back", "next", "like", "hide"]) $(id).disabled = !now.id;
+  $("like").setAttribute("aria-pressed", String(Boolean(now.liked)));
+  $("blackout").setAttribute("aria-pressed", String(Boolean(status.blackout)));
+  $("black").hidden = !status.blackout;
+  $("left").style.width = now.left === null || now.left === undefined ? "0" : `${now.left / status.show_seconds * 100}%`;
+  $("level").style.setProperty("--level", `${Math.round((now.level || 0) * 40) * 2.5}%`);
+  const sound = status.audio || {};
+  text("ear", sound.now ? sound.now.name : now.id ? "No input: made-up music" : "");
+  text("order-help", ORDER_HELP[status.show_order] || "");
+  $("cycle").hidden = status.show_order === "one";
+  all("[data-live]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.live === String(status.live))));
   $("problem").hidden = !status.problem;
   text("problem", status.problem || "");
+  $("home").hidden = !status.home;
 
   for (const box of all("[data-setting]")) {
     const value = status[box.dataset.setting];
     if (value === undefined) continue;
-    if (box.classList.contains("choice")) {
-      all("button", box).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === value)));
-    } else if (box.type === "checkbox") box.checked = value;
-    else if (box !== document.activeElement || box.type === "range") {
-      box.value = value;
-      showOutput(box);
-    }
+    if (box.type === "checkbox") box.checked = value;
+    else if (box.type === "range") { box.value = value; showOutput(box); }
+    else all("button", box).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === value)));
   }
-  if (isAdmin()) showAdmin();
+
+  all(".visual[data-visual]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.visual) === now.id)));
+  if (now.id && !list.asked) loadVisuals(true);
+  showAudio(sound);
+  showSync(status.sync);
+  showCollection(status.download || {}, now);
+  showFacts();
+  showMapping(status.mapping);
+
+  // What the studio has to say appears here as well, because the projection is silent while it is live.
+  const [count, note] = status.note || [0, ""];
+  if (notes !== null && count > notes && note) toast(note);
+  notes = count;
 }
 
 function showOutput(input) {
-  const output = input.parentElement.querySelector("output");
-  if (output) output.textContent = `${input.value}${input.dataset.unit || ""}`;
+  const value = Number(input.value);
+  input.parentElement.querySelector("output").textContent = input.dataset.unit === " s" && value >= 60 ? `${Math.floor(value / 60)} min${value % 60 ? ` ${value % 60} s` : ""}` : `${value}${input.dataset.unit}`;
 }
 
-function showAdmin() {
-  const chosen = program();
-  all(".scene", $("playlist")).forEach((b) => b.setAttribute("aria-pressed", String(chosen.includes(b.dataset.scene))));
-  text("playlist-count", `${chosen.length} of ${playable().length}`);
-  $("hours").hidden = status.display !== "hours";
-  text("clock", status.clock || "unknown");
-  text("view-help", VIEW_HELP[status.view_mode] || "");
-  $("calibration").hidden = status.view_mode === "mirror";
-  all(".mirror-only").forEach((e) => { e.hidden = status.view_mode !== "mirror"; });
-  all(".floor-only").forEach((e) => { e.hidden = status.view_mode !== "floor"; });
-  for (const id of ["calibration-state", "wizard-state"]) {
-    text(id, status.calib_status || "");
-    $(id).classList.toggle("good", Boolean(status.calibrated && !status.problem));
+/* A list of buttons that is only built again when something has come or gone. */
+function choices(id, options, chosen, action) {
+  const box = $(id), known = JSON.stringify(options);
+  if (box.dataset.options !== known) {
+    box.dataset.options = known;
+    box.replaceChildren(...options.map((option) => {
+      const button = Object.assign(document.createElement("button"), { textContent: option.name, onclick: () => audio({ action, id: option.id }) });
+      if (option.hint) button.append(Object.assign(document.createElement("small"), { textContent: option.hint }));
+      button.dataset.id = option.id;
+      return button;
+    }));
   }
-  all("[data-size]").forEach((b) => {
-    const size = SIZES[b.dataset.size];
-    b.setAttribute("aria-pressed", String(Object.entries(size).every(([k, v]) => status[k] === v)));
-  });
-  const facts = {
-    Picture: `${Math.round(status.game_fps || 0)} frames per second`,
-    Camera: status.cam_fps ? `${Math.round(status.cam_fps)} frames per second` : "no picture",
-    "People tracked": String(status.blobs ?? 0),
-    Temperature: status.temp,
-    "Power supply": status.power_ok ? "good" : "too weak: use a 5 V, 2.5 A supply",
-  };
-  const list = $("facts");
-  if (!list.children.length) for (const name of Object.keys(facts)) {
-    list.append(Object.assign(document.createElement("dt"), { textContent: name }), document.createElement("dd"));
+  all("button", box).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.id === chosen)));
+}
+
+function showAudio({ now, wanted = "", inputs = [], bluetooth, visible, phones = [], speaker, speakers = [] }) {
+  const there = inputs.some((input) => input.id === wanted);
+  choices("inputs", [{ id: "", name: "Automatic", hint: now && !there ? now.name : "" }, ...inputs.map(({ id, name, kind }) => ({ id, name, hint: KINDS[kind] }))],
+    there ? wanted : "", "input");
+  const stranger = inputs.find((input) => !input.known);
+  $("stranger").hidden = !stranger;
+  if (stranger) {
+    text("stranger-name", `${stranger.name} can send its sound.`);
+    $("stranger-use").onclick = () => audio({ action: "input", id: stranger.id });
   }
-  all("dd", list).forEach((e, i) => { e.textContent = Object.values(facts)[i]; });
+
+  text("bluetooth-help", !bluetooth ? "No Bluetooth found on this Raspberry Pi."
+    : visible ? `Open the Bluetooth settings of the phone and choose Motion Studio. ${visible} seconds left.`
+      : "The studio works like a Bluetooth speaker.");
+  text("bluetooth", visible ? "Stop" : "Connect a phone");
+  $("bluetooth").hidden = !bluetooth;
+  $("bluetooth").classList.toggle("main", !visible);
+  $("bluetooth").onclick = () => audio({ action: "visible", on: !visible });
+  const box = $("phones"), known = JSON.stringify(phones);
+  if (box.dataset.known !== known) {
+    box.dataset.known = known;
+    box.replaceChildren(...phones.map(({ id, name, on }) => {
+      const line = Object.assign(document.createElement("div"), { className: "line", textContent: on ? `${name}, connected` : name });
+      line.append(Object.assign(document.createElement("button"), { textContent: "Forget", onclick: () => audio({ action: "forget", id }) }));
+      return line;
+    }));
+  }
+  $("speaker-box").hidden = !bluetooth || !phones.length;
+  choices("speakers", [...speakers, { id: "off", name: "Nowhere" }], speaker, "speaker");
 }
 
-/* ---------- admin pages ---------- */
-function openTab(name) {
-  tab = name;
-  all("[data-page]").forEach((p) => { p.hidden = p.dataset.page !== name; });
-  all("[data-tab]").forEach((b) => b.setAttribute("aria-current", String(b.dataset.tab === name)));
-  stream($("stream"), name === "camera");
-  filter();
-  watchHero();
+/* The studio comes with a few visuals, and fetches the large collection if somebody wants it. */
+function showCollection(download, now) {
+  if (list.own && now.own === false) loadVisuals(true);  // it has arrived
+  list.own = now.own ?? list.own;  // unknown while the show begins again
+  const busy = Boolean(download.state), percent = Math.floor((download.done || 0) * 100);
+  $("collection").hidden = !download.size || !(busy || now.own);
+  text("collection-title", `${(download.visuals || 0).toLocaleString("en-US")} more visuals`);
+  text("collection-help", download.problem || (download.state === "loading" ? `Downloading: ${percent} %. The show goes on, and you can close this page.`
+    : busy ? "Almost done. Checking the file."
+      : `The studio downloads them by itself (${(download.size / 1e9).toFixed(1)} GB). Connect the Raspberry Pi to the internet first, by cable or Wi-Fi.`));
+  $("collection-start").hidden = busy;
+  $("collection-meter").hidden = !busy;
+  $("collection-meter").setAttribute("aria-valuenow", percent);
+  $("collection-done").style.width = `${percent}%`;
 }
 
-function stream(image, on) {
-  if (on && !image.hasAttribute("src")) image.src = `/stream.mjpg?t=${Date.now()}`;
-  else if (!on) image.removeAttribute("src");
+function rows(id, pairs) {
+  const box = $(id);
+  if (box.children.length !== pairs.length * 2) box.replaceChildren(...pairs.flatMap(() => [document.createElement("dt"), document.createElement("dd")]));
+  pairs.flat().forEach((value, i) => { if (box.children[i].textContent !== value) box.children[i].textContent = value; });
 }
 
-async function loadAccess() {
+function showFacts() {
+  rows("facts", [
+    ["Frame rate", `${Math.round(status.fps || 0)} per second`],
+    ["Temperature", status.temperature || "n/a"],
+    ["Power supply", status.power_ok === false ? "Too weak. Use 5 V with 2.5 A or more." : "Good"],
+  ]);
+}
+
+function showKeys(device) {
+  all("[data-device]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.device === device)));
+  rows("keys", KEYS.filter((line) => line[device]).map((line) => [line[0], line[device]]));
+}
+
+/* ---------- the library ---------- */
+async function loadVisuals(fresh) {
+  if (fresh) list = { ...list, page: 0, shown: 0 };
+  const asked = list.asked += 1;
+  let found;
   try {
-    const wifi = await get("/api/admin/wifi");
-    text("wifi-name", wifi.ssid);
-    text("wifi-password", wifi.password ? `Password: ${wifi.password}` : "");
-    text("wifi-address", wifi.address.replace("http://", ""));
-    $("new-pin").placeholder = wifi.player_pin_required ? "A PIN is set. Leave empty to remove it." : "No PIN";
-    $("code-wifi").src = "/api/qr/wifi.png";
-    $("code-address").src = "/api/qr/url.png";
-  } catch { /* shown again with the next sign-in */ }
+    found = await get(`/api/lights?pool=${list.pool}&page=${list.page}&q=${encodeURIComponent($("search").value)}`);
+  } catch { return; }
+  if (asked !== list.asked) return;  // something else has been typed since
+  if (fresh) $("visuals").replaceChildren();
+  $("visuals").append(...found.pictures.map((visual) => {
+    const button = Object.assign(document.createElement("button"), { className: "visual", onclick: () => choose(visual) });
+    button.dataset.visual = visual.id;
+    button.append(
+      Object.assign(document.createElement("img"), { alt: "", loading: "lazy", src: `/light/${visual.id}.jpg` }),
+      Object.assign(document.createElement("span"), { textContent: visual.name }),
+      Object.assign(document.createElement("small"), { textContent: [visual.liked && "Favorite", visual.strobe && "Strobe"].filter(Boolean).join(", ") }),
+    );
+    return button;
+  }));
+  list.shown += found.pictures.length;
+  list.page += 1;
+  const count = found.count.toLocaleString("en-US"), one = found.count === 1;
+  text("found", !found.count ? ($("search").value.trim() ? "No visual has this name." : NOTHING[list.pool])
+    : list.pool === "hidden" ? `${count} hidden. Tap one to bring it back.` : `${count} ${one ? "visual" : "visuals"}. Tap one to play it.`);
+  $("more").hidden = list.shown >= found.count;
 }
 
-async function calibrate() {
-  if (await post("/api/calibrate")) toast("Calibrating. Please keep clear of the picture.");
+async function choose(visual) {
+  if (list.pool === "hidden") {
+    if (await lights({ action: "hide", id: visual.id, on: false })) { toast(`${visual.name} is back`); loadVisuals(true); }
+  } else if (await lights({ action: "show", id: visual.id })) toast("Coming up");
 }
 
-function pick(on) {
-  corners = on ? [] : null;
-  $("corner-help").hidden = !on;
-  $("stream").parentElement.classList.toggle("picking", on);
-  $("corners").textContent = on ? "Stop marking" : "Mark corners by hand";
-  drawMarks();
-  if (on) $("stream").scrollIntoView({ behavior: "smooth", block: "center" });
-}
-
-function drawMarks() {
-  const canvas = $("marks"), pen = canvas.getContext("2d");
-  pen.clearRect(0, 0, canvas.width, canvas.height);
-  if (!corners?.length) return;
-  pen.strokeStyle = pen.fillStyle = "#ffd148";
-  pen.lineWidth = 4;
-  pen.beginPath();
-  corners.forEach(([x, y]) => pen.lineTo(x * 2, y * 2));
-  pen.stroke();
-  for (const [x, y] of corners) { pen.beginPath(); pen.arc(x * 2, y * 2, 9, 0, 7); pen.fill(); }
-}
-
-async function mark(event) {
-  if (!corners) return;
-  const box = event.target.getBoundingClientRect();
-  // The upper 320 x 240 of the 320 x 420 preview is the camera picture.
-  const x = (event.clientX - box.left) / box.width * 320, y = (event.clientY - box.top) / box.height * 420;
-  if (y > 240) { toast("Tap in the upper view"); return; }
-  corners.push([Math.round(x), Math.round(y)]);
-  drawMarks();
-  if (corners.length < 4) return;
-  const result = await post("/api/manual_quad", { points: corners });
-  if (result && !result.error) toast("Calibration saved");
-  pick(false);
-  refresh();
-}
-
-/* ---------- setup guide ---------- */
-function openWizard() {
-  step = 0;
-  $("wizard").showModal();
-  showStep();
-}
-
-async function showStep() {
-  const steps = all("[data-step]");
-  if (status.view_mode === "mirror" && step === 3) step = steps.length - 1;
-  steps.forEach((s, i) => { s.hidden = i !== step; });
-  text("step-count", `Step ${step + 1} of ${steps.length}`);
-  $("step-back").disabled = step === 0;
-  $("step-next").textContent = step === steps.length - 1 ? "Done" : "Next";
-  stream($("aim"), step === 2);
-  if (step === 1) showCameras();
-  if (Boolean(status.show_grid) !== (step === steps.length - 1)) change({ show_grid: step === steps.length - 1 });
-}
-
-async function showCameras() {
-  const box = $("cameras");
-  const { cameras, screen_cam_id: current } = await get("/api/admin/cameras");
-  box.replaceChildren();
-  if (!cameras.length) box.append(Object.assign(document.createElement("p"), { textContent: "No camera found. Plug one in, go back and try again." }));
-  for (const camera of cameras) {
-    const button = document.createElement("button");
-    const picture = Object.assign(document.createElement("img"), { alt: "", src: `/api/admin/camera_snap.jpg?cam_id=${encodeURIComponent(camera.id)}&t=${Date.now()}` });
-    button.append(picture, camera.label);
-    button.setAttribute("aria-pressed", String(camera.id === current));
-    button.onclick = async () => {
-      const other = cameras.find((c) => c.id !== camera.id) || camera;
-      await post("/api/admin/cameras", { screen_cam_id: camera.id, player_cam_id: other.id });
-      showCameras();
-    };
-    box.append(button);
-  }
-}
-
-async function nextStep() {
-  if (step < all("[data-step]").length - 1) { step += 1; showStep(); return; }
-  await post("/api/admin/wizard_complete");
-  me.setup_complete = true;
-  $("wizard").close();
+async function judge(action, on) {
+  if (await lights({ action, id: status.show.id, on }) && list.pool !== "all") loadVisuals(true);
 }
 
 /* ---------- events ---------- */
-const hero = new IntersectionObserver(([entry]) => { $("mini").hidden = entry.isIntersecting || tab !== "play"; });
-function watchHero() { hero.disconnect(); hero.observe($("now")); }
-
+function openTab(name) {
+  document.body.dataset.tab = name;
+  all("#tabs button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.tab === name)));
+  scrollTo(0, 0);
+  if (name === "mapping" && csrf) loadMapping();
+  if (name === "system" && csrf) loadWays();
+}
+all("#tabs button").forEach((b) => { b.onclick = () => openTab(b.dataset.tab); });
+all("[data-live]").forEach((b) => { b.onclick = () => change({ live: b.dataset.live === "true" }); });
+all("[data-device]").forEach((b) => { b.onclick = () => showKeys(b.dataset.device); });
 for (const box of all("[data-setting]")) {
   const name = box.dataset.setting;
-  if (box.classList.contains("choice")) {
-    box.onclick = (e) => { if (e.target.dataset.value) change({ [name]: e.target.dataset.value }); };
-  } else if (box.type === "checkbox") box.onchange = () => change({ [name]: box.checked });
+  if (box.type === "checkbox") box.onchange = () => change({ [name]: box.checked });
   else if (box.type === "range") {
     box.oninput = () => {
       held.set(name, Date.now() + 1500);
@@ -402,34 +348,59 @@ for (const box of all("[data-setting]")) {
       clearTimeout(box.timer);
       box.timer = setTimeout(() => change({ [name]: Number(box.value) }), 150);
     };
-  } else box.onchange = () => { if (box.value) change({ [name]: box.value }); };
+  } else box.onclick = (e) => { if (e.target.dataset.value) change({ [name]: e.target.dataset.value }); };
 }
-all("[data-tab]").forEach((b) => { b.onclick = () => openTab(b.dataset.tab); });
-all("[data-open]").forEach((b) => { b.onclick = () => (b.dataset.open === "wizard" ? openWizard() : $(b.dataset.open).showModal()); });
-all("[data-size]").forEach((b) => { b.onclick = () => change(SIZES[b.dataset.size]); });
-$("pause").onclick = $("mini-pause").onclick = () => change({ paused: !status.paused });
-$("restart").onclick = () => { change({ reset_scene: true, paused: false }); toast("Starting again"); };
-$("wipe").onclick = () => change({ clear_canvas: true });
-$("sound").onclick = () => change({ audio_on: !status.audio_on });
-$("playlist-all").onclick = () => change({ playlist: [] });
-$("calibrate").onclick = $("wizard-calibrate").onclick = calibrate;
-$("corners").onclick = () => pick(!corners);
-$("stream").onclick = mark;
-$("uncalibrate").onclick = async () => { await post("/api/clear_calib"); refresh(); };
-$("swap").onclick = async () => { await post("/api/admin/cameras", { swap: true }); toast("Cameras swapped"); refresh(); };
-$("step-back").onclick = () => { step = Math.max(0, step - 1); showStep(); };
-$("step-next").onclick = nextStep;
-$("wizard").onclose = () => { stream($("aim"), false); if (status.show_grid) change({ show_grid: false }); };
-$("logout").onclick = async () => { await post("/api/auth/logout"); tab = "play"; start(); };
-$("pin-form").onsubmit = (e) => { e.preventDefault(); signIn("player", { pin: $("pin").value }, e.target); };
-$("admin-form").onsubmit = (e) => { e.preventDefault(); signIn("admin", { password: $("password").value }, e.target); };
-$("access-form").onsubmit = async (e) => {
-  e.preventDefault();
-  const data = { player_pin: $("new-pin").value };
-  if ($("new-password").value) data.admin_password = $("new-password").value;
-  const result = await post("/api/admin/auth_settings", data);
-  e.target.querySelector(".error").textContent = result?.error || "";
-  if (result && !result.error) { e.target.reset(); toast(result.message); loadAccess(); }
+$("next").onclick = () => lights({ action: "next" });
+$("back").onclick = () => lights({ action: "back" });
+$("blackout").onclick = () => change({ blackout: !status.blackout });
+$("like").onclick = () => judge("like", !status.show.liked);
+$("hide").onclick = () => judge("hide", true);
+$("more").onclick = () => loadVisuals(false);
+$("search").oninput = () => {
+  clearTimeout(list.timer);
+  list.timer = setTimeout(() => loadVisuals(true), 250);
 };
-setInterval(() => { if (!document.hidden && me.authenticated) refresh(); }, POLL);
-start();
+all("[data-pool]").forEach((b) => {
+  b.onclick = () => {
+    list.pool = b.dataset.pool;
+    all("[data-pool]").forEach((other) => other.setAttribute("aria-pressed", String(other === b)));
+    loadVisuals(true);
+  };
+});
+$("collection-start").onclick = () => lights({ action: "download" });
+let leaving = 0;          // until when a second tap ends the show
+$("home").onclick = async () => {
+  if (Date.now() > leaving) {
+    leaving = Date.now() + 4000;
+    text("home", "Tap again to end the show");
+    setTimeout(() => text("home", HOME), 4000);
+    return;
+  }
+  if ((await post("/api/home")).error) return;
+  toast("The home screen opens. This page follows.");
+  // The home screen has a page of its own at the same address.
+  const follow = () => fetch("/api/me", { cache: "no-store" }).then((answer) => { if (answer.ok) throw answer; location.replace("/"); }).catch(() => setTimeout(follow, 1500));
+  setTimeout(follow, 3000);
+};
+$("sign-out").onclick = async () => { await post("/api/logout"); signedOut(); };
+$("sign-in").onsubmit = async (e) => {
+  e.preventDefault();
+  const form = e.target, result = await post("/api/login", { password: $("password").value });
+  form.querySelector(".error").textContent = result.error || "";
+  if (!result.error) { form.reset(); openTab("show"); enter(result.csrf); }
+};
+$("change-password").onsubmit = async (e) => {
+  e.preventDefault();
+  const form = e.target, result = await post("/api/password", { password: $("new-password").value });
+  form.querySelector(".error").textContent = result.error || "";
+  if (!result.error) { csrf = result.csrf; form.reset(); toast("Password changed"); }
+};
+let beats = 0;
+setInterval(() => {
+  if (!document.hidden && !csrf && beats++ % 4 === 0) get("/api/me").catch(() => {});
+  // The meter wants quicker news than the rest.
+  if (!document.hidden && csrf && (document.body.dataset.tab !== "system" || beats++ % 3 === 0)) refresh();
+}, POLL);
+openTab("show");
+showKeys("1");
+document.addEventListener("DOMContentLoaded", start);   // the other scripts are there by then

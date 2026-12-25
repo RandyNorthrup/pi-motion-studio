@@ -1,0 +1,162 @@
+"""The part of the API for mappings: zones, layers, setlists, files of the user, and finding zones."""
+
+import time
+from urllib.parse import parse_qs, unquote, urlparse
+
+from ..lightshow import finder, media
+from ..lightshow.mapping import Mistake, Setlist, edited
+
+LARGEST_PHOTO = 30_000_000
+POINT = 2.5             # seconds that the projection marks what somebody touches on the page
+
+
+def report(studio):
+    """Everything that the page needs."""
+    return {**studio.plans.report(), "media": media.files(), "films": media.films_work(), "finder": studio.finder.report()}
+
+
+# -- actions: each takes the studio and what was sent, and raises Mistake with the reason if it cannot be done ---------------
+def _edit(studio, data):
+    """Change parts of the mapping. Everything else stays as somebody else may just have set it."""
+    plans = studio.plans
+    with plans.lock:
+        fresh = edited(plans.mapping, data.get("edits"))
+        why = studio.refusal(fresh)
+        if why:
+            raise Mistake(why)
+        plans.change(fresh, str(data.get("gesture") or "")[:40])
+
+
+def _switch(studio, data):
+    if not isinstance(data.get("on"), bool):
+        raise Mistake("on must be true or false")
+    studio.plans.switch(data["on"])
+
+
+def _undo(studio, data):
+    if not studio.plans.undo(data["action"] == "undo"):
+        raise Mistake("there is nothing left to undo" if data["action"] == "undo" else "there is nothing to do again")
+
+
+def _setlist(studio, data):
+    studio.plans.put_setlist(data.get("name"), Setlist.read(data.get("setlist")), str(data.get("old") or ""))
+
+
+def _wish(studio, data):
+    what = data.get("what")
+    if not studio.plans.on:
+        raise Mistake("turn the mapping on first")
+    if not (what in ("next", "back") or type(what) is int and 0 <= what < 1000):
+        raise Mistake("unknown wish")
+    studio.layer_wishes.append((data.get("layer"), what))
+
+
+def _point(studio, data):
+    corner = data.get("corner")
+    studio.pointing = (str(data.get("zone")), corner if type(corner) is int else None, time.monotonic() + POINT)
+
+
+def _find(studio, data):
+    how, looking = data.get("how"), studio.finder
+    if how == "stop":
+        looking.stop()
+        return
+    if not finder.works():
+        raise Mistake(finder.NO_OPENCV)
+    if studio.live:
+        raise Mistake("the show is live. Switch to Setup first, because the projection has to show patterns")
+    if how == "camera":
+        if data.get("camera") not in {camera["id"] for camera in finder.cameras()}:
+            raise Mistake("this camera is not there any more")
+        good = looking.start(data["camera"])
+    else:
+        try:
+            good = how == "phone" and looking.show_markers()
+        except ValueError as error:
+            raise Mistake(str(error)) from error
+    if not good:
+        raise Mistake("the studio is already looking")
+
+
+def _forget(_studio, data):
+    if not media.delete(str(data.get("key") or "")):
+        raise Mistake("there is no such file")
+
+
+ACTIONS = {
+    "edit": _edit, "switch": _switch, "undo": _undo, "redo": _undo, "setlist": _setlist, "wish": _wish, "point": _point, "find": _find, "forget": _forget,
+    "save": lambda studio, data: studio.plans.save_as(data.get("name")), "load": lambda studio, data: studio.plans.load(data.get("name")),
+    "delete": lambda studio, data: studio.plans.delete(data.get("name")), "delete setlist": lambda studio, data: studio.plans.delete_setlist(data.get("name")),
+}
+QUIET = {"wish", "point"}       # these change nothing that the page would have to read again
+
+
+# -- requests ----------------------------------------------------------------------------------------------------------------
+def get_mapping(handler, _query):
+    handler.json({**report(handler.studio), "cameras": finder.cameras()})
+
+
+def post_mapping(handler, data):
+    action = data.get("action")
+    if action not in ACTIONS:
+        handler.refuse(400, "Unknown action")
+        return
+    try:
+        ACTIONS[action](handler.studio, data)
+    except Mistake as error:
+        said = str(error)
+        handler.refuse(409, said[:1].upper() + said[1:])
+        return
+    handler.json({"ok": True} if action in QUIET else report(handler.studio))
+
+
+def get_found(handler, _query):
+    """The room as the projector sees it."""
+    picture = handler.studio.finder.picture
+    if picture is None:
+        handler.refuse(404, "Nobody has looked yet")
+    else:
+        handler.send(picture, "image/jpeg")
+
+
+def get_media(handler, path):
+    picture = media.thumb(unquote(path))
+    if picture is None:
+        handler.refuse(404, "No such file")
+    else:
+        handler.send(picture, "image/jpeg", cache="max-age=3600")
+
+
+def _length(handler):
+    try:
+        return int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        return 0
+
+
+def post_file(handler):
+    """A picture or a film. It goes straight to the memory card, because it may be larger than the memory."""
+    name = parse_qs(urlparse(handler.path).query).get("name", [""])[0]
+    try:
+        key = media.add(name, handler.rfile, _length(handler))
+    except (OSError, ValueError) as error:
+        handler.close_connection = True     # the rest of the file is still on its way
+        handler.refuse(400, str(error) if isinstance(error, ValueError) else "The file cannot be saved")
+        return
+    handler.json({"key": key, "kind": media.kind_of(key), **report(handler.studio)})
+
+
+def post_photo(handler):
+    """A photo of the markers."""
+    length = _length(handler)
+    if not 0 < length <= LARGEST_PHOTO or handler.studio.finder.state != "photo":
+        handler.close_connection = True
+        handler.refuse(409, "The projection does not show the markers any more. Begin again." if 0 < length <= LARGEST_PHOTO else "The photo is too large")
+        return
+    if not handler.studio.finder.photo(handler.rfile.read(length)):
+        handler.refuse(409, "Begin again")
+        return
+    handler.json(report(handler.studio))
+
+
+UPLOADS = {"/api/file": post_file, "/api/photo": post_photo}

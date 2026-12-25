@@ -1,0 +1,103 @@
+name: Motion Studio Link
+
+# Checks and builds the app for all systems. A release gets the files as downloads.
+on:
+  push:
+    branches: ["main"]
+    paths: ["link/**", ".github/workflows/link.yml"]
+  pull_request:
+    branches: ["main"]
+    paths: ["link/**", ".github/workflows/link.yml"]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: link
+
+jobs:
+  build:
+    # The collection of visuals is a release as well, and needs no app.
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, runner: windows-latest, targets: x86_64-pc-windows-msvc }
+          - { name: macOS, runner: macos-latest, targets: aarch64-apple-darwin x86_64-apple-darwin }
+          - { name: Linux-x86_64, runner: ubuntu-22.04, targets: x86_64-unknown-linux-gnu }
+          - { name: Linux-arm64, runner: ubuntu-22.04-arm, targets: aarch64-unknown-linux-gnu }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          rustup target add ${{ matrix.targets }}
+      - name: Get what MIDI needs
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev
+      - name: Check
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Build
+        run: |
+          for target in ${{ matrix.targets }}; do cargo build --locked --release --target "$target"; done
+          mkdir -p out
+      - name: Pack for Windows
+        if: runner.os == 'Windows'
+        run: cp target/x86_64-pc-windows-msvc/release/motion-studio-link.exe "out/Motion-Studio-Link-Windows.exe"
+      - name: Pack for macOS
+        if: runner.os == 'macOS'
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          app="Motion Studio Link.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          lipo -create -output "$app/Contents/MacOS/motion-studio-link" target/{aarch64,x86_64}-apple-darwin/release/motion-studio-link
+          sed "s/@VERSION@/$version/" packaging/Info.plist >"$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+          cp assets/icon.icns "$app/Contents/Resources/"
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          ditto -c -k --keepParent "$app" out/Motion-Studio-Link-macOS.zip
+      - name: Pack for Linux
+        if: runner.os == 'Linux'
+        run: |
+          folder=motion-studio-link
+          mkdir -p "$folder"
+          cp target/${{ matrix.targets }}/release/motion-studio-link packaging/motion-studio-link.desktop README.md "$folder/"
+          cp assets/icon.png "$folder/motion-studio-link.png"
+          tar -czf "out/Motion-Studio-Link-${{ matrix.name }}.tar.gz" "$folder"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Motion-Studio-Link-${{ matrix.name }}
+          path: link/out/*
+          if-no-files-found: error
+
+  publish:
+    name: Add to the release
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - name: Upload
+        working-directory: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" ./* --clobber

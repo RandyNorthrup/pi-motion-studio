@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Set up the hotspot of the studio with its captive portal, and the service that starts the studio.
 # Safe to run again: it keeps the Wi-Fi password. The wired network stays as it is.
+# If Pi Home looks after the network, its hotspot is left alone.
 # Usage: sudo scripts/setup_pi_ap.sh      (MS_WIFI_SSID, MS_WIFI_PASS and MS_USER are optional)
 set -euo pipefail
 
@@ -17,18 +18,24 @@ fi
 AP_IP="192.168.4.1"
 AP_IF="wlan0"
 
-echo "[1/7] Configuring NetworkManager to leave ${AP_IF} unmanaged for hostapd..."
-mkdir -p /etc/NetworkManager/conf.d
-cat >/etc/NetworkManager/conf.d/99-motion-studio-ap.conf <<EOF
+STUDIO_USER="${MS_USER:-${SUDO_USER:-$(id -un 1000)}}"
+# Pi Home may look after the Wi-Fi and the hotspot already. hostapd would then take the radio away from it.
+MANAGED=""
+if [[ -f /etc/pi-home/network.nft ]]; then MANAGED=1; fi
+
+make_hotspot() {
+  echo "[1/8] Configuring NetworkManager to leave ${AP_IF} unmanaged for hostapd..."
+  mkdir -p /etc/NetworkManager/conf.d
+  cat >/etc/NetworkManager/conf.d/99-motion-studio-ap.conf <<EOF
 [keyfile]
 unmanaged-devices=interface-name:${AP_IF}
 EOF
-systemctl reload NetworkManager 2>/dev/null || true
-# If its own switch is off, NetworkManager blocks the Wi-Fi chip at every start.
-nmcli radio wifi on 2>/dev/null || true
+  systemctl reload NetworkManager 2>/dev/null || true
+  # If its own switch is off, NetworkManager blocks the Wi-Fi chip at every start.
+  nmcli radio wifi on 2>/dev/null || true
 
-echo "[2/7] Configuring static IP ${AP_IP}/24 on ${AP_IF}..."
-cat >/etc/systemd/system/motion-studio-ap-net.service <<EOF
+  echo "[2/8] Configuring static IP ${AP_IP}/24 on ${AP_IF}..."
+  cat >/etc/systemd/system/motion-studio-ap-net.service <<EOF
 [Unit]
 Description=Configure static IP and port 80->8080 captive redirect on ${AP_IF}
 Before=hostapd.service dnsmasq.service
@@ -49,8 +56,8 @@ ExecStart=/bin/sh -c '/usr/sbin/iptables -t nat -C PREROUTING -i ${AP_IF} -p tcp
 WantedBy=multi-user.target
 EOF
 
-echo "[3/7] Writing hostapd config for SSID '${SSID}'..."
-cat >/etc/hostapd/hostapd.conf <<EOF
+  echo "[3/8] Writing hostapd config for SSID '${SSID}'..."
+  cat >/etc/hostapd/hostapd.conf <<EOF
 country_code=US
 interface=${AP_IF}
 driver=nl80211
@@ -65,11 +72,13 @@ wpa=2
 wpa_passphrase=${PASS}
 wpa_key_mgmt=WPA-PSK
 rsn_pairwise=CCMP
+# Phones reach the studio, but not each other.
+ap_isolate=1
 EOF
-chmod 600 /etc/hostapd/hostapd.conf
-# hostapd ends without an error when Wi-Fi is blocked, so it has to be started again in any case.
-mkdir -p /etc/systemd/system/hostapd.service.d
-cat >/etc/systemd/system/hostapd.service.d/motion-studio.conf <<EOF
+  chmod 600 /etc/hostapd/hostapd.conf
+  # hostapd ends without an error when Wi-Fi is blocked, so it has to be started again in any case.
+  mkdir -p /etc/systemd/system/hostapd.service.d
+  cat >/etc/systemd/system/hostapd.service.d/motion-studio.conf <<EOF
 [Unit]
 After=NetworkManager.service motion-studio-ap-net.service
 StartLimitIntervalSec=0
@@ -79,13 +88,16 @@ ExecStartPre=-/usr/sbin/rfkill unblock wifi
 Restart=always
 RestartSec=3
 EOF
-sed -i 's|^#\?DAEMON_CONF=.*|DAEMON_CONF="/etc/hostapd/hostapd.conf"|' /etc/default/hostapd 2>/dev/null || true
+  sed -i 's|^#\?DAEMON_CONF=.*|DAEMON_CONF="/etc/hostapd/hostapd.conf"|' /etc/default/hostapd 2>/dev/null || true
 
-echo "[4/7] Writing dnsmasq DHCP + Captive Portal DNS hijack on ${AP_IF} ONLY..."
-cat >/etc/dnsmasq.d/motion-studio-captive.conf <<EOF
+  echo "[4/8] Writing dnsmasq DHCP + Captive Portal DNS hijack on ${AP_IF} ONLY..."
+  cat >/etc/dnsmasq.d/motion-studio-captive.conf <<EOF
 interface=${AP_IF}
+# Without this line the Raspberry Pi would ask here as well, and never find the internet.
+except-interface=lo
 bind-interfaces
-dhcp-range=192.168.4.20,192.168.4.120,255.255.255.0,12h
+# Short leases: the addresses of visitors who have left are soon free for the next ones.
+dhcp-range=192.168.4.10,192.168.4.250,255.255.255.0,2h
 dhcp-option=3,${AP_IP}
 dhcp-option=6,${AP_IP}
 # Captive Portal RFC 8910 DHCP option 114 (modern iOS/Android instant portal launch!)
@@ -94,22 +106,27 @@ dhcp-option=114,http://${AP_IP}/
 address=/#/${AP_IP}
 EOF
 
-echo "[5/7] Saving Wi-Fi metadata for on-screen QR & Admin UI..."
-mkdir -p /etc/motion_studio
-cat >"$WIFI_JSON" <<EOF
+  echo "[5/8] Saving Wi-Fi metadata for on-screen QR & Admin UI..."
+  mkdir -p /etc/motion_studio
+  cat >"$WIFI_JSON" <<EOF
 {
   "ssid": "${SSID}",
   "password": "${PASS}",
   "portal_url": "http://${AP_IP}",
-  "eth_url": "http://192.168.88.2:8080",
   "ap_enabled": true
 }
 EOF
-STUDIO_USER="${MS_USER:-${SUDO_USER:-$(id -un 1000)}}"
-chown "root:$(id -gn "$STUDIO_USER")" "$WIFI_JSON"
-chmod 640 "$WIFI_JSON"
+  chown "root:$(id -gn "$STUDIO_USER")" "$WIFI_JSON"
+  chmod 640 "$WIFI_JSON"
+}
 
-echo "[6/7] Firmware settings..."
+if [[ -n "$MANAGED" ]]; then
+  echo "[1-5/8] Pi Home looks after the hotspot, so it stays as it is."
+else
+  make_hotspot
+fi
+
+echo "[6/8] Firmware settings..."
 BOOT=/boot/firmware/config.txt
 firmware() {
   if [[ -f "$BOOT" ]] && ! grep -q "^${1%%=*}=" "$BOOT"; then
@@ -124,17 +141,45 @@ if grep -qa "Raspberry Pi 3 Model [AB] Plus" /proc/device-tree/model; then
   firmware temp_soft_limit=70
 fi
 
-echo "[7/7] Installing and starting the services..."
+echo "[7/8] Bluetooth for the music of phones..."
+if command -v bluealsa-aplay >/dev/null; then
+  /usr/sbin/rfkill unblock bluetooth || true
+  # A phone should see a loudspeaker. One that has been here before may come back, but only while the studio lets new ones in.
+  MAIN=/etc/bluetooth/main.conf
+  if [[ -f "$MAIN" ]]; then
+    [[ -f "$MAIN.before-motion-studio" ]] || cp "$MAIN" "$MAIN.before-motion-studio"
+    for line in "Class = 0x200414" "JustWorksRepairing = confirm"; do
+      sed -i "/^${line%% *}[ =]/d" "$MAIN"
+      sed -i "0,/^\[General\]/s//[General]\n${line}/" "$MAIN"
+    done
+  fi
+  # The studio itself sends the music on to the speaker, because the show needs it as well.
+  systemctl disable --now bluealsa-aplay 2>/dev/null || true
+  systemctl enable bluetooth bluealsa
+  systemctl restart bluetooth bluealsa || true
+else
+  echo "  skipped: bluez-alsa-utils is not installed"
+fi
+
+echo "[8/8] Installing and starting the services..."
 # Run the studio from the folder of this script, or else from the home folder.
 FOLDER="$(dirname "$HERE")"
 [[ -f "$FOLDER/motion_studio/app.py" ]] || FOLDER="$(getent passwd "$STUDIO_USER" | cut -d: -f6)"
 sed "s|@USER@|${STUDIO_USER}|g; s|@FOLDER@|${FOLDER}|g" "$HERE/motion-studio.service" >/etc/systemd/system/motion-studio.service
 systemctl daemon-reload
-systemctl unmask hostapd 2>/dev/null || true
-systemctl enable motion-studio-ap-net hostapd dnsmasq motion-studio
-systemctl restart motion-studio-ap-net
-systemctl restart hostapd
-systemctl restart dnsmasq
-systemctl restart motion-studio
+if [[ -z "$MANAGED" ]]; then
+  systemctl unmask hostapd 2>/dev/null || true
+  systemctl enable motion-studio-ap-net hostapd dnsmasq
+  systemctl restart motion-studio-ap-net
+  systemctl restart hostapd
+  systemctl restart dnsmasq
+fi
+if systemctl is-enabled --quiet pi-home 2>/dev/null; then
+  systemctl disable motion-studio 2>/dev/null || true
+  systemctl restart pi-home  # a home screen starts the studio when somebody chooses it
+else
+  systemctl enable motion-studio
+  systemctl restart motion-studio
+fi
 
-echo "AP_READY SSID=${SSID} IP=${AP_IP}"
+if [[ -z "$MANAGED" ]]; then echo "AP_READY SSID=${SSID} IP=${AP_IP}"; fi
