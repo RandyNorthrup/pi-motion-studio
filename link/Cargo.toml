@@ -9,7 +9,7 @@ repository = "https://github.com/RandyNorthrup/pi-motion-studio"
 publish = false
 
 [dependencies]
-dirs = "6"
+dirs = "7"
 eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
