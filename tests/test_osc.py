@@ -9,7 +9,7 @@ import pytest
 
 from motion_studio.lightshow import osc
 from motion_studio.lightshow.osc import Osc, bundles, message, pattern, unpack
-from standin import table
+from standin import Parameter, table
 
 
 # -- messages ------------------------------------------------------------------------------
@@ -21,6 +21,14 @@ def test_examples_of_the_specification():
     (address, values), = unpack(second)
     assert address == "/foo" and values[:3] == [1000, -1, "hello"]
     assert values[3:] == pytest.approx([1.234, 5.678])
+
+
+def test_a_whole_number_in_a_fader_is_told_like_any_other():
+    """An opacity from a saved mapping may be the whole number 1, and the faders said "1" instead of "100%"."""
+    fader = Parameter("/zone/1/opacity", "float", "Zone", lambda: 1, print)
+    assert osc.spoken(fader, 1) == "100%" and osc.spoken(fader, 0.25) == "25%"
+    assert osc.spoken(Parameter("/show/seconds", "int", "Change every", lambda: 30, print, 5, 600, unit=" s"), 30) == "30 s"
+    assert osc.spoken(Parameter("/layer/1/blend", "choice", "Blend", lambda: "add", print, choices=("normal", "add")), "add") == "Add"
 
 
 def test_all_types_come_back():
@@ -116,7 +124,7 @@ class Stage:
     def __init__(self, mode="open", paired=()):
         self.registry, self.values = table()
         self.news, self.now = {"/sync/bpm": "–"}, 100.0
-        self.server = Osc(None, self.registry, Announcer(), mode=mode, paired=paired, news=lambda: dict(self.news))
+        self.server = Osc(None, self.registry, Announcer(), mode=mode, paired=paired, news=[(lambda: dict(self.news), 0.0)])
         self.server._socket = self.socket = Socket()
 
     def send(self, *parts, sender="10.0.0.5", port=5000):
@@ -199,6 +207,56 @@ def test_strangers_have_to_be_let_in():
     assert stage.server.status()["asking"] == [] and stage.server.status()["devices"] == ["10.0.0.5"]
 
 
+def test_a_layout_learns_that_somebody_has_to_let_it_in():
+    stage = Stage(mode="paired")
+    for _ in range(5):
+        stage.send(message("/hello", 1))
+        stage.send(message("/show/next", 1.0), message("/show/live"))
+    assert [(place, unpack(packet)) for packet, place in stage.socket.sent if place[1] == 9000] == [(("10.0.0.5", 9000), [(osc.ASK, [1])])]
+    assert max(len(packet) for packet, _ in stage.socket.sent) <= 24, "nobody can use the studio to send much to somebody else"
+    stage.socket.sent.clear()
+    stage.wait(1.1)
+    stage.send(message("/hello", 1), sender="10.0.0.6")
+    stage.send(message("/hello", 1))
+    assert {place[0] for _, place in stage.socket.sent} == {"10.0.0.5", "10.0.0.6"}
+    # The one that is let in learns everything with its next hello.
+    stage.server.paired = {"10.0.0.5"}
+    stage.socket.sent.clear()
+    stage.send(message("/hello", 1))
+    stage.wait(0.5)
+    told = stage.socket.take(("10.0.0.5", 9000))
+    assert told["/show/brightness"] == 1.0 and told[osc.ALIVE] == 1 and osc.ASK not in told
+
+
+def test_a_layout_can_tell_whether_the_studio_is_there():
+    stage = Stage()
+    stage.settle()
+    alive = 0
+    for _ in range(100):
+        stage.wait(0.1)
+        alive += osc.ALIVE in stage.socket.take(("10.0.0.5", 9000))
+    assert alive in (9, 10), "a sign of life each second, also if nothing changes"
+    stage.send(message("/hello", 0))
+    stage.wait(0.05)
+    told = stage.socket.take(("10.0.0.5", 9000))
+    assert told[osc.ALIVE] == 1 and len(told) < 20, "a layout that knows everything gets no more than an answer"
+    stage.send(message("/hello", 1))
+    stage.wait(0.5)
+    assert len(stage.socket.take(("10.0.0.5", 9000))) > 50
+
+
+def test_news_come_as_often_as_they_change():
+    calls = []
+    server = Osc(None, table()[0], Announcer(), mode="open", news=[(lambda: calls.append("quick") or {}, 0.1), (lambda: calls.append("slow") or {}, 1.0)])
+    server._socket = Socket()
+    server.tick(0.0)
+    assert not calls, "nobody listens"
+    server.read(message("/hello"), "10.0.0.5", 5000, 0.0)
+    for step in range(100):
+        server.tick(step * 0.05)
+    assert 45 <= calls.count("quick") <= 51 and calls.count("slow") == 5
+
+
 def test_many_strangers_do_not_fill_the_list():
     stage = Stage(mode="paired")
     for number in range(200):
@@ -252,6 +310,24 @@ def test_lost_messages_come_again():
         stage.wait(0.05)
         told |= stage.socket.take(("10.0.0.5", 5000))
     assert told["/show/brightness"] == 1.0 and told["/layer/1/opacity/label"] == "Layer 1"
+    assert told["/sync/bpm"] == "–"             # the names of favorites, zones and scenes come this way as well
+
+
+def test_much_news_is_spread_because_a_phone_cannot_take_it_all_at_once():
+    stage = Stage()
+    stage.news |= {f"/favorite/{number}/name": "A name of a usual length" for number in range(2000)}
+    stage.send(message("/hello", 1))
+    told, most = {}, 0
+    for step in range(60):
+        if step == 3:
+            stage.values["/show/live"] = True
+        stage.wait(0.05)
+        most = max(most, sum(len(packet) for packet, place in stage.socket.sent if place[1] == 9000))
+        now = stage.socket.take(("10.0.0.5", 9000))
+        told |= now
+        if step == 5:
+            assert told["/show/live"] == 1.0 and len(told) < 1500, "what somebody has just changed does not wait in the line"
+    assert most <= 9000 and told.keys() >= stage.news.keys()
 
 
 def test_questions_get_answers():

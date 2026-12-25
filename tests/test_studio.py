@@ -2,10 +2,12 @@
 
 import json
 import math
+from pathlib import Path
 
 import pytest
 
-from motion_studio import app, config
+from motion_studio import app, auth, config
+from motion_studio.lightshow import library, native
 from motion_studio.studio import MOST_COMPUTERS, SETTINGS, Studio
 
 
@@ -25,14 +27,14 @@ def test_nonsense_is_refused_and_changes_nothing(studio, name, value):
 
 
 def test_settings_survive_a_restart(studio):
-    studio.apply({"show_seconds": 45, "live": True, "blackout": True})
+    studio.apply({"show_seconds": 45, "live": True, "blackout": True, "fade": True, "show_change": "cut"})
     studio.remember_visual("abc")
     studio.save()
     studio.choose_input("plughw:CARD=C920,DEV=0")
     studio.choose_speaker("off")
     after = Studio()
     assert (after.show_seconds, after.live, after.show_key, after.input, after.speaker) == (45, True, "abc", "plughw:CARD=C920,DEV=0", "off")
-    assert not after.blackout, "nobody wants to look for the picture after a restart"
+    assert after.show_change == "cut" and not after.blackout and not after.fade, "nobody wants to look for the picture after a restart"
     assert after.identity == studio.identity and len(after.identity) == 16
 
 
@@ -77,3 +79,11 @@ def test_time_steps_are_even_and_add_up():
     assert max(steps) - min(steps) < 0.002
     assert sum(steps) == pytest.approx(sum(passed), abs=0.01)
     assert pace.step(3.0) <= 0.05
+
+
+def test_uninstalling_takes_nothing_that_motion_games_needs():
+    manifest = json.loads((Path(app.__file__).parents[1] / "pi-home.json").read_text(encoding="utf-8"))
+    own = {Path.home() / path for path in manifest["data"]}
+    assert {auth.AUTH_FILE, library.PATH.parent, native.CACHE} < own
+    assert auth.LOCAL_WIFI_META_FILE not in own, "the hotspot belongs to both"
+    assert all("motion_studio" in path for path in manifest["data"]), "Pi Home refuses names of others"

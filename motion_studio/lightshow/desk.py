@@ -168,9 +168,11 @@ class Desk:
                 studio.set_toast(f"Beat {studio.sync_offset:+} ms")
         elif what == "card":
             studio.show_qr_overlay = not studio.show_qr_overlay
-        elif what in ("like", "hide") and lights.picture is not None:
-            if what == "like":
-                liked = not self._liked()
+        elif what in ("like", "liked", "not liked", "hide") and lights.picture is not None:
+            if what != "hide":
+                liked = not self._liked() if what == "like" else what == "liked"
+                if liked == self._liked():      # to like it again would move it to the end of the favorites
+                    return
                 self._judge(lights.picture.id, liked=liked)
                 studio.set_toast("Added to favorites" if liked else "Removed from favorites", "good" if liked else "info")
             else:

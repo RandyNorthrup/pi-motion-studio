@@ -46,7 +46,7 @@ def _wish(studio, data):
     what = data.get("what")
     if not studio.plans.on:
         raise Mistake("turn the mapping on first")
-    if not (what in ("next", "back") or type(what) is int and 0 <= what < 1000):
+    if not (what in ("next", "back", "pause", "go on") or type(what) is int and 0 <= what < 1000):
         raise Mistake("unknown wish")
     studio.layer_wishes.append((data.get("layer"), what))
 

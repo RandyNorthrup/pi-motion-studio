@@ -445,6 +445,10 @@ function repeat(button, action) {
 }
 
 /* ---------- layers ---------- */
+/* Stops the time of a setlist, or lets it go on. */
+const pause = (id, where) => press("Pause", () => act("wish", { layer: id, what: live.layers?.[id]?.paused ? "go on" : "pause" }),
+  { key: `pause ${id} ${where}`, "aria-pressed": String(Boolean(live.layers?.[id]?.paused)) });
+
 function layerCard(each, at, count) {
   const set = (value, gesture) => setLayer(each.id, value, gesture), { content } = each, open = openLayer === each.id;
   const moving = ["show", "setlist"].includes(content.kind);
@@ -459,6 +463,7 @@ function layerCard(each, at, count) {
     fader("Opacity", each.opacity, (opacity, gesture) => set({ opacity }, gesture), `opacity ${each.id}`),
     el("div", { className: "line" },
       moving && press("Back", () => act("wish", { layer: each.id, what: "back" }), { key: `back ${each.id}` }),
+      content.kind === "setlist" && pause(each.id, "card"),
       moving && press("Next", () => act("wish", { layer: each.id, what: "next" }), { key: `next ${each.id}` }),
       press(open ? "Less" : "More", () => { openLayer = open ? "" : each.id; drawMapping(); }, { key: `more ${each.id}`, "aria-expanded": String(open) })),
     open && el("div", { className: "stack" },
@@ -702,6 +707,7 @@ function drawLive() {
     if (cost) cost.textContent = report.size ? `Now ${report.size.join(" × ")} points, ${Math.max(report.cpu, report.gpu).toFixed(1)} ms for each picture${["", ", every second frame", ", every third frame"][report.turns - 1]}.` : "Pictures and colors cost almost nothing.";
     showPlace(card.querySelector("[data-strip]"), report);
   }
+  for (const button of all("[data-key^='pause ']")) button.setAttribute("aria-pressed", String(Boolean(live.layers?.[button.dataset.key.split(" ")[1]]?.paused)));
 }
 
 /* The state of the studio, several times a second. */

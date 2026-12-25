@@ -40,7 +40,8 @@ class Sync:
             make = type(next(iter(registry)))
             for parts in self._parameters():
                 registry.add(make(*parts))
-            self.osc = Osc(self.loop, registry, self.announcer, paired=studio.osc_paired, news=self._news)
+            board = studio.board
+            self.osc = Osc(self.loop, registry, self.announcer, paired=studio.osc_paired, news=[(self._news, 0.0), (board.quick, 0.1), (board.slow, 1.0)])
         if network:
             self.loop.members += [
                 self.announcer, Os2l(self.clock, self.loop, self.announcer), ProDj(self.clock, self.loop), AbletonLink(self.clock, self.loop),
@@ -96,7 +97,7 @@ class Sync:
 
     # -- for OSC ----------------------------------------------------------------------------
     def _parameters(self):
-        """What there is to move: (path, kind, label, get, set, low, high, choices)."""
+        """What there is to move: (path, kind, label, get, set, low, high, choices, unit)."""
         studio, clock = self.studio, self.clock
 
         def press(path, label, act):
@@ -108,12 +109,12 @@ class Sync:
         yield press("/sync/later", "Later", lambda: self.nudge(-STEP))
         yield press("/sync/half", "Half", lambda: self.double(0.5))
         yield press("/sync/double", "Double", lambda: self.double(2))
-        yield "/sync/offset", "int", "Offset", lambda: studio.sync_offset, lambda value: studio.apply({"sync_offset": value}), -500, 500
-        yield "/sync/tempo", "float", "Tempo", lambda: clock.tempo and round(clock.tempo, 1), self.hold, 40.0, 240.0
+        yield "/sync/offset", "int", "Offset", lambda: studio.sync_offset, lambda value: studio.apply({"sync_offset": value}), -500, 500, (), " ms"
+        yield "/sync/tempo", "float", "Tempo", lambda: clock.tempo and round(clock.tempo, 1), self.hold, 40.0, 240.0, (), " BPM"
         yield "/sync/source", "choice", "Beat from", lambda: studio.sync_source, lambda value: studio.apply({"sync_source": value}), 0, 1, ("auto", *KINDS)
 
     def _news(self):
-        """What there is to see: {address: value}."""
+        """What there is to see of the beat: {address: value}."""
         clock, track = self.clock, self.clock.track
         beat, part = divmod(clock.bar_position, 1)
         known = clock.tempo is not None
@@ -121,7 +122,6 @@ class Sync:
         return {
             **lights, "/sync/beat": int(beat) + 1 if known else 0, "/sync/bpm": f"{clock.tempo:.1f}" if known else "–",
             "/sync/now": KINDS[clock.source].title if clock.source else "No beat", "/sync/track": " – ".join(filter(None, reversed(track))) if track else "",
-            "/show/visual": self.studio.show.get("name", ""),
         }
 
     def status(self):

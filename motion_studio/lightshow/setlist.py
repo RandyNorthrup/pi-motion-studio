@@ -48,11 +48,29 @@ class Runner:
         self._entry_begun = self._step_begun = None  # when, as seconds and as beats
         self._due = False                       # somebody wants to go on now
         self._wanted = Step(0) if setlist.entries else None
+        self._paused, self._lost = None, 0.0    # the beat at which somebody has stopped the time, and the beats that have been left out
 
     # -- time ---------------------------------------------------------------------------
     @property
     def now(self):
-        return {"seconds": self.time, "bars": self.clock.place}
+        return {"seconds": self.time, "bars": (self.clock.place if self._paused is None else self._paused) - self._lost}
+
+    @property
+    def paused(self):
+        return self._paused is not None
+
+    def pause(self, on):
+        """Stop the time of the setlist, or let it go on. The music does not stop, so only whole bars are left out: changes stay on the first beat."""
+        if on and self._paused is None:
+            self._paused = self.clock.place
+        elif not on and self._paused is not None:
+            bar = self.clock.bar_beats
+            self._lost += round((self.clock.place - self._paused) / bar) * bar
+            self._paused = None
+
+    def pass_by(self, dt):
+        if self._paused is None:
+            self.time += dt
 
     def _long(self, much, unit):
         """A length in seconds or beats."""
@@ -229,7 +247,7 @@ class SetPlayer(Player):
     def step(self, dt, _now=None):
         """Everything of a frame but the picture. Returns False while there is no visual yet."""
         runner = self.runner
-        runner.time += dt
+        runner.pass_by(dt)
         wanted = runner.wanted
         if wanted != self._loaded and self._loaded is not None:  # somebody has changed the plan
             self._loaded = self._coming = self._getting_ready = None
@@ -250,5 +268,5 @@ class SetPlayer(Player):
         return {
             "visual": self.picture.name if self.picture else "", "id": self.picture.id if self.picture else None,
             "entry": runner.entry.id if runner.entry else "", "left": None if left is None or runner.step is None else round(left, 1),
-            "passed": None if runner.passed() is None else round(runner.passed(), 3), "problem": self.problem,
+            "passed": None if runner.passed() is None else round(runner.passed(), 3), "paused": runner.paused, "problem": self.problem,
         }

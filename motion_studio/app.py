@@ -33,7 +33,7 @@ from motion_studio.web.server import start_studio_server
 
 log = logging.getLogger(__name__)
 
-FADE = 0.4              # seconds to black and back
+FADE, SLOW_FADE = 0.4, 5.0  # seconds to black and back, for a blackout and for a fade
 
 
 class Pace:
@@ -75,7 +75,7 @@ class Show:
 
     def __init__(self, studio, gfx, ears):
         self.studio, self.gfx, self.ears = studio, gfx, ears
-        self.connect, self.messages, self.dark = ConnectCard(gfx), Messages(gfx), 0.0
+        self.connect, self.messages, self.dark, self.faded = ConnectCard(gfx), Messages(gfx), 0.0, 0.0
         self.lights = self.stage = self.desk = None
         self._begin()
 
@@ -114,12 +114,14 @@ class Show:
         if studio.brightness < 100:
             gfx.screen((0, 0, 0), 1 - studio.brightness / 100)
         self.dark = min(1.0, max(0.0, self.dark + (dt if studio.blackout else -dt) / FADE))
-        if self.dark:
-            gfx.screen((0, 0, 0), self.dark)
+        self.faded = min(1.0, max(0.0, self.faded + (dt if studio.fade else -dt) / SLOW_FADE))
+        light = (1 - self.dark) * (1 - self.faded)
+        if light < 1:
+            gfx.screen((0, 0, 0), 1 - light)
         self.desk.draw(dt)
         if studio.show_qr_overlay:
             self.connect.draw(studio.first_password)
-        if not studio.live and not studio.blackout:
+        if not studio.live and not studio.blackout and not studio.fade:
             self.messages.draw(now, studio.toast, "" if lights.now else studio.problem)
 
 

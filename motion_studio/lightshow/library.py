@@ -195,6 +195,12 @@ class Library:
         return [{"id": i, "key": own, "name": name, "liked": bool(liked), "hidden": bool(hidden), "strobe": flashes > STROBE}
                 for i, own, name, liked, hidden, flashes in rows], count
 
+    def favorites(self, most):
+        """The first liked pictures, in the order in which somebody has chosen them, so that a new one moves none: [(number, key, name, whether it strobes)]."""
+        query = f"SELECT id, key, name, flashes FROM mine.opinions CROSS JOIN pictures USING (key) WHERE {_POOL['liked']} ORDER BY opinions.rowid LIMIT ?"  # noqa: S608  # nosec B608
+        with self._lock, closing(self._base.execute(query, (most,))) as rows:
+            return [(number, key, name, flashes > STROBE) for number, key, name, flashes in rows]
+
     def opinion(self, number):
         """Whether a picture is liked, and whether it is hidden. None if there is no such picture."""
         rows = self._rows(f"{_LIKED}, {_HIDDEN}", "id = ?", (number,))

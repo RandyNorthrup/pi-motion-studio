@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pi-motion-studio"
-version = "4.0.0"
+version = "4.1.0"
 description = "Visuals for projectors that react to music, on a Raspberry Pi: MilkDrop presets, audio from a cable, a phone or a computer, and controls for phone, game controller, keyboard and mouse"
 readme = "README.md"
 license = { text = "MIT" }

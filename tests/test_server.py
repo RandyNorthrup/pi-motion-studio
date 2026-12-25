@@ -340,8 +340,10 @@ def test_working_on_a_mapping(artist, studio, files):
     act(artist, "edit", edits=[{"part": "zones", "do": "delete", "id": "z1"}])
     assert studio.plans.on and act(artist, "load", name="Club")["mapping"]["zones"] and act(artist, "delete", name="Club")["saved"] == []
     act(artist, "wish", layer="l1", what="next")
+    act(artist, "wish", layer="l1", what="pause")
+    act(artist, "wish", layer="l1", what="go on")
     act(artist, "point", zone="z1", corner=2)
-    assert list(studio.layer_wishes) == [("l1", "next")] and studio.pointing[:2] == ("z1", 2)
+    assert list(studio.layer_wishes) == [("l1", "next"), ("l1", "pause"), ("l1", "go on")] and studio.pointing[:2] == ("z1", 2)
     status = artist.get("/api/status").json["mapping"]
     assert status["on"] and status["revision"] == studio.plans.revision
 
@@ -468,11 +470,12 @@ def test_a_device_is_let_in_and_sent_away(synced, artist):
     assert artist.post("/api/sync", {"action": "pair", "id": "10.0.0.5", "on": False}).code == 200 and not synced.osc_paired
 
 
-def test_the_layout_for_touchosc_is_a_download(synced, artist):
-    sizes = {}
+def test_the_layout_for_touchosc_is_a_download(studio, artist):
+    studio.sync, sizes = Sync(studio, network=False), {}
     for size in ("tablet", "phone"):
         answer = artist.get(f"/api/touchosc?for={size}")
         assert answer.code == 200 and f"Motion-Studio-{size}.tosc" in answer.headers["Content-Disposition"]
         sizes[size] = zlib.decompress(answer.content)
         assert sizes[size].startswith(b"<?xml")
     assert sizes["tablet"] != sizes["phone"] and artist.get("/api/touchosc?for=watch").code == 404
+    studio.sync.close()

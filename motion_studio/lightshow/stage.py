@@ -231,7 +231,7 @@ class Stage:
         return {layer.id: self._stream(layer, setlists) for layer in busy(mapping)}
 
     def _wishes(self):
-        """What somebody wants from a layer: next, back, or the number of an entry."""
+        """What somebody wants from a layer: next, back, pause, go on, or the number of an entry."""
         while self.studio.layer_wishes:
             number, what = self.studio.layer_wishes.popleft()
             stream = self.streams.get(number)
@@ -242,6 +242,8 @@ class Stage:
                     self.studio.show_wish = what
             elif what in ("next", "back"):
                 stream.player.runner.go(1 if what == "next" else -1)
+            elif what in ("pause", "go on"):
+                stream.player.runner.pause(what == "pause")
             elif isinstance(what, int):
                 stream.player.runner.jump(what)
 
@@ -451,8 +453,11 @@ class Stage:
         if now - self._told < 0.25:
             return
         self._told = now
+        # A layer that is off keeps its stream. Once it is to show something else, that one tells the wrong thing.
+        contents = {layer.id: (layer.content.kind, layer.content.key, layer.content.color) for layer in self.studio.plans.mapping.layers}
         self.studio.stage_report = {
-            "load": round(self.load, 2), "crowded": self.crowded, "layers": {number: stream.report() for number, stream in self.streams.items()},
+            "load": round(self.load, 2), "crowded": self.crowded,
+            "layers": {number: stream.report() for number, stream in self.streams.items() if self._of[number][:3] == contents.get(number)},
             "tempo": self.clock.tempo, "beat": round(self.clock.place % self.clock.bar_beats, 2),
         }
 

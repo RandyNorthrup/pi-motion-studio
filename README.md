@@ -18,9 +18,9 @@ The interactive games that were part of version 3 have a home of their own: [Mot
 | **Loop** | The visuals follow each other in the order of the library, each for 5 seconds to 10 minutes. |
 | **Shuffle** | The same in random order. Every visual comes once before any comes twice. |
 
-Loop and Shuffle take all visuals, only the best, or only your favorites. Every visual grows out of the picture of the one before, so nothing jumps. Visuals with strobing light are left out unless you allow them, because flashes can cause seizures.
+Loop and Shuffle take all visuals, only the best, or only your favorites. Every visual grows out of the picture of the one before, so nothing jumps. Or choose another transition: a fade, a cut, or through black. Visuals with strobing light are left out unless you allow them, because flashes can cause seizures.
 
-**Live** keeps the projection clean: no notes and no pointer, and menus only open after their button has been held for a second. **Blackout** fades to black and back, while the show goes on behind it.
+**Live** keeps the projection clean: no notes and no pointer, and menus only open after their button has been held for a second. **Blackout** fades to black and back, while the show goes on behind it. **Fade out** does the same slowly, for the end of a set.
 
 ![The controls on a phone](docs/screenshots/controls.jpg)
 
@@ -90,9 +90,20 @@ The studio hears the tempo in the music and changes visuals on the first beat of
 
 It takes the best of them by itself. The panel **Beat** shows the tempo and where it comes from.
 
-**TouchOSC** and other programs with OSC can move everything in the show. Switch that on under **System** and download the layout for your tablet or phone there.
+[docs/SYNC.md](docs/SYNC.md) explains each of them, and which gear has been tested. Players, controllers and MIDI devices have not been yet, so please tell how it went.
 
-[docs/SYNC.md](docs/SYNC.md) explains each of them, the addresses for OSC, and which gear has been tested. Players, controllers, MIDI devices and the TouchOSC app have not been yet, so please tell how it went.
+## TouchOSC
+
+![The TouchOSC layout on a tablet](docs/screenshots/touchosc-tablet.jpg)
+
+A finished control surface for the app [TouchOSC](https://hexler.net/touchosc), with everything for the show: visuals, favorites, layers, zones, setlists, scenes, beat, fade and blackout. It shows what the studio really does, on as many devices as you like.
+
+1. Open the layout in TouchOSC: [for a tablet](docs/touchosc/Motion-Studio-tablet.tosc) or [for a phone](docs/touchosc/Motion-Studio-phone.tosc).
+2. In the controls of the studio, open **System**, **TouchOSC and other OSC**, and choose **Chosen devices**.
+3. In TouchOSC, open **Connections**, **OSC**, and switch on connection 1 with **UDP**. Tap **Browse**, choose the studio, set **Receive Port** to 9000, and press play.
+4. Tap **Let in** in the controls.
+
+[More about the layouts](docs/SYNC.md#touchosc-and-other-osc), and the addresses for other programs with OSC.
 
 ## Controller, keyboard and mouse
 
@@ -148,6 +159,10 @@ The PC plays every preset for ten seconds, takes its picture, and grades it, whi
 - Something that gives it music, see [Audio inputs](#audio-inputs).
 
 ## Installation
+
+The easy way is the [Pi Store](https://github.com/RandyNorthrup/pi-store), which is a part of [Pi Home](https://github.com/RandyNorthrup/pi-home), a home screen for the Raspberry Pi. [Install Pi Home](https://github.com/RandyNorthrup/pi-home#installation), open the orange bag on the display, pick **Motion Studio** and choose **Get**. Updates come the same way.
+
+Without Pi Home:
 
 ```bash
 sudo apt-get update
