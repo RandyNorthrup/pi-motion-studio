@@ -639,6 +639,15 @@ def test_a_smaller_picture_does_not_help_the_processor(studio):
     assert stage.load <= 0.97 and streams[0].turns == 2 and streams[1].turns == 1, "nor another core"
 
 
+def test_with_too_much_to_do_one_layer_moves_in_each_frame(studio):
+    streams = [Fake(3, 100, level=4), Fake(3, 120, level=4), Fake(3, 100, level=4)]
+    stage = balance(studio, streams)
+    assert [stream.turns for stream in streams] == [3, 3, 3] and sorted(stream.phase for stream in streams) == [0, 1, 2] and stage.load <= 0.97
+    streams = [Fake(3, 130, level=4), Fake(3, 130, level=4)]
+    stage = balance(studio, streams)
+    assert [stream.turns for stream in streams] == [2, 2] and stage.crowded, "with two layers a third frame would be empty"
+
+
 def test_layers_grow_when_there_is_room(studio):
     stream = Fake(2, 9, level=4)
     assert balance(studio, [stream]).load < 0.9 and stream.level == 0
@@ -664,14 +673,14 @@ def test_a_slow_display_is_no_load(studio):
 
 
 def test_one_layer_too_many_is_refused_with_a_reason(studio):
-    streams = [Fake(8, 8, level=4), Fake(9, 8, level=4), Fake(9, 8, level=4)]
+    streams = [Fake(13, 8, level=4), Fake(13, 8, level=4), Fake(13, 8, level=4)]
     stage = balance(studio, streams)
     mapping = Mapping(tuple(Layer(f"l{i}", content=Content("visual", "k")) for i in range(3)), (Zone("z", layers=("l0", "l1", "l2")),))
     studio.plans.change(mapping)
     studio.plans.switch(True)
     more = Mapping((*mapping.layers, Layer("new", content=Content("visual", "k"))), (Zone("z", layers=("l0", "l1", "l2", "new")),))
     assert stage.refusal(more) == "", "nobody has measured anything yet, so nobody can know"
-    stage.measured.typical.append((9, 6, 0))
+    stage.measured.typical.append((13, 6, 0))
     assert "one layer too many" in stage.refusal(more) and " 78 %" in stage.refusal(more)
     assert stage.refusal(mapping) == "" and stage.refusal(more.with_layer("new", content=Content("color"))) == ""
     assert stage.refusal(more.with_layer("new", on=False)) == ""

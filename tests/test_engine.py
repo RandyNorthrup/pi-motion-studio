@@ -142,6 +142,32 @@ def test_text_is_as_wide_as_announced_and_centered(gfx):
         assert (yy.max() + yy.min()) / 2 == pytest.approx(360, abs=size * 0.25), text
 
 
+def test_a_menu_is_painted_once_and_then_repeated(gfx, quarters):
+    painted = []
+
+    def paint():
+        painted.append(1)
+        gfx.plate(300, 300, 200, 80, (200, 40, 40), 0.8)
+        gfx.text("Zones", 300, 300, 40)
+        gfx.picture(quarters, 700, 300, 128, 128)
+
+    def frame(key, first=0):
+        gfx.ren.clear()
+        for x in range(first):              # what comes before may differ
+            gfx.rect(x * 10, 600, 5, 5, (0, 0, 255))
+        gfx.keep("menu", key, paint)
+        gfx.rect(0, 0, 50, 50, (0, 255, 0))
+        return gfx.ren.screenshot().astype(int)
+
+    first, again = frame("a"), frame("a")
+    assert len(painted) == 1 and first.max() > 200
+    np.testing.assert_array_equal(first, again)
+    np.testing.assert_array_equal(first[:590], frame("a", 7)[:590])
+    assert len(painted) == 1
+    frame("b")
+    assert len(painted) == 2
+
+
 def test_text_can_be_limited_and_aligned(gfx):
     def extent(**options):
         gfx.ren.clear()

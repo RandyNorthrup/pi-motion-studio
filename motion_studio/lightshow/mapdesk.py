@@ -500,6 +500,16 @@ class MapDesk:
         self.gfx.draw(self.gfx.disc, x, y, size, color=color, alpha=alpha)
 
     def draw(self, alpha):
+        offered = (tuple(self.offers), frozenset(self.taken), self.offer) if self.page == 3 else None
+        self.gfx.keep("zones", (alpha, self.mapping, self.zone, self.corner, offered), lambda: self._draw_zones(alpha))
+        self._dodge()
+        report, pads = self.studio.stage_report, self.desk.inputs
+        load = f"Load {report['load'] * 100:.0f} %" if report else ""
+        buttons = [(button.caption, button.value()) for button in self.buttons]
+        shown = alpha, self.top, self.page, self.focus, load, bool(report and report["crowded"]), bool(pads.pads), pads.playstation, buttons
+        self.gfx.keep("strip", shown, lambda: self._draw_strip(*shown))
+
+    def _draw_zones(self, alpha):
         chosen = self.zone
         if self.page == 3:
             for place, zone in enumerate(self.offers):
@@ -513,7 +523,6 @@ class MapDesk:
                 for place, (x, y) in enumerate(shapes.pixels(chosen.points)):
                     near = place == self.corner
                     self._handle(min(W - 8, max(8, x)), min(H - 8, max(8, y)), AMBER if near else WHITE, alpha, 30 if near else 20)
-        self._draw_strip(alpha)
 
     def _dodge(self):
         """Put the strip where it does not cover what somebody works on."""
@@ -527,23 +536,20 @@ class MapDesk:
         elif y < STRIP + 60 or self.top == 0 and y < H / 2 - 40:
             self.top = H - STRIP
 
-    def _draw_strip(self, alpha):
-        self._dodge()
-        gfx, top = self.gfx, self.top
+    def _draw_strip(self, alpha, top, page, focus, load, crowded, pads, playstation, buttons):
+        gfx = self.gfx
         gfx.rect(0, top, W, STRIP, PANEL, 0.95 * alpha)
-        if self.page == 3:
+        if page == 3:
             gfx.text("Choose the shapes that you want to use", 22, top + 22, 26, WHITE, align=0.0, alpha=alpha)
         else:
             for number, (title, _) in enumerate(self.pages[:3]):
-                gfx.text(title, 79 + number * 130, top + 22, 26, AMBER if number == self.page else SOFT, alpha=alpha)
-            report, pads = self.studio.stage_report, self.desk.inputs
-            left, right = ("L1", "R1") if pads.playstation else ("LB", "RB")
-            hint = f"Left stick moves, right stick turns and scales. {left} {right}: other page" if pads.pads else "W A S D moves, Q E turns, + - scales. C: next corner. Tab: other page"
+                gfx.text(title, 79 + number * 130, top + 22, 26, AMBER if number == page else SOFT, alpha=alpha)
+            left, right = ("L1", "R1") if playstation else ("LB", "RB")
+            hint = f"Left stick moves, right stick turns and scales. {left} {right}: other page" if pads else "W A S D moves, Q E turns, + - scales. C: next corner. Tab: other page"
             gfx.text(hint, W / 2 + 120, top + 22, 20, SOFT, alpha=alpha, fit=620)
-            if report:
-                gfx.text(f"Load {report['load'] * 100:.0f} %", W - 22, top + 22, 24, AMBER if report["crowded"] else WHITE, align=1.0, alpha=alpha)
-        for number, button in enumerate(self.buttons):
-            x, here = self._at(number), number == self.focus
+            gfx.text(load, W - 22, top + 22, 24, AMBER if crowded else WHITE, align=1.0, alpha=alpha)
+        for number, (caption, value) in enumerate(buttons):
+            x, here = self._at(number), number == focus
             gfx.plate(x, top + ROW + 4, self.place - 6, 76, AMBER if here else KEY, alpha, 6)
-            gfx.text(button.caption, x, top + ROW - 14, 18, BLACK if here else SOFT, alpha=alpha, fit=self.place - 16)
-            gfx.text(button.value(), x, top + ROW + 14, 25, BLACK if here else WHITE, alpha=alpha, fit=self.place - 16)
+            gfx.text(caption, x, top + ROW - 14, 18, BLACK if here else SOFT, alpha=alpha, fit=self.place - 16)
+            gfx.text(value, x, top + ROW + 14, 25, BLACK if here else WHITE, alpha=alpha, fit=self.place - 16)

@@ -463,25 +463,37 @@ class Desk:
             self.gfx.draw(self.gfx.disc, x, y, 10, color=WHITE, alpha=alpha)
 
     def _draw_bar(self, alpha):
-        gfx, y, studio = self.gfx, BAR_Y + (1 - alpha) * 24, self.studio
+        studio, picture = self.studio, self.lights.picture
+        buttons = [(button.caption() if callable(button.caption) else button.caption, button.value(), button.caption == self._beat_from) for button in self.buttons]
+        beat = int(studio.clock.bar_position) if studio.clock and studio.clock.tempo else None
+        shown = alpha, picture.name if picture else "", studio.live, studio.blackout, self.focus, beat, buttons
+        self.gfx.keep("bar", shown, lambda: self._paint_bar(*shown))
+
+    def _paint_bar(self, alpha, name, live, blackout, focus, now, buttons):
+        gfx, y = self.gfx, BAR_Y + (1 - alpha) * 24
         gfx.rect(0, y - 78, W, H, PANEL, 0.95 * alpha)
-        picture = self.lights.picture
-        gfx.text(_short(picture.name, 90) if picture else "", 22, y - 54, 24, WHITE, align=0.0, alpha=alpha, fit=W - 220)
-        if studio.live:
+        gfx.text(_short(name, 90), 22, y - 54, 24, WHITE, align=0.0, alpha=alpha, fit=W - 220)
+        if live:
             gfx.plate(W - 52, y - 54, 64, 28, RED, alpha, 4)
             gfx.text("LIVE", W - 52, y - 54, 20, WHITE, alpha=alpha)
-        for number, button in enumerate(self.buttons):
-            x, chosen = self._bar_x(number), number == self.focus
-            on = button.caption == "Output" and studio.blackout or button.caption == "Projection" and studio.live
+        for number, (caption, value, ticks) in enumerate(buttons):
+            x, chosen = self._bar_x(number), number == focus
+            on = caption == "Output" and blackout or caption == "Projection" and live
             gfx.plate(x, y + 8, self.place - 6, 76, AMBER if chosen else RED if on else KEY, alpha, 6)
-            gfx.text(button.caption() if callable(button.caption) else button.caption, x, y - 10, 18, BLACK if chosen else WHITE if on else SOFT, alpha=alpha, fit=self.place - 16)
-            gfx.text(button.value(), x, y + 18, 25, BLACK if chosen else WHITE, alpha=alpha, fit=self.place - 16)
-            if button.caption == self._beat_from and studio.clock.tempo:    # four little lights, one for each beat of the bar
+            gfx.text(caption, x, y - 10, 18, BLACK if chosen else WHITE if on else SOFT, alpha=alpha, fit=self.place - 16)
+            gfx.text(value, x, y + 18, 25, BLACK if chosen else WHITE, alpha=alpha, fit=self.place - 16)
+            if ticks and now is not None:   # four little lights, one for each beat of the bar
                 for beat in range(4):
-                    lit = int(studio.clock.bar_position) == beat
+                    lit = now == beat
                     gfx.rect(x + (beat - 1.5) * (self.place - 16) / 4 - 6, y + 36, 12, 4, (BLACK if chosen else AMBER) if lit else SOFT, alpha * (1.0 if lit else 0.35))
 
     def _draw_list(self, alpha):
+        pictures = {number: picture for number, picture in self._pictures.items() if isinstance(picture, Texture)}
+        cards = [(entry["id"], entry["name"], entry["liked"], entry["hidden"], pictures.get(entry["id"])) for entry in self.entries]
+        waiting = self._coming is not None or self._wanted is not None
+        self.gfx.keep("list", (alpha, self.text, self.pool, self.count, self.page, self.pages, self.spot, waiting, cards), lambda: self._paint_list(alpha, pictures))
+
+    def _paint_list(self, alpha, pictures):
         gfx = self.gfx
         gfx.screen(BLACK, 0.92 * alpha)
         gfx.text(self.text or "Type to search", 58, 56, 38, WHITE if self.text else SOFT, align=0.0, alpha=alpha, fit=620)
@@ -490,11 +502,11 @@ class Desk:
             gfx.text(EMPTY[self.pool] if not self.text else "Nothing found", W / 2, H / 2, 32, SOFT, alpha=alpha)
         for spot, entry in enumerate(self.entries):
             x, y = self._card_at(spot)
-            chosen, pixels = spot == self.spot, self._pictures.get(entry["id"])
+            chosen, picture = spot == self.spot, pictures.get(entry["id"])
             if chosen:
                 gfx.plate(x, y + 11, CARD[0] + 12, CARD[1] + 34, AMBER, alpha, 6)
-            if isinstance(pixels, Texture):
-                gfx.picture(pixels, x, y, *CARD, alpha=alpha * (0.3 if entry["hidden"] else 1.0))
+            if picture is not None:
+                gfx.picture(picture, x, y, *CARD, alpha=alpha * (0.3 if entry["hidden"] else 1.0))
             else:
                 gfx.rect(x - CARD[0] / 2, y - CARD[1] / 2, *CARD, KEY, alpha)
             if entry["liked"]:
@@ -503,6 +515,9 @@ class Desk:
             gfx.text(_short(entry["name"], 40), x - CARD[0] / 2 + 2, y + CARD[1] / 2 + 13, 18, BLACK if chosen else WHITE, align=0.0, alpha=alpha, fit=CARD[0] - 4)
 
     def _draw_help(self, alpha):
+        self.gfx.keep("help", (alpha, self.inputs.playstation), lambda: self._paint_help(alpha))
+
+    def _paint_help(self, alpha):
         gfx = self.gfx
         a, b, x_, y_, menu, view, l1, r1, l2, r2 = (
             ("Cross", "Circle", "Square", "Triangle", "Options", "Create", "L1", "R1", "L2", "R2") if self.inputs.playstation

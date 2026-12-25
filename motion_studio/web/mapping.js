@@ -699,7 +699,7 @@ function drawLive() {
     problem.hidden = !report.problem;
     problem.textContent = report.problem || "";
     const cost = card.querySelector("[data-cost]");
-    if (cost) cost.textContent = report.size ? `Now ${report.size.join(" × ")} points, ${Math.max(report.cpu, report.gpu).toFixed(1)} ms for each picture${report.turns > 1 ? ", every second frame" : ""}.` : "Pictures and colors cost almost nothing.";
+    if (cost) cost.textContent = report.size ? `Now ${report.size.join(" × ")} points, ${Math.max(report.cpu, report.gpu).toFixed(1)} ms for each picture${["", ", every second frame", ", every third frame"][report.turns - 1]}.` : "Pictures and colors cost almost nothing.";
     showPlace(card.querySelector("[data-strip]"), report);
   }
 }

@@ -409,6 +409,23 @@ class Renderer:
         self._quad_floats[first:first + n, :, :4] = shape + np.array((x, y, 0, 0), np.float32)
         self._quad_colors[first:first + n] = self.tint(color, alpha)
 
+    def record(self, paint):
+        """Draw with ``paint``, which may only use ``quad`` and ``patches``, and return what ``repeat`` needs to draw the same again."""
+        first, commands, self._last = self._used, self._waiting[-1][2], None
+        before = len(commands)
+        paint()
+        self._last = None
+        return bytes(self._quads[first * _QUAD.size:self._used * _QUAD.size]), [(command[1], command[3]) for command in commands[before:]]
+
+    def repeat(self, recorded):
+        """Draw what was recorded. The images have to be there still."""
+        quads, draws = recorded
+        start = self._used * _QUAD.size
+        if start + len(quads) <= len(self._quads):
+            self._quads[start:start + len(quads)] = quads
+            for name, count in draws:
+                self._reserve(name, count)
+
     def lend(self, most):
         """Memory for quads that other code writes: the address of the first, and for how many there is room.
 

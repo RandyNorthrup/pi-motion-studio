@@ -25,6 +25,7 @@ SLOWEST = 1000 / 24            # of all displays
 FULL, ROOMY, AIM = 0.97, 0.70, 0.88  # of a frame: from where layers have to shrink, below which they may grow, and the most that may lead to
 SAMPLES, SOON, SELDOM = 5, 9, 150  # measurements that count, and frames between two of them, at first and later
 STEADY, PAUSE = 6.0, 1.0        # seconds without any trouble before a layer grows, and between two changes
+TURNS = 3                       # a layer moves at least in every so many frames
 AFTER_SLOW = 40.0               # seconds without growing after frames have been late
 KINDS = {"show": "visual", "visual": "visual", "setlist": "visual"}  # these need the engine
 
@@ -405,16 +406,17 @@ class Stage:
         if smaller is not None:
             smaller.level += 1
             return True
-        slower = most([stream for stream in self.active if stream.turns == 1]) if len(self.active) > 1 else None
-        if slower is not None:
-            slower.turns = 2
+        # If every layer waits for all others, only one of them moves in a frame, and everything else stays smooth.
+        turns = min((stream.turns for stream in self.active), default=TURNS)
+        if turns < min(TURNS, len(self.active)):
+            most([stream for stream in self.active if stream.turns == turns]).turns += 1
             return True
         return False
 
     def _grow(self):
         """Give one layer more, if the times that were measured say that there is room."""
         for stream in sorted(self.active, key=lambda stream: (-stream.turns, -stream.level)):
-            level, turns = (stream.level, 1) if stream.turns > 1 else (stream.level - 1, 1)
+            level, turns = (stream.level, stream.turns - 1) if stream.turns > 1 else (stream.level - 1, 1)
             if level < stream.player.now.level:
                 continue
             others = [other.cost() for other in self.active if other is not stream]
@@ -437,8 +439,8 @@ class Stage:
         usual = self.measured.usual()
         if not more or usual is None or not self.active:
             return ""
-        least = [stream.cost(len(SIZES) - 1, 2) for stream in self.active]
-        before, after = self._sum(least)[0], self._sum([*least, *[tuple(value / 2 for value in usual)] * len(more)])[0]
+        least = [stream.cost(len(SIZES) - 1, TURNS) for stream in self.active]
+        before, after = self._sum(least)[0], self._sum([*least, *[tuple(value / TURNS for value in usual)] * len(more)])[0]
         if after <= FULL:
             return ""
         return (f"This is one layer too many. The visuals that are on need {before * 100:.0f} % of the time for a frame, even at their smallest size, "

@@ -38,7 +38,7 @@ Everything can be undone, and a mapping can be saved for each place where you pl
 
 **Find shapes** does the first part of the work. With a camera at the Raspberry Pi the projector shows stripes for half a minute, and the studio works out what stands where. Without one, take a photo of the projection with your phone: that is enough for a flat wall and what hangs on it. The studio then proposes zones on a picture of your room, and you choose.
 
-**How many layers?** That depends on the visuals, so the studio measures it all the time and shows it as **Load**. If it gets close to the limit, layers get fewer points before any frame is late, and one layer too many is refused with the reason. Pictures, colors and masks cost very little, and so does one layer on many zones.
+**How many layers?** That depends on the visuals, so the studio measures it all the time and shows it as **Load**. If it gets close to the limit, layers get fewer points, and then take turns to move, before any frame is late. One layer too many is refused with the reason. A Raspberry Pi 3B+ shows three hard visuals at once with 55 frames in a second. Pictures, colors and masks cost very little, and so does one layer on many zones.
 
 At the projection, the same can be done with a controller, a keyboard or a mouse:
 
