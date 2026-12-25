@@ -64,6 +64,7 @@ class LightShow:
         self.past, self.list, self._list_of, self.deck = [], [], None, []
         self.time, self.change, self._length, self._turn = 20.0, 1.0, MELT, 0.0
         self._fps, self._watched, self._took, self._engine_took = 60.0, 0.0, 0.0, 0.0
+        self._bar = None                              # the bar in which the next picture has begun to wait
         self._getting_ready, self._asked = None, False  # the next picture and its shaders while they are compiled, and whether somebody waits for it
         self._heavy, self._stock = {}, {}             # for which visuals a smaller size is known to be better, and textures for all of them
         self._black = Texture.from_array(ren, np.zeros((1, 1, 3), np.uint8))
@@ -190,7 +191,7 @@ class LightShow:
             picture, effects = self._getting_ready
             try:
                 # Compiling takes a moment, so there is only one step in a frame.
-                if effects is not None and not effects.finish():
+                if effects is not None and not effects.finish() or not self._may_begin():
                     return
                 if self.change < 1:
                     self._length = min(self._length, HURRY)
@@ -201,6 +202,14 @@ class LightShow:
                 self._getting_ready = None
                 self._leave_out(picture.id, error)
 
+    def _may_begin(self):
+        """A change that nobody waits for comes with the first beat of a bar, if the beat is known."""
+        clock = self.studio.clock
+        if self._asked or self.now is None or clock is None or not clock.tempo:
+            return True
+        waited, self._bar = self._bar, clock.bar
+        return clock.bar_position < 0.25 or waited is not None and waited != clock.bar
+
     def _begin(self, picture, effects):
         level = self._heavy.get(picture.id, sum(picture.cost > cost for cost in COSTS))
         fresh = Act(self.ren, picture, self.engine.open(picture.data), effects, level)
@@ -210,7 +219,7 @@ class LightShow:
         elif picture.thumb is not None:
             fresh.canvas.feed(Texture.from_array(self.ren, picture.thumb))
         self.old, self.now, self.melt = self.now, fresh, Melt(self.ren)
-        self.change, self._turn = 0.0, 1.0
+        self.change, self._turn, self._bar = 0.0, 1.0, None
         self._length, self._asked = min(SHORT if self._asked or self.old is None else MELT, self.studio.show_seconds * PART), False
         self.studio.remember_visual(picture.key)
         self.past = [*self.past[-PAST:], picture.id]

@@ -19,6 +19,8 @@ import pygame
 from ..engine.render import SCREEN_H as H, SCREEN_W as W, Texture
 from ..gfx import AMBER, BLACK, KEY, PANEL, RED, SOFT, WHITE
 from .inputs import Inputs
+from .sync.clock import KINDS
+from .sync.hub import STEP
 
 log = logging.getLogger(__name__)
 
@@ -28,7 +30,7 @@ DIRECT = {
     "pad menu": "bar", "pad view": "blackout", "pad up": "bar", "pad down": "bar", "pad left": "bar", "pad right": "bar",
     "space": "next", "n": "next", "right": "next", "backspace": "back", "left": "back", "up": "wilder", "down": "calmer",
     "b": "splash", "f": "like", "delete": "hide", "o": "order", "l": "list", "return": "bar", "tab": "bar", "h": "help", "f1": "help", "i": "card",
-    ".": "blackout", "0": "blackout",
+    ".": "blackout", "0": "blackout", "t": "tap", "[": "later", "]": "earlier",
     "mouse": "touch", "mouse middle": "next", "mouse right": "bar", "mouse back": "back", "mouse forward": "next",
 }
 MENU = {
@@ -97,6 +99,8 @@ class Desk:
             Button("Projection", lambda: "Live" if studio.live else "Go live", self._go_live),
             Button("Controls", lambda: "Help", lambda: self.do("help")),
         ]
+        if studio.sync is not None:
+            self.buttons.insert(9, Button(self._beat_from, lambda: f"{studio.clock.tempo:.0f}" if studio.clock.tempo else "Tap", lambda: self.do("tap"), self._follow))
         if studio.home:
             self.buttons.append(Button("Studio", lambda: "Home", self._go_home))
         self.place = min(PLACE, (W - 18) / len(self.buttons))
@@ -118,6 +122,16 @@ class Desk:
             sound = inputs[step(tuple(inputs), ears.source.input.id, by, around=True) if ears.source and ears.source.input.id in inputs else next(iter(inputs))]
             self.studio.choose_input(sound.id, sound.name)
             self.studio.set_toast(f"Audio input: {sound.name}")
+
+    def _beat_from(self):
+        source = self.studio.clock.source
+        return KINDS[source].short if source else "Tempo"
+
+    def _follow(self, by):
+        """Take the beat from another source."""
+        self._set("sync_source", ("auto", *(source["name"] for source in sorted(self.studio.clock.sources, key=lambda source: source["title"]))), by, around=True)
+        chosen = self.studio.sync_source
+        self.studio.set_toast("The best source gives the beat" if chosen == "auto" else f"Beat from: {KINDS[chosen].title}")
 
     def _set(self, name, values, by, *, around=False):
         self.studio.apply({name: step(values, getattr(self.studio, name), by, around=around)})
@@ -141,6 +155,12 @@ class Desk:
             studio.set_toast(f"Sequence: {ORDERS[studio.show_order]}")
         elif what == "blackout":
             studio.apply({"blackout": not studio.blackout})
+        elif what in ("tap", "earlier", "later"):
+            if studio.sync is not None and what == "tap":
+                studio.sync.tap()
+            elif studio.sync is not None:
+                studio.sync.nudge(STEP if what == "earlier" else -STEP)
+                studio.set_toast(f"Beat {studio.sync_offset:+} ms")
         elif what == "card":
             studio.show_qr_overlay = not studio.show_qr_overlay
         elif what in ("like", "hide") and lights.picture is not None:
@@ -403,8 +423,12 @@ class Desk:
             x, chosen = self._bar_x(number), number == self.focus
             on = button.caption == "Output" and studio.blackout or button.caption == "Projection" and studio.live
             gfx.plate(x, y + 8, self.place - 6, 76, AMBER if chosen else RED if on else KEY, alpha, 6)
-            gfx.text(button.caption, x, y - 10, 18, BLACK if chosen else WHITE if on else SOFT, alpha=alpha, fit=self.place - 16)
+            gfx.text(button.caption() if callable(button.caption) else button.caption, x, y - 10, 18, BLACK if chosen else WHITE if on else SOFT, alpha=alpha, fit=self.place - 16)
             gfx.text(button.value(), x, y + 18, 25, BLACK if chosen else WHITE, alpha=alpha, fit=self.place - 16)
+            if button.caption == self._beat_from and studio.clock.tempo:    # four little lights, one for each beat of the bar
+                for beat in range(4):
+                    lit = int(studio.clock.bar_position) == beat
+                    gfx.rect(x + (beat - 1.5) * (self.place - 16) / 4 - 6, y + 36, 12, 4, (BLACK if chosen else AMBER) if lit else SOFT, alpha * (1.0 if lit else 0.35))
 
     def _draw_list(self, alpha):
         gfx = self.gfx
@@ -446,14 +470,15 @@ class Desk:
             ("Bar while live", f"Hold {menu}", "Hold Enter", "Hold right"),
             ("Library", "In the bar", "L, then type", "In the bar"),
             ("Sequence", "In the bar", "O", "In the bar"),
+            ("Tap the tempo, move the beat", "In the bar", "T, and [ or ]", "In the bar"),
         )
         gfx.screen(BLACK, 0.92 * alpha)
         columns = 80, 480, 760, 1020
         for x, title in zip(columns, ("Controls", "Controller", "Keyboard", "Mouse"), strict=True):
             gfx.text(title, x, 60, 32, WHITE, align=0.0, alpha=alpha)
         for number, line in enumerate(lines):
-            y = 118 + number * 44
-            gfx.rect(80, y - 22, W - 160, 1, SOFT, 0.25 * alpha)
+            y = 116 + number * 42
+            gfx.rect(80, y - 21, W - 160, 1, SOFT, 0.25 * alpha)
             for x, text, color in zip(columns, line, (SOFT, WHITE, WHITE, WHITE), strict=True):
                 if text:
                     gfx.text(text, x, y, 25, color, align=0.0, alpha=alpha)

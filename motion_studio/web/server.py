@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 
 from ..auth import SESSION_COOKIE, SESSION_TTL_SEC, load_wifi_info
 from ..lightshow.library import POOLS
+from ..lightshow.touchosc import layout
 from ..overlays import portal_address
 from ..qr_util import build_wifi_qr_payload, make_qr_png
 from ..studio import SETTINGS
@@ -25,6 +26,8 @@ PAGES = {
     "/": (WEB_DIR / "index.html", "text/html; charset=utf-8"),
     "/portal.css": (WEB_DIR / "portal.css", "text/css; charset=utf-8"),
     "/portal.js": (WEB_DIR / "portal.js", "text/javascript; charset=utf-8"),
+    "/sync.js": (WEB_DIR / "sync.js", "text/javascript; charset=utf-8"),
+    "/sync.css": (WEB_DIR / "sync.css", "text/css; charset=utf-8"),
     "/medium.ttf": (ASSETS_DIR / "fonts" / "BarlowSemiCondensed-Medium.ttf", "font/ttf"),
     "/semibold.ttf": (ASSETS_DIR / "fonts" / "BarlowSemiCondensed-SemiBold.ttf", "font/ttf"),
     "/icon.svg": (WEB_DIR / "icon.svg", "image/svg+xml"),
@@ -192,6 +195,14 @@ class Handler(BaseHTTPRequestHandler):
     def get_address_code(self, _query):
         self._code(portal_address(load_wifi_info()))
 
+    def get_touchosc(self, query):
+        """The layout for TouchOSC, with everything that can be moved now."""
+        table, size = getattr(self.studio, "parameters", None), query.get("for", ["tablet"])[0]
+        if table is None or size not in ("tablet", "phone"):
+            self.refuse(404, "There is no such layout")
+            return
+        self.send(layout(table, phone=size == "phone"), "application/octet-stream", headers=[("Content-Disposition", f'attachment; filename="Motion-Studio-{size}.tosc"')])
+
     def get_lights(self, query):
         """One page of the library."""
         library, page, pool = self.studio.library, query.get("page", ["0"])[0], query.get("pool", ["all"])[0]
@@ -281,6 +292,28 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.json({"ok": True})
 
+    def post_sync(self, data):
+        """Tap, move and correct the beat, and let devices in that want to use OSC."""
+        sync, action, by = self.studio.sync, data.get("action"), data.get("by")
+        if sync is None:
+            self.refuse(409, "Nobody follows the beat")
+        elif action == "tap":
+            sync.tap()
+            self.json({"ok": True})
+        elif action == "downbeat":
+            sync.clock.downbeat()
+            self.json({"ok": True})
+        elif action == "nudge" and type(by) is int and abs(by) <= 1000:
+            sync.nudge(by)
+            self.json({"ok": True})
+        elif action in ("half", "double"):
+            sync.double(0.5 if action == "half" else 2)
+            self.json({"ok": True})
+        elif action == "pair" and isinstance(data.get("on"), bool) and sync.pair(str(data.get("id")), data["on"]):
+            self.json({"ok": True})
+        else:
+            self.refuse(400, "This is not possible now")
+
     def post_home(self, _data):
         """End the studio, if there is a home screen that takes over."""
         if not self.studio.home:
@@ -292,10 +325,12 @@ class Handler(BaseHTTPRequestHandler):
     GET = {  # path: (answer, whether it is open before signing in)
         "/api/me": (get_me, True), "/api/status": (get_status, False), "/api/lights": (get_lights, False), "/api/wifi": (get_wifi, False),
         "/api/qr/wifi.png": (get_wifi_code, False), "/api/qr/address.png": (get_address_code, False),
+        "/api/touchosc": (get_touchosc, False),
     }
     POST = {
         "/api/login": (post_login, True), "/api/logout": (post_logout, True), "/api/password": (post_password, False),
         "/api/config": (post_config, False), "/api/lights": (post_lights, False), "/api/audio": (post_audio, False), "/api/home": (post_home, False),
+        "/api/sync": (post_sync, False),
     }
 
 

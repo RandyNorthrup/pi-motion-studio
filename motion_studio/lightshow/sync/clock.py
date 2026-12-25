@@ -14,10 +14,11 @@ import time
 
 # How much a source is worth. Gear that knows its decks comes first. What anybody's phone may send comes later, and
 # hearing comes last, because it can be wrong. "Tapped" only counts if somebody has chosen it, by tapping.
-Kind = namedtuple("Kind", "title rank patience")
+Kind = namedtuple("Kind", "title rank patience short")
 KINDS = {
-    "stagelinq": Kind("Denon StagelinQ", 60, 2.0), "prodj": Kind("Pro DJ Link", 60, 3.0), "os2l": Kind("OS2L", 50, 3.0),
-    "midi": Kind("MIDI clock", 40, 1.0), "link": Kind("Ableton Link", 30, 3.0), "audio": Kind("Audio", 10, 4.0), "tap": Kind("Tapped", 0, math.inf),
+    "stagelinq": Kind("Denon StagelinQ", 60, 2.0, "StagelinQ"), "prodj": Kind("Pro DJ Link", 60, 3.0, "Pro DJ Link"), "os2l": Kind("OS2L", 50, 3.0, "OS2L"),
+    "midi": Kind("MIDI clock", 40, 1.0, "MIDI"), "link": Kind("Ableton Link", 30, 3.0, "Ableton"), "audio": Kind("Audio", 10, 4.0, "Audio"),
+    "tap": Kind("Tapped", 0, math.inf, "Tapped"),
 }
 SLOWEST, FASTEST = 20.0, 400.0  # beats in a minute that are possible at all
 STANDARD = 120.0                # the clock runs on with this as long as nobody has told a tempo

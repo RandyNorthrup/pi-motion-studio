@@ -2,7 +2,9 @@
 
 import http.client
 import json
+import time
 from types import SimpleNamespace
+import zlib
 
 import pytest
 
@@ -10,7 +12,9 @@ from motion_studio.auth import AuthManager
 from motion_studio.lightshow.library import Library
 from motion_studio.lightshow.native import engine
 from motion_studio.lightshow.sources import Input
+from motion_studio.lightshow.sync.hub import Sync
 from motion_studio.web import server as web
+from standin import table
 
 APPLE = "/hotspot-detect.html"
 
@@ -144,7 +148,7 @@ def test_signing_out(artist):
 # -- content ----------------------------------------------------------------------------------------
 def test_pages_and_pictures(phone):
     device = phone()
-    for path, kind in (("/", "text/html"), ("/portal.css", "text/css"), ("/portal.js", "text/javascript"), ("/medium.ttf", "font/ttf"),
+    for path, kind in (("/", "text/html"), ("/portal.css", "text/css"), ("/portal.js", "text/javascript"), ("/sync.js", "text/javascript"), ("/sync.css", "text/css"), ("/medium.ttf", "font/ttf"),
                        ("/semibold.ttf", "font/ttf"), ("/icon.svg", "image/svg+xml")):
         answer = device.get(path)
         assert answer.code == 200 and answer.headers["Content-Type"].startswith(kind) and len(answer.content) > 200
@@ -291,3 +295,68 @@ def test_a_phone_that_asks_without_end_is_slowed_down(monkeypatch, phone, passwo
     count = len(naps)
     other.get("/api/status")
     assert len(naps) == count
+
+
+# -- the beat, and OSC ----------------------------------------------------------------------------
+@pytest.fixture()
+def synced(studio):
+    """A studio with a clock and with something to move, but without the network."""
+    studio.parameters = table()[0]
+    studio.sync = Sync(studio, network=False)
+    studio.clock = studio.sync.clock
+    yield studio
+    studio.sync.close()
+
+
+def test_nobody_has_to_follow_the_beat(artist):
+    assert artist.get("/api/status").json["sync"] is None
+    assert artist.post("/api/sync", {"action": "tap"}).code == 409 and artist.get("/api/touchosc").code == 404
+
+
+def test_the_beat_is_tapped_and_moved(synced, artist):
+    for _ in range(3):
+        assert artist.post("/api/sync", {"action": "tap"}).code == 200
+        time.sleep(0.4)
+    synced.sync.tick(time.monotonic())
+    state = artist.get("/api/status").json["sync"]
+    assert state["source"] == "tap" and 110 < state["tempo"] < 160 and 0 <= state["place"] < 4
+    assert artist.post("/api/sync", {"action": "nudge", "by": 10}).code == 200 and synced.sync_offset == 10
+    assert artist.post("/api/sync", {"action": "nudge", "by": -30}).code == 200 and synced.sync_offset == -20
+    assert artist.post("/api/sync", {"action": "downbeat"}).code == 200
+    position = synced.clock.bar_position
+    assert min(position, 4 - position) <= 0.5
+    synced.sync.tracker.tempo, leaned = 100.0, []
+    synced.sync.tracker.lean = leaned.append
+    assert artist.post("/api/sync", {"action": "double"}).code == artist.post("/api/sync", {"action": "half"}).code == 200 and leaned == [200, 50]
+    assert artist.post("/api/config", {"sync_source": "link", "sync_offset": 40}).code == 200 and synced.sync_source == "link"
+
+
+@pytest.mark.parametrize("data", [
+    {}, {"action": "nudge"}, {"action": "nudge", "by": "10"}, {"action": "nudge", "by": True}, {"action": "nudge", "by": 1e9}, {"action": "fly"}, {"action": ["tap"]},
+    {"action": "pair", "id": "10.0.0.5", "on": True}, {"action": "pair", "id": "10.0.0.5"}, {"action": "pair", "on": "yes"},
+])
+def test_nonsense_moves_no_beat(synced, artist, data):
+    assert artist.post("/api/sync", data).code == 400 and synced.sync_offset == 0 and not synced.osc_paired
+
+
+def test_a_device_is_let_in_and_sent_away(synced, artist):
+    assert artist.get("/api/status").json["sync"]["osc"]["mode"] == "off"
+    assert artist.post("/api/config", {"osc": "paired"}).code == 200
+    synced.sync.tick(time.monotonic())
+    synced.sync.osc.read(b"/show/next\0\0,f\0\0?\x80\0\0", "10.0.0.5", 9000, time.monotonic())
+    osc = artist.get("/api/status").json["sync"]["osc"]
+    assert osc["asking"] == ["10.0.0.5"] and not osc["paired"]
+    assert artist.post("/api/sync", {"action": "pair", "id": "10.0.0.5", "on": True}).code == 200 and list(synced.osc_paired) == ["10.0.0.5"]
+    osc = artist.get("/api/status").json["sync"]["osc"]
+    assert osc["paired"] == ["10.0.0.5"] and not osc["asking"]
+    assert artist.post("/api/sync", {"action": "pair", "id": "10.0.0.5", "on": False}).code == 200 and not synced.osc_paired
+
+
+def test_the_layout_for_touchosc_is_a_download(synced, artist):
+    sizes = {}
+    for size in ("tablet", "phone"):
+        answer = artist.get(f"/api/touchosc?for={size}")
+        assert answer.code == 200 and f"Motion-Studio-{size}.tosc" in answer.headers["Content-Disposition"]
+        sizes[size] = zlib.decompress(answer.content)
+        assert sizes[size].startswith(b"<?xml")
+    assert sizes["tablet"] != sizes["phone"] and artist.get("/api/touchosc?for=watch").code == 404
