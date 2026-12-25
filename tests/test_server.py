@@ -148,7 +148,8 @@ def test_signing_out(artist):
 # -- content ----------------------------------------------------------------------------------------
 def test_pages_and_pictures(phone):
     device = phone()
-    for path, kind in (("/", "text/html"), ("/portal.css", "text/css"), ("/portal.js", "text/javascript"), ("/medium.ttf", "font/ttf"),
+    for path, kind in (("/", "text/html"), ("/portal.css", "text/css"), ("/portal.js", "text/javascript"), ("/mapping.css", "text/css"),
+                       ("/mapping.js", "text/javascript"), ("/setlist.js", "text/javascript"), ("/medium.ttf", "font/ttf"),
                        ("/semibold.ttf", "font/ttf"), ("/icon.svg", "image/svg+xml")):
         answer = device.get(path)
         assert answer.code == 200 and answer.headers["Content-Type"].startswith(kind) and len(answer.content) > 200

@@ -51,7 +51,7 @@ def load():
     if cv2 is None:
         try:
             cv2 = importlib.import_module("cv2")
-            cv2.aruco.ArucoDetector  # noqa: B018, versions before 4.7 have none
+            cv2.aruco.DICT_4X4_50  # noqa: B018, some builds have no markers
         except (ImportError, AttributeError) as error:
             cv2 = None
             raise ValueError(NO_OPENCV) from error
@@ -254,18 +254,31 @@ def _dictionary():
     return cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
 
 
+def _marker(number):
+    """The picture of a marker."""
+    make = getattr(cv2.aruco, "generateImageMarker", None) or cv2.aruco.drawMarker  # the name before OpenCV 4.7
+    return make(_dictionary(), number, MARKER)
+
+
+def _detect(photo):
+    """The corners and the numbers of the markers in a photo."""
+    gray = cv2.cvtColor(photo, cv2.COLOR_RGB2GRAY)
+    if hasattr(cv2.aruco, "ArucoDetector"):
+        return cv2.aruco.ArucoDetector(_dictionary(), cv2.aruco.DetectorParameters()).detectMarkers(gray)[:2]
+    return cv2.aruco.detectMarkers(gray, _dictionary())[:2]
+
+
 def markers():
     """The picture with markers for the projector, gray."""
     picture, half = np.full((SCREEN_H, SCREEN_W), 255, np.uint8), MARKER // 2
     for number, (x, y) in _marker_places().items():
-        picture[round(y) - half:round(y) + half, round(x) - half:round(x) + half] = cv2.aruco.generateImageMarker(_dictionary(), number, MARKER)
+        picture[round(y) - half:round(y) + half, round(x) - half:round(x) + half] = _marker(number)
     return picture
 
 
 def flatten(photo):
     """(the photo as the projector sees the wall, the part of the projection it shows). Raises ValueError with what to do better."""
-    detector = cv2.aruco.ArucoDetector(_dictionary(), cv2.aruco.DetectorParameters())
-    corners, numbers, _ = detector.detectMarkers(cv2.cvtColor(photo, cv2.COLOR_RGB2GRAY))
+    corners, numbers = _detect(photo)
     places, half = _marker_places(), MARKER / 2
     meant = {number: np.float32([(x + dx * half, y + dy * half) for dx, dy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]) for number, (x, y) in places.items()}
     seen = {int(np.ravel(number)[0]): found.reshape(4, 2) for found, number in zip(corners, numbers if numbers is not None else (), strict=False)}
@@ -283,7 +296,7 @@ def flatten(photo):
     corner = np.float32([[0, 0], [MARKER, 0], [MARKER, MARKER], [0, MARKER]])
     for number, nominal in meant.items():
         there = cv2.perspectiveTransform(seen[number][:, None], matrix)[:, 0] if number in seen else nominal
-        black = (cv2.aruco.generateImageMarker(_dictionary(), number, MARKER) < 128).astype(np.uint8)
+        black = (_marker(number) < 128).astype(np.uint8)
         dark |= cv2.warpPerspective(black, cv2.getPerspectiveTransform(corner, np.float32(there)), (SCREEN_W, SCREEN_H), flags=cv2.INTER_NEAREST)
     dark, half_size = cv2.dilate(dark, np.ones((9, 9), np.uint8)), (SCREEN_W // 2, SCREEN_H // 2)
     small = cv2.inpaint(cv2.resize(flat, half_size, interpolation=cv2.INTER_AREA), cv2.resize(dark, half_size, interpolation=cv2.INTER_NEAREST), 3, cv2.INPAINT_TELEA)

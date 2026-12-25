@@ -26,6 +26,7 @@ const KEYS = [  // what, and how: controller, keyboard, mouse
   ["Bar with everything", "Menu / Options", "Enter", "Right click"],
   ["The same while live", "Hold Menu", "Hold Enter", "Hold right button"],
   ["Library", "In the bar", "L, then type", "In the bar"],
+  ["Mapping", "In the bar", "M", "In the bar"],
   ["All controls", "In the bar", "H", "In the bar"],
 ];
 const KINDS = { line: "Cable", camera: "Webcam", phone: "Bluetooth", computer: "Network" };

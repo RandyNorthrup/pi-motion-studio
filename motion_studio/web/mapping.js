@@ -241,7 +241,7 @@ function drawZone(each) {
   const flat = top?.content.kind === "color" ? cssColor(top.content.color) : top?.content.kind === "black" ? "#000" : color;
   return draw("g", { class: `zone${each.id === zoneId ? " chosen" : ""}${each.on ? "" : " off"}`, "data-zone": each.id },
     draw("clipPath", { id: clip }, draw("polygon", { points })),
-    source && draw("image", { href: source, x: spot[0], y: spot[1], width: spot[2], height: spot[3], "clip-path": `url(#${clip})`, opacity: room && plan.finder.revision ? 0.35 : 0.6,
+    source && draw("image", { href: source, x: spot[0], y: spot[1], width: spot[2], height: spot[3], "clip-path": `url(#${clip})`, opacity: room && plan.finder.revision ? 0.55 : 0.6,
       preserveAspectRatio: { cover: "xMidYMid slice", contain: "xMidYMid meet" }[each.fit] || "none" }),
     draw("polygon", { points, fill: flat, "fill-opacity": source ? 0.12 : 0.4, stroke: color }),
     draw("text", { x: x * WIDE, y: y * HIGH, "text-anchor": "middle", "font-size": 15 * scaleOf() }, each.name));

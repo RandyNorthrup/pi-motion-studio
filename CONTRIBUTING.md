@@ -25,9 +25,14 @@ cargo test
 | [`app.py`](motion_studio/app.py) | The display loop and the start of everything else |
 | [`studio.py`](motion_studio/studio.py) | What all parts share, and the table of everything that can be set |
 | [`lightshow/show.py`](motion_studio/lightshow/show.py) | Chooses visuals, and leads from one to the next |
+| [`lightshow/player.py`](motion_studio/lightshow/player.py), [`setlist.py`](motion_studio/lightshow/setlist.py) | What every stream of visuals can do, and one that follows a timeline |
+| [`lightshow/mapping.py`](motion_studio/lightshow/mapping.py) | Layers, zones, setlists and their file: nothing but data that has been checked |
+| [`lightshow/stage.py`](motion_studio/lightshow/stage.py), [`compose.py`](motion_studio/lightshow/compose.py) | Run the layers, measure what they cost, and draw them on the zones |
+| [`lightshow/finder.py`](motion_studio/lightshow/finder.py) | Finds zones with a camera or a photo |
+| [`lightshow/parameters.py`](motion_studio/lightshow/parameters.py) | Every control under a path such as `/layer/1/opacity`, for controllers and other programs |
 | [`lightshow/canvas.py`](motion_studio/lightshow/canvas.py), [`engine.c`](motion_studio/lightshow/engine.c) | Draw a visual |
 | [`lightshow/ears.py`](motion_studio/lightshow/ears.py) | Finds the audio inputs and listens to one of them |
-| [`lightshow/desk.py`](motion_studio/lightshow/desk.py) | Game controller, keyboard, mouse, and the menus on the projection |
+| [`lightshow/desk.py`](motion_studio/lightshow/desk.py), [`mapdesk.py`](motion_studio/lightshow/mapdesk.py) | Game controller, keyboard, mouse, and the menus on the projection |
 | [`web`](motion_studio/web) | The controls and their server |
 | [`link`](link) | The app that sends the sound of a computer |
 
@@ -44,4 +49,4 @@ A Raspberry Pi 3 has about 16 ms for each frame, on one slow core and a small gr
 - Reading textures is the bottleneck of the graphics chip. A full-screen picture costs almost 3 ms, one of half the size about half of that.
 - Everything that may wait, such as the memory card, Bluetooth or the compiler of the shaders, belongs on another thread, or into small steps.
 - Neighboring draws from one image are combined into one call, so what belongs together belongs into one image.
-- Try it on the device: the controls display the frame rate and the temperature.
+- Try it on the device: the controls display the frame rate and the temperature. `python3 scripts/bench_layers.py` measures there what layers, sizes and the parts of a frame cost, while the studio is stopped.
