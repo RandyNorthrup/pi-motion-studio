@@ -121,7 +121,7 @@ class Mask:
             parts.append(_quads(len(points), (points - reach, ahead - reach, points + reach, ahead + reach), ((0, -0.5), (0, -0.5), (0, 0.5), (0, 0.5))))
             if self.outside:
                 parts.append(whole)
-        ren.draw_to(image)
+        ren.draw_to(image, None if rows else (0, 0, 0, 0))
         if rows:
             ren.quads(smooth, self._onto(whole.copy()), blend="empty", rows=rows)
         ren.quads(smooth, self._onto(np.concatenate(parts)), blend="invert", rows=rows)
@@ -134,8 +134,8 @@ class Mask:
                 ren.quads(smooth, self._onto(whole), blend="invert", rows=rows)
         ren.draw_to(None)
 
-    def _image(self, ren, scale, empty=True):
-        return ren.target(*(max(1, math.ceil(side / scale)) for side in self.size), empty=empty)
+    def _image(self, ren, scale):
+        return ren.target(*(max(1, math.ceil(side / scale)) for side in self.size), empty=False)
 
     def begin(self, ren, left):
         """Paint it as good as ``left`` points allow. Returns how many it took."""
@@ -153,7 +153,7 @@ class Mask:
         tiles = int(left / self.work(self.fine) * rows / TILE)
         if not tiles and left < SPARE:
             return 0            # others have already done something in this frame
-        self._next = self._next or self._image(ren, self.fine, empty=False)
+        self._next = self._next or self._image(ren, self.fine)
         until = min(rows, self._row + max(1, tiles) * TILE)
         self._paint(ren, self._next, self.fine, (self._row, until))
         took, self._row = self.work(self.fine) * (until - self._row) / rows, until
