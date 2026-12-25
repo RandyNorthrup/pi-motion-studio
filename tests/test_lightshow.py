@@ -786,6 +786,7 @@ def test_the_mouse_draws_and_points(stage, player):
     assert not desk.open and not lights.steer._strokes, "the visual has already taken it"
     player.point(600, 300, click=1)
     assert len(lights.steer._splashes) == 1
+    assert stage.run(5, until=lambda: not lights.steer._splashes), "the ring runs out"
     player.point(600, 710)
     assert desk.open == "bar"
     captions = [button.caption for button in desk.buttons]
