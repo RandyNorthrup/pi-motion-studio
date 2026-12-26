@@ -338,6 +338,7 @@ def projection(scene):
     press("RIGHTSHOULDER")
     snap("pick-letter")
     press("RIGHTSHOULDER")
+    press("RIGHTSHOULDER")
     snap("pick-word")
     desk.open = ""
 

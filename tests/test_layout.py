@@ -8,6 +8,7 @@ import pytest
 from layout import faults, watched
 from motion_studio.lightshow.drive import Drive
 from motion_studio.lightshow.effects import GROUPS, KINDS, read_all
+from motion_studio.lightshow import shapepicker
 from motion_studio.lightshow.helpsheet import SCREENS
 from motion_studio.lightshow.mapdesk import FOUND, LAYERS, MAPPING, MOVEMENT, ZONES
 from motion_studio.lightshow.mapping import Content, sent, with_form
@@ -124,7 +125,7 @@ def test_the_sound(screen):
 def test_shapes_and_letters(screen):
     screen.desk.open = "map"
     screen.desk.map.add()
-    for page in range(2):
+    for page in range(shapepicker.WORD_PAGE):
         screen.desk.shapes.page = page
         screen.check(f"page {page}")
 

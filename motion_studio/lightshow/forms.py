@@ -5,12 +5,13 @@ around it, so the hole in an O is just one more line. What is lit is always on t
 right hand of a line. Here the outlines lie in the unit square, and four corners
 bring them to their place on the stage, as they do with a picture.
 
-``scripts/build_forms.py`` makes ``forms.json`` from a typeface.
+``scripts/build_forms.py`` makes ``forms.json`` from two typefaces, one of them for Hebrew.
 """
 
 from functools import cache, lru_cache
 import json
 from pathlib import Path
+import re
 
 import numpy as np
 
@@ -21,6 +22,7 @@ _DATA = json.loads((Path(__file__).resolve().parent.parent / "assets" / "forms.j
 FIGURES = {key: name for key, (name, _) in _DATA["figures"].items()}
 LETTERS = frozenset(_DATA["letters"])
 MOST_LETTERS = 24
+CAPITAL = 700                   # how high a capital letter is, in units of the typeface
 WIDEST, HIGHEST = 0.8, 0.4      # of the stage, for something new
 
 
@@ -35,11 +37,23 @@ def _fitted(rings):
     return tuple((ring - low) / size for ring in rings), float(size[0] / size[1])
 
 
+_HEBREW = re.compile("[\u05d0-\u05ea](?:.*[\u05d0-\u05ea])?")          # from the first Hebrew letter to the last one
+_OTHER = re.compile("[^\\W\u05d0-\u05ea](?:[^\u05d0-\u05ea]*[^\\W\u05d0-\u05ea])?")     # a number, or some words of another language
+
+
+def shown(text):
+    """The letters of a text from left to right, as they stand there. Hebrew is read from the right, but the numbers in it are not."""
+    first = next((letter for letter in text if letter.isalpha()), "")
+    if _HEBREW.match(first):
+        return _OTHER.sub(lambda part: part[0][::-1], text[::-1])
+    return _HEBREW.sub(lambda part: shown(part[0]), text) if _HEBREW.search(text) else text
+
+
 @lru_cache(maxsize=256)
 def _set(text):
     """(the lines of some letters, where the next letter begins), in units of the typeface. The letters stand on 0."""
     pen, before, rings = 0.0, "", []
-    for letter in text:
+    for letter in shown(text):
         pen += _DATA["pulls"].get(before + letter, 0)
         wide, lines = _DATA["letters"].get(letter, (_DATA["space"], ()))
         rings += [ring + (pen, 0) for ring in _rings(lines)]
@@ -53,10 +67,16 @@ def word(text):
     return _fitted(_set(text)[0])
 
 
+def measured(text):
+    """Left, top, right and bottom of what is lit of a text, in units of the typeface. The letters stand on 0, and ``CAPITAL`` is above them, so below zero."""
+    every = np.concatenate(_set(text)[0])
+    return *every.min(0).tolist(), *every.max(0).tolist()
+
+
 def beside(text, points, more):
-    """Four corners for ``more`` letters that go on after a text, in the same size and on the same line. None if there is no room or if the text is tilted."""
+    """Four corners for ``more`` letters that go on after a text, in the same size and on the same line. None if there is no room, if the text is tilted, or if it is Hebrew, which goes on at the other end."""
     (left, top), (right, high), (end, bottom), (begin, low) = points
-    if max(abs(top - high), abs(bottom - low), abs(left - begin), abs(right - end)) > 1e-3 or right <= left or bottom <= top:
+    if max(abs(top - high), abs(bottom - low), abs(left - begin), abs(right - end)) > 1e-3 or right <= left or bottom <= top or shown(text + more) != text + more:
         return None
     (rings, pen), (fresh, _) = _set(text), _set(more)
     every, new = np.concatenate(rings), np.concatenate(fresh) + (pen + _DATA["pulls"].get(text[-1] + more[0], 0), 0)

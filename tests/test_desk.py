@@ -783,15 +783,23 @@ def test_a_controller_adds_a_star_and_a_letter(stage, player):
     player.press(*["DPAD_DOWN"] * (star // 9), *["DPAD_RIGHT"] * (star % 9), "A")
     assert desk.open == "map" and [zone.name for zone in plans.mapping.zones] == ["Star"] and desk.map.zone.figure == "star"
     desk.map.add()
-    player.press("RIGHTSHOULDER", "DPAD_RIGHT", "A")
+    player.press("RIGHTSHOULDER", "RIGHTSHOULDER", "DPAD_RIGHT", "A")
     assert [zone.name for zone in plans.mapping.zones] == ["Star", "B"] and desk.map.zone.text == "B"
     desk.map.focus = [button.caption for button in desk.map.buttons].index("Shape")
     player.press("DPAD_UP")
     assert desk.map.zone.text == "C"
     player.press("A")
-    assert desk.open == "shapes" and desk.shapes.page == 1
+    assert desk.open == "shapes" and desk.shapes.page == shapepicker.LETTER_PAGE
     player.press("B")
     assert desk.open == "map"
+
+
+def test_a_controller_finds_the_shapes_for_a_party(stage, player):
+    player.type("m")
+    player.desk.map.add()
+    player.press("RIGHTSHOULDER", "DPAD_DOWN", "A")
+    assert player.desk.open == "map" and player.desk.map.zone.figure == shapepicker.PARTY[11]["figure"]
+    assert {facts["figure"] for facts in shapepicker.SHAPES[3:] + shapepicker.PARTY} == set(shapepicker.forms.FIGURES), "every figure is on the wall"
 
 
 def test_a_word_is_typed(stage, player):
@@ -803,7 +811,7 @@ def test_a_word_is_typed(stage, player):
     player.type("i", "RETURN")
     assert desk.open == "map" and plans.mapping.zones[-1].text == "hi"
     desk.map.add()
-    player.press("LEFTSHOULDER", "LEFTSHOULDER")
+    player.press(*["LEFTSHOULDER"] * shapepicker.WORD_PAGE)
     assert desk.open == "keys"
     player.press("B")
     assert desk.open == "shapes"

@@ -15,7 +15,7 @@ import pygame
 
 from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, KEY, PANEL, SOFT, WHITE
-from . import finder, forms, paths, shapes
+from . import finder, forms, paths, shapepicker, shapes
 from .effectdesk import BLENDS_ABOUT
 from .helpsheet import Button
 from .mapping import BLENDS, FAR, FITS, MOST_LAYERS, MOST_ZONES, Content, Layer, Mistake, Zone, at_first, dressed, fresh_id, reformed, sent, with_form
@@ -333,7 +333,7 @@ class MapDesk:
 
     def _wall(self, title, done):
         self.desk.open = "shapes"
-        self.desk.shapes.begin(title, done, page=1 if self.zone and self.zone.shape == "text" else 0)
+        self.desk.shapes.begin(title, done, page=shapepicker.LETTER_PAGE if self.zone and self.zone.shape == "text" else 0)
 
     def add(self):
         """One more zone, with a shape, a letter or a word from the wall."""
