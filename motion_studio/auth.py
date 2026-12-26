@@ -62,6 +62,16 @@ def network_address() -> str:
             return f"{socket.gethostname()}.local"
 
 
+def is_here(address: str) -> bool:
+    """Whether this computer has that address at the moment. The file about a hotspot stays also while it is off."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.bind((address, 0))
+            return True
+        except OSError:
+            return False
+
+
 def _from_pi_home() -> dict | None:
     """What Pi Home says about the network, if it has started this program and looks after the network. None if not."""
     path = os.environ.get("PI_HOME_NETWORK")
@@ -100,7 +110,10 @@ def load_wifi_info() -> dict:
                     break
             except Exception:
                 pass
-    default["eth_url"] = f"http://{network_address()}:8080"
+    own, portal = network_address(), str(default["portal_url"]).split("//")[-1].split("/")[0].split(":")[0]
+    default["ap_enabled"] = bool(default["ap_enabled"]) and is_here(portal)
+    default["eth_url"] = f"http://{own}:8080"
+    default["addresses"] = [] if own == portal or own.endswith(".local") else [default["eth_url"]]
     return default
 
 

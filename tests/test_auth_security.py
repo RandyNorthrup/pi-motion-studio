@@ -60,6 +60,10 @@ def test_guessing_is_stopped_for_the_one_who_guesses(path):
 
 
 # -- the network -----------------------------------------------------------------------------------
+def test_which_addresses_are_here():
+    assert auth_module.is_here("127.0.0.1") and not auth_module.is_here("192.0.2.1")
+
+
 def test_pi_home_tells_where_the_network_is(tmp_path, monkeypatch):
     """The file of the old hotspot may still be there. It does not count any more."""
     old, told = tmp_path / "old.json", tmp_path / "told.json"
@@ -67,7 +71,13 @@ def test_pi_home_tells_where_the_network_is(tmp_path, monkeypatch):
     monkeypatch.setattr(auth_module, "WIFI_META_FILE", old)
     monkeypatch.setattr(auth_module, "LOCAL_WIFI_META_FILE", tmp_path / "none.json")
     monkeypatch.delenv("PI_HOME_NETWORK", raising=False)
-    assert auth_module.load_wifi_info()["ssid"] == "Old"
+    there = ["192.168.4.1"]
+    monkeypatch.setattr(auth_module, "is_here", lambda address: address in there)
+    monkeypatch.setattr(auth_module, "network_address", lambda: "192.168.1.9")
+    wifi = auth_module.load_wifi_info()
+    assert wifi["ssid"] == "Old" and wifi["ap_enabled"] and wifi["addresses"] == ["http://192.168.1.9:8080"]
+    there.clear()
+    assert not auth_module.load_wifi_info()["ap_enabled"], "the file stays while the hotspot is off"
     monkeypatch.setenv("PI_HOME_NETWORK", str(told))
     assert not auth_module.load_wifi_info()["ap_enabled"], "Pi Home knows nothing yet"
     assert auth_module.load_wifi_info()["bluetooth"] == "", "older versions of Pi Home do not tell about it"

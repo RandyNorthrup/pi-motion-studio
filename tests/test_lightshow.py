@@ -570,11 +570,20 @@ def test_the_card_follows_the_network(stage, monkeypatch):
     assert "TestNet" not in words, "it is painted once"
     network |= {"wifi": "Home", "addresses": ["http://192.168.1.20"]}
     stage.run(0.1)
-    assert "In Home:  192.168.1.20" in words and "192.168.4.1" in words
+    assert "In Home" in words and "192.168.1.20" in words and "192.168.4.1" in words and len(card.codes) == 3, "phones in the other network get a code of their own"
+    seen = stage.gfx.ren.screenshot().astype(int)
+    for left in 140, 530, 910:
+        code = seen[200:440, left:left + 160]
+        assert (code.min(2) > 250).mean() > 0.3 and (code.max(2) < 5).mean() > 0.3
     words.clear()
+    network["addresses"] = ["http://192.168.1.77"]
+    stage.run(0.1)
+    assert "192.168.1.77" in words, "a new address"
+    words.clear()
+    network["addresses"] = ["http://192.168.1.20"]
     network["ap_enabled"] = False
     stage.run(0.1)
-    assert "Home" in words and "192.168.1.20" in words and "TestNet" not in words and "In Home:  192.168.1.20" not in words
+    assert "Home" in words and "192.168.1.20" in words and "TestNet" not in words and "In Home" not in words and len(card.codes) == 1
 
 
 def test_new_visuals_are_used_without_a_restart(stage, monkeypatch):
