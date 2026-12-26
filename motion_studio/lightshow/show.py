@@ -5,6 +5,7 @@ import statistics
 import time
 
 from .player import SHORT, SIZES, House, Player, scaled
+from .rack import Rack, Rig, kinds_of
 
 MELT = 4.5              # seconds from one visual to the next, if nobody has asked for it
 PART = 0.6              # share of the time of a visual that a change may take
@@ -30,6 +31,8 @@ class LightShow(Player):
         self._asked, self._nothing = False, ""          # whether somebody waits for the next one, and why there is none
         self._bar = None                                # the bar in which the next one has begun to wait
         self._told = self._last = 0.0
+        self.rig = Rig()                                # time, beat and music for all effects
+        self._rack, self._kinds, self._since = Rack(ren, self.rig), (), 0   # the effects of everything, and from which frame of a visual it is measured
 
     @property
     def engine(self):
@@ -144,8 +147,33 @@ class LightShow(Player):
         if self.past[-1:] != [picture.id]:
             self.past = [*self.past[-PAST:], picture.id]
         self._watched = self._took = self._engine_took = 0.0
-        self._probes = []
+        self._probes, self._since = [], 0
         self._told = 0.0
+
+    # -- effects ------------------------------------------------------------------------
+    def attend(self, dt, clock=None):
+        """Begin a frame: listen, and let the time go on for everything."""
+        house, studio = self.house, self.studio
+        house.listen(dt, studio.show_sensitivity / 100)
+        house.time += dt
+        self.rig.tick(dt, house.time, clock or studio.clock, house.engine.levels(), self.ears.loudness.level, studio.show_calm)
+
+    def _chain(self):
+        """The effects of everything. Others take another time, so the size of the visual that is on has to be found again."""
+        chain = self.studio.plans.mapping.chain()
+        kinds = kinds_of(chain)
+        if kinds != self._kinds:
+            self._kinds, self._since, self._probes = kinds, self.now.frames, []
+            self._display.clear()
+            self.house.heavy.clear()
+        return chain
+
+    def show(self):
+        """Put the picture on the display, with its effects."""
+        if self._kinds:
+            self.ren.backdrop(self._rack.run(self.image(), self.studio.plans.mapping.chain()))
+        else:
+            super().show()
 
     # -- frames ----------------------------------------------------------------------
     def step(self, dt, now):
@@ -162,16 +190,16 @@ class LightShow(Player):
         if not self.ready:
             return False
         now, dt = time.monotonic(), max(dt, 1e-3)
-        self.house.listen(dt, self.studio.show_sensitivity / 100)
+        self.attend(dt)
         if not self.step(dt, now):
             return False
-        self.house.time += dt
+        self._chain()
         self._watch(now)
         self.steer.advance(dt)
         act = self.now
-        if act.frames in PROBES and act.picture.id not in self.house.heavy:
+        if act.frames - self._since in PROBES and act.picture.id not in self.house.heavy:
             took = self._measure(self.move, self.steer)
-            if act.frames - 1 in PROBES:    # and not the visual that is leaving
+            if act.frames - self._since - 1 in PROBES:    # and not the visual that is leaving
                 self._probes.append(took)
                 self._fit(act)
         else:
@@ -180,7 +208,7 @@ class LightShow(Player):
             self._display.append(self._measure(self.show))
         else:
             self.show()
-        self._light_up(now, self._seen)
+        self._light_up(now, self.glance if self._kinds else self._seen)     # an effect may well make everything dark
         return True
 
     def _measure(self, work, *arguments):

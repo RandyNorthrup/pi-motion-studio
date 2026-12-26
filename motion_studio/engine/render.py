@@ -43,10 +43,15 @@ _QUADS, _FULL, _GRID, _PATCH, _SHAPES = range(5)  # kinds of commands
 BLENDS = {               # how the colors of a patch and those behind it are weighed
     "normal": (G.ONE, G.ONE_MINUS_SRC_ALPHA), "add": (G.ONE, G.ONE), "screen": (G.ONE, G.ONE_MINUS_SRC_COLOR),
     "multiply": (G.DST_COLOR, G.ONE_MINUS_SRC_ALPHA),
+    "exclusion": (G.ONE_MINUS_DST_COLOR, G.ONE_MINUS_SRC_COLOR),
+    "subtract": (G.ONE, G.ONE), "lighten": (G.ONE, G.ONE), "darken": (G.ONE, G.ONE),     # with one of EQUATIONS
     "invert": (G.ONE_MINUS_DST_COLOR, G.ONE_MINUS_SRC_COLOR),  # white turns everything over, and gray does it in part
     "empty": (G.ZERO, G.ZERO),       # nothing is left of either
     "least": (G.ZERO, G.SRC_COLOR),  # the darker one of both, or their product where the graphics chip cannot compare
 }
+
+EQUATIONS = {"subtract": G.FUNC_REVERSE_SUBTRACT, "lighten": G.MAX, "darken": G.MIN}
+INSTEAD = {"lighten": "screen", "darken": "multiply"}    # where the graphics chip cannot compare
 
 _SPRITE_VS = """
 attribute vec2 a_pos; attribute vec2 a_uv; attribute vec4 a_rgba;
@@ -145,6 +150,7 @@ class Texture:
     """An image on the graphics chip."""
 
     uv = (0.0, 0.0, 1.0, 1.0)
+    clear = False           # whether an offscreen image has clear parts, for those who care
 
     def __init__(self, renderer, width, height, fmt=G.RGBA, *, mipmap=False, repeat=False, smooth=True):
         self.ren, self.width, self.height, self.fmt = renderer, width, height, fmt
@@ -449,7 +455,11 @@ class Renderer:
     def patch(self, shader, box, warp, *textures, blend="normal", **uniforms):
         """Draw the rectangle ``box`` (left, top, right, bottom). ``warp`` is the 3 x 3 matrix from places on the display to places in an image."""
         columns = {name: tuple(map(float, column)) for name, column in zip(("u_x", "u_y", "u_1"), np.transpose(warp), strict=True)}
-        self._note(_PATCH, shader, self._sources(textures), BLENDS[blend], {**uniforms, **columns, "u_box": tuple(map(float, box))})
+        self._note(_PATCH, shader, self._sources(textures), self.blend(blend), {**uniforms, **columns, "u_box": tuple(map(float, box))})
+
+    def blend(self, name):
+        """The one of BLENDS that this graphics chip uses for a patch."""
+        return name if self.compares else INSTEAD.get(name, name)
 
     def quads(self, shader, corners, *textures, blend="normal", rows=None, **uniforms):
         """Draw quads with a ``grid_shader``, from an (n, 4, 4) array of corners (x, y, u, v). ``rows`` of an offscreen image limits that to a first and a last one."""
@@ -552,11 +562,15 @@ class Renderer:
         for unit, texture in enumerate(textures):
             self.bind(unit, texture)
         gl.glEnable(G.BLEND)
-        gl.glBlendFunc(*blend)
+        gl.glBlendFunc(*BLENDS[blend])
+        if blend in EQUATIONS:
+            gl.glBlendEquation(EQUATIONS[blend])
         gl.glBindBuffer(G.ARRAY_BUFFER, self._full_vbo)
         self._arrays(0b001)
         gl.glVertexAttribPointer(0, 2, G.FLOAT, 0, 0, None)
         gl.glDrawArrays(G.TRIANGLE_STRIP, 0, 4)
+        if blend in EQUATIONS:
+            gl.glBlendEquation(G.FUNC_ADD)
         gl.glBlendFunc(*BLENDS["normal"])
 
     def _run_grid(self, shader, points, columns, textures, uniforms):

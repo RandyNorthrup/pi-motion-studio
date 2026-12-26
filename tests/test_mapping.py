@@ -321,7 +321,8 @@ def test_a_soft_edge_fades_to_the_middle(gfx):
 
 @pytest.mark.parametrize("blend, much, result", [
     ("normal", 1, (200, 100, 0)), ("normal", 0.5, (125, 100, 50)), ("add", 1, (250, 200, 100)), ("add", 0.5, (150, 150, 100)), ("screen", 1, (211, 161, 100)),
-    ("multiply", 1, (39, 39, 0)), ("multiply", 0.5, (45, 70, 50)),
+    ("multiply", 1, (39, 39, 0)), ("multiply", 0.5, (45, 70, 50)), ("lighten", 1, (200, 100, 100)), ("lighten", 0.4, (80, 100, 100)), ("darken", 1, (50, 100, 0)),
+    ("darken", 0.8, (50, 100, 51)), ("subtract", 1, (0, 0, 100)), ("subtract", 0.2, (10, 80, 100)), ("exclusion", 1, (172, 122, 100)),
 ])
 def test_ways_to_mix(gfx, blend, much, result):
     color = painted(gfx, (200, 100, 0), Zone("z"), ground=(50, 100, 100), much=much, blend=blend)[300, 300]

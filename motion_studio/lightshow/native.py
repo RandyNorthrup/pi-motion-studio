@@ -119,6 +119,7 @@ class Engine(Sheet):
              C.c_float, C.c_void_p),
             ("names", C.c_char_p), ("hidden_names", C.c_char_p), ("operations", C.c_char_p), ("columns", C.c_int), ("rows", C.c_int),
             ("number", C.c_double, C.c_void_p, C.c_int, C.c_int),
+            ("levels", None, C.c_void_p),
         ):
             function = getattr(library, name)
             function.restype, function.argtypes = result, arguments
@@ -153,6 +154,12 @@ class Engine(Sheet):
         """
         self._alone()
         self.library.hear(self._checked(sound), gain, extra, fps)
+
+    def levels(self):
+        """How much bass, mids and treble there is now. Each is about 1 on average, however loud the music is."""
+        found = (C.c_double * 3)()
+        self.library.levels(found)
+        return tuple(found)
 
     @staticmethod
     def _checked(sound):

@@ -10,12 +10,13 @@ frame while a phone is editing the next.
 from dataclasses import asdict, dataclass, field, fields, replace
 import json
 import logging
-import math
 import os
 import threading
 
 from .. import config
-from . import forms, paths
+from . import checks, effects, forms, paths
+from .checks import Mistake
+from .drive import Drive
 from .library import POOLS
 from .shapes import UNIT, area, convex, crossing, pixels, proportion, rectangle
 
@@ -23,7 +24,8 @@ log = logging.getLogger(__name__)
 
 SHAPES = "rectangle", "ellipse", "polygon", "figure", "text"      # a figure is one of the ready shapes of forms.py
 FITS = "window", "cover", "contain", "stretch"  # the zone is a window to the stage, or the picture fills it, lies in it as a whole, or is stretched to its size
-BLENDS = "normal", "add", "screen", "multiply"
+BLENDS = "normal", "add", "screen", "multiply", "lighten", "darken", "subtract", "exclusion"
+SIDES = "", "a", "b"    # of the crossfader
 CONTENTS = "show", "visual", "setlist", "picture", "video", "color", "black"
 CHANGES = "melt", "fade", "cut", "black"        # how one visual of a setlist follows another
 UNITS = "seconds", "bars"
@@ -32,67 +34,12 @@ FAR = 0.5               # how far outside of the stage a corner may be
 STEPS = 100             # that can be undone
 
 
-class Mistake(ValueError):
-    """Something that somebody has sent makes no sense. The text says what."""
-
-
-# -- reading ----------------------------------------------------------------------------
-def _text(value, most=60):
-    if not isinstance(value, str):
-        raise Mistake("a name has to be text")
-    return "".join(c for c in " ".join(value.split()) if c.isprintable())[:most]
-
-
-def _number(value, low, high, what):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise Mistake(f"{what} has to be a number")
-    return round(min(high, max(low, float(value))), 5)
-
-
-def _one(value, options, what):
-    if value not in options:
-        raise Mistake(f"{what} has to be one of {', '.join(options)}")
-    return value
-
-
-def _yes(value, what):
-    if not isinstance(value, bool):
-        raise Mistake(f"{what} has to be true or false")
-    return value
-
-
-def _id(value):
-    if not (isinstance(value, str) and 0 < len(value) <= 16 and value.isascii() and value.isalnum()):
-        raise Mistake("this has no valid number")
-    return value
-
-
-def _list(value, most, what):
-    if not isinstance(value, (list, tuple)):
-        raise Mistake(f"{what} have to be a list")
-    if len(value) > most:
-        raise Mistake(f"no more than {most} {what} are possible")
-    return value
-
-
 def _points(value, least, most, what):
-    points = tuple((_number(p[0], -FAR, 1 + FAR, "a corner"), _number(p[1], -FAR, 1 + FAR, "a corner")) if isinstance(p, (list, tuple)) and len(p) == 2
-                   else _list(None, 0, what) for p in _list(value, most, what))
+    points = tuple((checks.number(p[0], -FAR, 1 + FAR, "a corner"), checks.number(p[1], -FAR, 1 + FAR, "a corner")) if isinstance(p, (list, tuple)) and len(p) == 2
+                   else checks.list_of(None, 0, what) for p in checks.list_of(value, most, what))
     if len(points) < least:
         raise Mistake(f"{what} need at least {least} corners")
     return points
-
-
-def _table(value, what):
-    if not isinstance(value, dict):
-        raise Mistake(f"{what} cannot be read")
-    return value
-
-
-def _unique(things, what):
-    if len({thing.id for thing in things}) != len(things):
-        raise Mistake(f"two {what} have the same number")
-    return things
 
 
 # -- the parts of a mapping -----------------------------------------------------------------
@@ -107,16 +54,16 @@ class Content:
 
     @classmethod
     def read(cls, data):
-        data = _table(data, "the content of a layer")
-        kind = _one(data.get("kind", "show"), CONTENTS, "the content")
-        key, color = _text(data.get("key", ""), 80), _list(data.get("color", (255, 255, 255)), 3, "colors")
+        data = checks.table(data, "the content of a layer")
+        kind = checks.one(data.get("kind", "show"), CONTENTS, "the content")
+        key, color = checks.text(data.get("key", ""), 80), checks.list_of(data.get("color", (255, 255, 255)), 3, "colors")
         if kind in ("visual", "setlist", "picture", "video") and not key:
             raise Mistake("choose what this layer shows")
         if kind in ("picture", "video") and (key.startswith(".") or "/" in key or "\\" in key):
             raise Mistake("there is no such file")
         if len(color) != 3:
             raise Mistake("a color has three numbers")
-        return cls(kind, key, _text(data.get("name", ""), 120), tuple(int(_number(c, 0, 255, "a color")) for c in color))
+        return cls(kind, key, checks.text(data.get("name", ""), 120), tuple(int(checks.number(c, 0, 255, "a color")) for c in color))
 
 
 @dataclass(frozen=True)
@@ -127,12 +74,16 @@ class Layer:
     on: bool = True
     opacity: float = 1.0
     blend: str = "normal"
+    side: str = ""                  # of the crossfader. Without one it is always there
+    move: Drive | None = None       # what moves the opacity
+    effects: tuple = ()
 
     @classmethod
     def read(cls, data):
-        data = _table(data, "a layer")
-        return cls(_id(data.get("id")), _text(data.get("name", "")) or "Layer", Content.read(data.get("content", {})), _yes(data.get("on", True), "on"),
-                   _number(data.get("opacity", 1.0), 0, 1, "the opacity"), _one(data.get("blend", "normal"), BLENDS, "the blend"))
+        data = checks.table(data, "a layer")
+        return cls(checks.id_of(data.get("id")), checks.text(data.get("name", "")) or "Layer", Content.read(data.get("content", {})), checks.yes(data.get("on", True), "on"),
+                   checks.number(data.get("opacity", 1.0), 0, 1, "the opacity"), checks.one(data.get("blend", "normal"), BLENDS, "the blend"),
+                   checks.one(data.get("side", ""), SIDES, "the side"), Drive.read(data["move"]) if data.get("move") else None, effects.read_all(data.get("effects")))
 
 
 @dataclass(frozen=True)
@@ -165,10 +116,10 @@ class Zone:
 
     @classmethod
     def read(cls, data, layers=None):
-        data = _table(data, "a zone")
-        shape = _one(data.get("shape", "rectangle"), SHAPES, "the shape")
-        figure = _one(data.get("figure"), tuple(forms.FIGURES), "the ready shape") if shape == "figure" else ""
-        text = _text(data.get("text", ""), forms.MOST_LETTERS).strip() if shape == "text" else ""
+        data = checks.table(data, "a zone")
+        shape = checks.one(data.get("shape", "rectangle"), SHAPES, "the shape")
+        figure = checks.one(data.get("figure"), tuple(forms.FIGURES), "the ready shape") if shape == "figure" else ""
+        text = checks.text(data.get("text", ""), forms.MOST_LETTERS).strip() if shape == "text" else ""
         if shape == "text" and not text:
             raise Mistake("type some letters or a number")
         if forms.missing(text):
@@ -184,14 +135,14 @@ class Zone:
         if shape == "polygon" and (abs(area(points)) < 1e-5 or crossing(points)):
             raise Mistake("the outline crosses itself")
         turn = data.get("turn", 0)
-        shown = tuple(dict.fromkeys(_id(number) for number in _list(data.get("layers", ()), MOST_LAYERS, "layers")))
-        return cls(_id(data.get("id")), _text(data.get("name", "")) or "Zone", shape, points, frame or None,
-                   shown if layers is None else tuple(number for number in shown if number in layers), _one(data.get("fit", "window"), FITS, "the fit"),
-                   turn if type(turn) is int and 0 <= turn < 4 else 0, _yes(data.get("flip", False), "flip"), _number(data.get("soft", 0.0), 0, 1, "the soft edge"),
-                   _yes(data.get("outside", False), "outside"), _yes(data.get("on", True), "on"), _number(data.get("opacity", 1.0), 0, 1, "the opacity"),
-                   figure, text, path, _one(data.get("way", "loop"), paths.WAYS, "the way"), _yes(data.get("curved", True), "curved"),
-                   _one(data.get("facing", "still"), paths.FACINGS, "the facing"), _number(data.get("lap", 8.0), 0.25, 600, "the time"),
-                   _one(data.get("lap_unit", "seconds"), UNITS, "the unit"), _number(data.get("lead", 0.0), 0, 1, "the start"), _yes(data.get("moves", True), "moves"))
+        shown = tuple(dict.fromkeys(checks.id_of(number) for number in checks.list_of(data.get("layers", ()), MOST_LAYERS, "layers")))
+        return cls(checks.id_of(data.get("id")), checks.text(data.get("name", "")) or "Zone", shape, points, frame or None,
+                   shown if layers is None else tuple(number for number in shown if number in layers), checks.one(data.get("fit", "window"), FITS, "the fit"),
+                   turn if type(turn) is int and 0 <= turn < 4 else 0, checks.yes(data.get("flip", False), "flip"), checks.number(data.get("soft", 0.0), 0, 1, "the soft edge"),
+                   checks.yes(data.get("outside", False), "outside"), checks.yes(data.get("on", True), "on"), checks.number(data.get("opacity", 1.0), 0, 1, "the opacity"),
+                   figure, text, path, checks.one(data.get("way", "loop"), paths.WAYS, "the way"), checks.yes(data.get("curved", True), "curved"),
+                   checks.one(data.get("facing", "still"), paths.FACINGS, "the facing"), checks.number(data.get("lap", 8.0), 0.25, 600, "the time"),
+                   checks.one(data.get("lap_unit", "seconds"), UNITS, "the unit"), checks.number(data.get("lead", 0.0), 0, 1, "the start"), checks.yes(data.get("moves", True), "moves"))
 
     @property
     def travels(self):
@@ -206,23 +157,42 @@ class Zone:
 
 @dataclass(frozen=True)
 class Mapping:
-    """``layers`` begins with the lowest one."""
+    """``layers`` begins with the lowest one. ``effects`` are those of everything, also while the show has the whole projection."""
 
     layers: tuple = (Layer("l1", "Show"),)
     zones: tuple = (Zone("z1", "Everything", layers=("l1",)),)
+    effects: tuple = ()
 
     @classmethod
     def read(cls, data):
-        data = _table(data, "the mapping")
-        layers = _unique(tuple(map(Layer.read, _list(data.get("layers", ()), MOST_LAYERS, "layers"))), "layers")
+        data = checks.table(data, "the mapping")
+        layers = checks.unique(tuple(map(Layer.read, checks.list_of(data.get("layers", ()), MOST_LAYERS, "layers"))), "layers")
         numbers = {layer.id for layer in layers}
-        return cls(layers, _unique(tuple(Zone.read(zone, numbers) for zone in _list(data.get("zones", ()), MOST_ZONES, "zones")), "zones"))
+        return cls(layers, checks.unique(tuple(Zone.read(zone, numbers) for zone in checks.list_of(data.get("zones", ()), MOST_ZONES, "zones")), "zones"),
+                   effects.read_all(data.get("effects")))
 
     def layer(self, number):
         return next((layer for layer in self.layers if layer.id == number), None)
 
     def zone(self, number):
         return next((zone for zone in self.zones if zone.id == number), None)
+
+    def chain(self, layer=None):
+        """The effects of a layer and of everything, in the order in which they work, each with a key of its own."""
+        return [*((("layer", effect.id), effect) for effect in (layer.effects if layer else ())), *((("all", effect.id), effect) for effect in self.effects)]
+
+    def with_effects(self, layer, chain):
+        """Other effects for a layer, or for everything with ``""``."""
+        return self.with_layer(layer, effects=chain) if layer else replace(self, effects=chain)
+
+    def effects_of(self, layer):
+        """The effects of a layer, or of everything for ``""``."""
+        if not layer:
+            return self.effects
+        there = self.layer(layer)
+        if there is None:
+            raise Mistake("somebody has deleted this")
+        return there.effects
 
     def with_layer(self, number, **changes):
         return replace(self, layers=tuple(replace(layer, **changes) if layer.id == number else layer for layer in self.layers))
@@ -269,7 +239,7 @@ def sent(mapping, number, kind):
     if not kind:
         return mapping.with_zone(number, path=())
     middle = [sum(place) / len(zone.points) for place in zip(*zone.points, strict=True)]
-    path, way, curved = paths.ready(_one(kind, tuple(paths.READY), "the path"), middle)
+    path, way, curved = paths.ready(checks.one(kind, tuple(paths.READY), "the path"), middle)
     return mapping.with_zone(number, path=path, way=way, curved=curved, moves=True)
 
 
@@ -338,19 +308,19 @@ class Entry:
 
     @classmethod
     def read(cls, data):
-        data = _table(data, "an entry")
-        kind = _one(data.get("kind", "visual"), ("visual", "shuffle"), "the entry")
-        key, pool = _text(data.get("key", ""), 80), _one(data.get("pool", "best"), (*POOLS, "picks"), "the pool")
-        picks = tuple((_text(pick[0], 80), _text(pick[1], 120)) if isinstance(pick, (list, tuple)) and len(pick) == 2 else _list(None, 0, "visuals")
-                      for pick in _list(data.get("picks", ()), MOST_PICKS, "visuals"))
+        data = checks.table(data, "an entry")
+        kind = checks.one(data.get("kind", "visual"), ("visual", "shuffle"), "the entry")
+        key, pool = checks.text(data.get("key", ""), 80), checks.one(data.get("pool", "best"), (*POOLS, "picks"), "the pool")
+        picks = tuple((checks.text(pick[0], 80), checks.text(pick[1], 120)) if isinstance(pick, (list, tuple)) and len(pick) == 2 else checks.list_of(None, 0, "visuals")
+                      for pick in checks.list_of(data.get("picks", ()), MOST_PICKS, "visuals"))
         if kind == "visual" and not key:
             raise Mistake("choose a visual for the entry")
         if kind == "shuffle" and pool == "picks" and not picks:
             raise Mistake("choose some visuals to shuffle")
-        unit = _one(data.get("unit", "seconds"), UNITS, "the unit")
-        return cls(_id(data.get("id")), kind, key, _text(data.get("name", ""), 120), pool, picks, _number(data.get("every", 0), 0, 3600, "the time of a visual"),
-                   _number(data.get("length", 30), 1, 36000, "the length"), unit, _yes(data.get("hold", False), "hold"),
-                   _one(data.get("change", "melt"), CHANGES, "the transition"), _number(data.get("change_seconds", 2.5), 0.1, 20, "the transition"))
+        unit = checks.one(data.get("unit", "seconds"), UNITS, "the unit")
+        return cls(checks.id_of(data.get("id")), kind, key, checks.text(data.get("name", ""), 120), pool, picks, checks.number(data.get("every", 0), 0, 3600, "the time of a visual"),
+                   checks.number(data.get("length", 30), 1, 36000, "the length"), unit, checks.yes(data.get("hold", False), "hold"),
+                   checks.one(data.get("change", "melt"), CHANGES, "the transition"), checks.number(data.get("change_seconds", 2.5), 0.1, 20, "the transition"))
 
 
 @dataclass(frozen=True)
@@ -360,9 +330,9 @@ class Setlist:
 
     @classmethod
     def read(cls, data):
-        data = _table(data, "the setlist")
-        return cls(_unique(tuple(map(Entry.read, _list(data.get("entries", ()), MOST_ENTRIES, "entries"))), "entries"),
-                   _one(data.get("end", "loop"), ("loop", "stop"), "the end"))
+        data = checks.table(data, "the setlist")
+        return cls(checks.unique(tuple(map(Entry.read, checks.list_of(data.get("entries", ()), MOST_ENTRIES, "entries"))), "entries"),
+                   checks.one(data.get("end", "loop"), ("loop", "stop"), "the end"))
 
 
 # -- the file -------------------------------------------------------------------------------
@@ -415,7 +385,7 @@ class Plans:
         """Everything of a table that makes sense."""
         for name, value in (table if isinstance(table, dict) else {}).items():
             try:
-                yield _text(name), read(value)
+                yield checks.text(name), read(value)
             except Mistake as error:
                 log.warning("left out %s of the mappings: %s", name, error)
 
@@ -476,7 +446,7 @@ class Plans:
     # -- by name ----------------------------------------------------------------------------------
     @staticmethod
     def _named(name, table):
-        name = _text(name)
+        name = checks.text(name)
         if not name:
             raise Mistake("this needs a name")
         if name not in table and len(table) >= MOST_SAVED:
@@ -539,12 +509,12 @@ def edited(mapping, edits):
 
     Each change touches only what it names, so that several people and faders can work at the same time.
     """
-    data = {"layers": [asdict(layer) for layer in mapping.layers], "zones": [asdict(zone) for zone in mapping.zones]}
-    for edit in _list(edits, 200, "changes"):
-        edit = _table(edit, "a change")
-        part, do = _one(edit.get("part"), ("layers", "zones"), "the part"), _one(edit.get("do", "set"), ("set", "add", "move", "delete"), "the change")
+    data = {"layers": [asdict(layer) for layer in mapping.layers], "zones": [asdict(zone) for zone in mapping.zones], "effects": [asdict(effect) for effect in mapping.effects]}
+    for edit in checks.list_of(edits, 200, "changes"):
+        edit = checks.table(edit, "a change")
+        part, do = checks.one(edit.get("part"), ("layers", "zones"), "the part"), checks.one(edit.get("do", "set"), ("set", "add", "move", "delete"), "the change")
         things, number = data[part], edit.get("id")
-        value, to = _table(edit.get("value", {}), "the value"), edit.get("to", len(things))
+        value, to = checks.table(edit.get("value", {}), "the value"), edit.get("to", len(things))
         at = next((place for place, thing in enumerate(things) if thing["id"] == number), None)
         if type(to) is not int:
             raise Mistake("the place must be a number")
@@ -559,6 +529,40 @@ def edited(mapping, edits):
         else:
             things[at] = {**things[at], **value, "id": number}
     return Mapping.read(data)
+
+
+def rewired(mapping, layer, do, facts):
+    """A mapping after a change to the effects of a layer, or to those of everything for ``layer`` ``""``: (the mapping, the effect or "").
+
+    ``do`` is "add" with a ``kind``, "set" with what changes, "delete", "move" with ``to``, or "clear".
+    """
+    chain = list(mapping.effects_of(layer))
+    checks.one(do, ("add", "set", "delete", "move", "clear"), "the change")
+    number = facts.get("id")
+    at = next((place for place, effect in enumerate(chain) if effect.id == number), None)
+    if do == "clear":
+        return mapping.with_effects(layer, ()), ""
+    if do == "add":
+        if len(chain) >= effects.MOST:
+            raise Mistake(f"there is room for {effects.MOST} effects. Remove one that you do not need")
+        number = fresh_id("e", {effect.id for effect in chain})
+        chain.append(effects.Effect.read({**checks.table(facts.get("value", {}), "the effect"), "id": number, "kind": facts.get("kind")}))
+    elif at is None:
+        raise Mistake("somebody has deleted this")
+    elif do == "delete":
+        del chain[at]
+    elif do == "move":
+        to = facts.get("to")
+        if type(to) is not int:
+            raise Mistake("the place must be a number")
+        chain.insert(max(0, to), chain.pop(at))
+    else:
+        there = asdict(chain[at])
+        value = checks.table(facts.get("value", {}), "the value")
+        kind = value.get("kind", there["kind"])
+        start = there if kind == there["kind"] else {"on": there["on"], "amount": there["amount"]}
+        chain[at] = effects.Effect.read({**start, **value, "id": number, "kind": kind})
+    return mapping.with_effects(layer, tuple(chain)), number
 
 
 def fresh_id(letter, taken):

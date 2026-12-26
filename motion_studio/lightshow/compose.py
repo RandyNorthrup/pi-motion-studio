@@ -47,7 +47,11 @@ void main() {
 #ifdef EDGE
   vec2 q = abs(spot.xy / spot.z - 0.5); a *= step(max(q.x, q.y), 0.5);
 #endif
+#ifdef DARKEN
+  gl_FragColor = 1.0 - a * (1.0 - light);
+#else
   gl_FragColor = light * a;
+#endif
 }
 """
 
@@ -203,9 +207,10 @@ class Compositor:
             if area[2] - area[0] < 1 or area[3] - area[1] < 1:
                 return      # it is not on the stage now
         color = picture if isinstance(picture, tuple) else None
-        clear = isinstance(picture, Texture) and picture.fmt == RGBA  # a picture may have holes, and a visual has none
+        clear = isinstance(picture, Texture) and picture.fmt == RGBA or getattr(getattr(picture, "tex", None), "clear", False)  # a picture may have holes, and a visual has none
+        blend = self.ren.blend(blend)
         edge = color is None and place.zone.fit == "contain"
-        parts = "".join(f"#define {name}\n" for name, wanted in (("COLOR", color is not None), ("CLEAR", clear), ("MASK", place.masked), ("EDGE", edge),
+        parts = "".join(f"#define {name}\n" for name, wanted in (("COLOR", color is not None), ("CLEAR", clear), ("MASK", place.masked), ("EDGE", edge), ("DARKEN", blend == "darken"),
                                                               ("MOVED", travels), ("AROUND", travels and place.zone.outside)) if wanted)
         shader = self.ren.patch_shader(parts + _PLACE)
         if color is not None:

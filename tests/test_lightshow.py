@@ -604,7 +604,7 @@ def test_visuals_change_after_the_chosen_time(stage, order):
 
 
 def test_changes_wait_for_the_bar_if_the_beat_is_known(stage, monkeypatch):
-    lights, clock = begin(stage), SimpleNamespace(tempo=120.0, bar=7, bar_position=2.0)
+    lights, clock = begin(stage), SimpleNamespace(tempo=120.0, bar=7, bar_position=2.0, place=30.0)
     monkeypatch.setattr(stage.studio, "clock", clock)
     stage.studio.apply({"show_order": "loop", "show_seconds": 5})
     on = lights.picture.id
