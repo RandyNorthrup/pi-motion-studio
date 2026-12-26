@@ -178,6 +178,20 @@ def test_the_button_in_the_middle_tells_what_the_others_do(stage, player, shown,
     assert {"Triangle", "L1", "PS button: help.  Hold it: back to Pi Home"} <= set(shown)
 
 
+def test_a_controller_that_comes_or_goes_does_not_disturb_the_show(stage, player, monkeypatch):
+    studio, desk = stage.studio, player.desk
+    studio.show_qr_overlay = False
+    monkeypatch.setattr(Pad, "plugged", [("Xbox Wireless Controller", 9)])
+    studio.set_toast("")
+    player.send(pygame.CONTROLLERDEVICEADDED, device_index=0)
+    stage.run(0.05)
+    assert studio.toast[0].startswith("Controller connected") and studio.toast[2] <= time.monotonic(), "a phone can read it, the projection stays as it is"
+    desk.do("bar")
+    player.send(pygame.CONTROLLERDEVICEREMOVED, instance_id=9)
+    stage.run(0.05)
+    assert studio.toast[0] == "Controller disconnected" and studio.toast[2] > time.monotonic() + 3, "somebody is at the bar and wants to know"
+
+
 def test_the_help_belongs_to_what_is_open_and_leads_back_there(stage, player, shown):
     desk = player.desk
     for screen, title in ((lambda: desk.do("bar"), "In the bar"), (lambda: desk.do("list"), "In the library"), (lambda: desk.do("sound"), "On the page of the sound"),

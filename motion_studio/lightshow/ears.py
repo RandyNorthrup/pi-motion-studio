@@ -79,7 +79,7 @@ class Ears:
                 self.found = [*computers, *self.bluetooth.inputs, *cables]
                 strangers = {sound.id: sound.name for sound in computers if sound.id not in self.studio.computers}
                 for name in (strangers[key] for key in strangers.keys() - (known or set())):
-                    self.studio.set_toast(f"{name} can send its sound. Choose it as audio input.", seconds=5.0)
+                    self.studio.set_toast(f"{name} can send its sound. Choose it as audio input.", seconds=5.0, quiet=True)
                 known = set(strangers)
             except Exception:  # whatever goes wrong with one of them must not stop the search
                 log.exception("cannot look for audio inputs")

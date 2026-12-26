@@ -522,7 +522,7 @@ class Desk:
         mapping = under in ON_MAP or bool(self.pick) or under == "keys" and self.keys.back in ON_MAP
         if self.open and self.idle > (MAP_PATIENCE if mapping else LONG_PATIENCE if self.open in ("sound", "help") else PATIENCE) or self.studio.live and mapping:
             self.open, self.pick = "", None
-        before = self.open      # the key that opens a menu is not a part of the text
+        self.studio.menu = before = self.open       # the key that opens a menu is not a part of the text
         for name in pressed:
             self._press(name)
         self._hold()
@@ -563,7 +563,7 @@ class Desk:
         if name in ("pad new", "pad gone"):
             menu = "Options" if self.inputs.playstation else "Menu"
             new = name == "pad new"
-            self.studio.set_toast(f"Controller connected. {menu} opens the bar, {self.inputs.home} shows help." if new else "Controller disconnected", "good" if new else "bad", 5.0)
+            self.studio.set_toast(f"Controller connected. {menu} opens the bar, {self.inputs.home} shows help." if new else "Controller disconnected", "good" if new else "bad", 5.0, quiet=True)
             return
         what = {"map": MAP, "keys": keypad.WORDS}.get(self.open, MENU).get(name) if self.open else None
         if self.open in ("", "bar"):
