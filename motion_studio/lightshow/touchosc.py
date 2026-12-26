@@ -614,7 +614,7 @@ class Layout:
         self.sides(sides, number)
 
     def sides(self, area, number):
-        self.options(area, f"/layer/{number}/side", {"both": "Both", "a": "A", "b": "B"}, 3)
+        self.options(area, f"/layer/{number}/side", {"always": "Always", "a": "A", "b": "B"}, 3)
 
     def chain(self, path, number=0):
         """The page with the effects of a layer, or without a number with those of everything."""

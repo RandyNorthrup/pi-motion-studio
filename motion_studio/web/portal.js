@@ -28,7 +28,7 @@ const KEYS = [  // what, and how: controller, keyboard, mouse
   ["The same while live", "Hold Menu", "Hold Enter", "Hold right button"],
   ["Library", "In the bar", "L, then type", "In the bar"],
   ["Mapping", "In the bar", "M", "In the bar"],
-  ["Sound", "In the bar", "F3", "In the bar"],
+  ["Sound", "In the bar", "F3", "In the bar"], ["Effects", "In the bar", "F4", "In the bar"],
   ["Tap the tempo", "In the bar", "T", "In the bar"],
   ["Move the beat", "", "[ and ]", ""],
   ["Help", "Xbox or PS button", "H or F1", "In the bar"],

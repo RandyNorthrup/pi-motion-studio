@@ -455,6 +455,15 @@ class Plans:
             return True
 
     # -- by name ----------------------------------------------------------------------------------
+    def take_back(self, gesture):
+        """End this gesture as if it had never been, if it is still the last one. There is nothing to undo or to redo after that."""
+        with self.lock:
+            if not gesture or self._past.gesture != gesture or not self._past.before:
+                return False
+            self.mapping, self._past.gesture = self._past.before.pop(), ""
+            self._changed()
+            return True
+
     @staticmethod
     def _named(name, table):
         name = checks.text(name)

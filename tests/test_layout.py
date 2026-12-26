@@ -1,10 +1,13 @@
 """Nothing at the projection overlaps, is cut off or too small to read, whatever the names are and whichever controller is there."""
 
+from dataclasses import asdict, replace
 from types import SimpleNamespace
 
 import pytest
 
 from layout import faults, watched
+from motion_studio.lightshow.drive import Drive
+from motion_studio.lightshow.effects import GROUPS, KINDS, read_all
 from motion_studio.lightshow.helpsheet import SCREENS
 from motion_studio.lightshow.mapdesk import FOUND, LAYERS, MAPPING, MOVEMENT, ZONES
 from motion_studio.lightshow.mapping import Content, sent, with_form
@@ -124,6 +127,57 @@ def test_shapes_and_letters(screen):
     for page in range(2):
         screen.desk.shapes.page = page
         screen.check(f"page {page}")
+
+
+def test_the_effects(screen):
+    desk, plans = screen.desk, screen.studio.plans
+    page = desk.effects
+    desk.do("effects")
+    screen.check("mapping is off")
+    move = {"source": "treble", "low": 0.0, "high": 1.0}
+    chain = [{"id": f"e{number}", "kind": kind, "on": number != 2, "moves": [move if number == 3 else None, *[move if number == 4 else None] * 4]} for number, kind in enumerate(("film", "ripple", "strobe", "dark", "twirl"))]
+    plans.switch(True)
+    plans.change(replace(plans.mapping, effects=read_all([{"id": f"e{number}", "kind": "hue"} for number in range(6)])).with_layer("l1", name=LAYER, effects=read_all(chain), blend="exclusion", move=Drive("treble")))
+    screen.studio.stage_report = {"load": 1.23, "crowded": True, "layers": {}}
+    for page.layer in "", "l1":
+        for key in [row.key for row in page.rows if row.key]:
+            page.focus(key)
+            screen.check(f"{page.layer} {key}")
+    page.knob = 0
+    screen.check("the opacity of a layer")
+    for effect in ("e1", "e3", "e4"):
+        page.effect, page.knob = effect, None
+        for key in [row.key for row in page.rows]:
+            page.focus(key)
+            screen.check(f"{effect} {key}")
+        for page.knob in 0, 1:
+            for key in [row.key for row in page.rows]:
+                page.focus(key)
+                screen.check(f"{effect} {page.knob} {key}")
+    page.press("add")
+    for page.group in range(len(GROUPS)):
+        for key in [row.key for row in page.rows]:
+            page.focus(key)
+            screen.check(f"list {key}")
+    page.group = None
+    screen.studio.stage_report = {}
+
+
+def test_the_longest_words_of_all_effects_have_room(screen):
+    """Every effect with every step of its knobs, and with every knob in motion."""
+    desk, plans = screen.desk, screen.studio.plans
+    desk.do("effects")
+    page = desk.effects
+    for kind, about in KINDS.items():
+        steps = max((len(knob.options) for knob in about.knobs), default=0) or 1
+        for step in range(steps + 1):
+            moves = [asdict(Drive("treble"))] * (len(about.knobs) + 1) if step == steps else []
+            plans.change(replace(plans.mapping, effects=read_all([{"id": "e1", "kind": kind, "knobs": [min(1.0, (step + 0.5) / max(1, len(knob.options))) for knob in about.knobs], "moves": moves}])))
+            page.effect = "e1"
+            screen.check(f"{kind} {step}")
+            if step == 0:
+                page.effect = ""
+                screen.check(kind)
 
 
 def test_the_editor_of_the_mapping(screen):

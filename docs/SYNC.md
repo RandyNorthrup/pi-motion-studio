@@ -117,7 +117,7 @@ Whoever has sent something gets every change back for the next minutes, on the p
 | `/effect/1/on`, `/amount`, `/knob/1` to `/knob/4` | The effects of everything that is shown, 1 to 6 in their order. The knobs go from 0 to 1. |
 | `/layer/1/effect/1/on`, `/amount`, `/knob/1` to `/knob/4` | The same for the effects of a layer |
 | `/mix/fader`, `/mix/to`, `/mix/seconds` | The crossfader, from 0 (A) to 1 (B). `/mix/to b` lets it go to that side by itself, and `/mix/seconds` is how long that takes, 0 to 60. |
-| `/layer/1/side` | `a` or `b`: the side of the crossfader that a layer is on. `both`: it is always there. |
+| `/layer/1/side` | `a` or `b`: the side of the crossfader that a layer is on. `always`: it is there on both sides. |
 | `/mapping/on`, `/undo`, `/redo`, `/load/1` | The mapping, and its scenes by their place in the alphabet |
 | `/sync/tap`, `/downbeat`, `/half`, `/double`, `/earlier`, `/later`, `/source`, `/offset`, `/tempo` | The beat |
 

@@ -234,6 +234,30 @@ def pads(scene, *names):
         desk.inputs.handle(SimpleNamespace(type=pygame.CONTROLLERDEVICEADDED, device_index=number))
 
 
+def effects_at_the_projection(scene):
+    """The column of the effects: those of a layer, one of them, what moves a knob, the list of all, and the help for it."""
+    desk, press, snap = scene.show.desk, Player(scene).press, scene.snap
+    before = scene.studio.plans.mapping
+    scene.dress()
+    scene.studio.apply({"mix": 0})
+    desk.do("effects")
+    snap("effects-everything", 2)
+    press("DPAD_DOWN", "A", "DPAD_DOWN", "DPAD_DOWN", "DPAD_DOWN")
+    snap("effects-knobs")
+    press("DPAD_DOWN", "A", "DPAD_DOWN")
+    snap("effects-moves")
+    press("B", "B", "RIGHTSHOULDER")
+    snap("effects-layer")
+    desk.effects.add()
+    desk.effects.group = 3
+    press("DPAD_DOWN", "DPAD_DOWN", "DPAD_DOWN")
+    snap("effects-choose", 2)
+    press("GUIDE")
+    snap("help-effects")
+    press("GUIDE", "B", "START")
+    scene.studio.plans.change(before)
+
+
 def projection(scene):
     """Every screen at the projection."""
     inputs.controller.Controller = Pad
@@ -316,6 +340,8 @@ def projection(scene):
     press("RIGHTSHOULDER")
     snap("pick-word")
     desk.open = ""
+
+    effects_at_the_projection(scene)
 
     star, *_, heart = scene.shapes()
     desk.do("map")

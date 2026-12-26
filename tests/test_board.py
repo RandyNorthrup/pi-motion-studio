@@ -206,9 +206,9 @@ def test_the_crossfader_from_outside(dressed):
     table.set("/mix/fader", 1)
     table.set("/mix/seconds", 12)
     assert table.get("/mix/to").get() == "b" and dressed.mix_seconds == 12
-    assert [table.get(f"/layer/{number}/side").get() for number in (1, 2, 8)] == ["a", "both", None]
+    assert [table.get(f"/layer/{number}/side").get() for number in (1, 2, 8)] == ["a", "always", None]
     table.set("/layer/2/side", "b")
-    table.set("/layer/1/side", "both")
+    table.set("/layer/1/side", "always")
     table.set("/layer/8/side", "b")
     assert [layer.side for layer in dressed.plans.mapping.layers] == ["", "b", "", ""]
 

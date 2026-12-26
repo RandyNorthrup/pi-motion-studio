@@ -16,7 +16,7 @@ from .mapping import BLENDS, CHANGES, Content, rewired
 
 KINDS = "float", "int", "bool", "choice", "trigger"
 MOST_VISUALS = 9_999_999    # the highest number that a visual can have
-SIDES = {"both": "", "a": "a", "b": "b"}        # of the crossfader. "" would be no address
+SIDES = {"always": "", "a": "a", "b": "b"}      # of the crossfader. "" would be no address
 
 
 class Parameter:
@@ -240,7 +240,7 @@ def going_to(studio):
 
 def side_of(layer):
     """The side of the crossfader that a layer is on, as it is called here. None without a layer."""
-    return None if layer is None else layer.side or "both"
+    return None if layer is None else layer.side or "always"
 
 
 def put_side(plans, board, number, side, gesture):

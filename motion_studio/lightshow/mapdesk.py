@@ -16,6 +16,7 @@ import pygame
 from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, KEY, PANEL, SOFT, WHITE
 from . import finder, forms, paths, shapes
+from .effectdesk import BLENDS_ABOUT
 from .helpsheet import Button
 from .mapping import BLENDS, FAR, FITS, MOST_LAYERS, MOST_ZONES, Content, Layer, Mistake, Zone, at_first, dressed, fresh_id, reformed, sent, with_form
 
@@ -43,10 +44,6 @@ FIT_NAMES = {"window": "Window", "cover": "Fill", "contain": "Whole", "stretch":
 FITS_ABOUT = {
     "window": "Window: the zone is a hole through which the big picture of the whole wall can be seen.", "cover": "Fill: the whole zone is full of its own picture. Some of its edge is cut off.",
     "contain": "Whole: all of the picture fits into the zone. There may be dark edges.", "stretch": "Stretch: the picture is pulled into the shape of the zone.",
-}
-BLENDS_ABOUT = {
-    "normal": "Normal: this layer lies over the ones below and covers them.", "add": "Add: the light of this layer comes on top of the ones below.",
-    "screen": "Screen: like Add, but bright places do not become too bright.", "multiply": "Multiply: only what is bright here lets the layers below through.",
 }
 WAYS_ABOUT = {
     "loop": "Loop: from the last point it goes on to the first, round and round.", "back": "Back, forth: at the last point it turns around.",
