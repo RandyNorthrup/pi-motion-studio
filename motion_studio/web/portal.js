@@ -373,6 +373,7 @@ function openTab(name) {
   all("#tabs button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.tab === name)));
   scrollTo(0, 0);
   if (name === "mapping" && csrf) loadMapping();
+  if (name === "effects" && csrf) loadEffects();
   if (name === "system" && csrf) loadWays();
 }
 all("#tabs button").forEach((b) => { b.onclick = () => openTab(b.dataset.tab); });

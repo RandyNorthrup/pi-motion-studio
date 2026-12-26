@@ -8,6 +8,7 @@
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/portal.css">
 <link rel="stylesheet" href="/mapping.css">
+<link rel="stylesheet" href="/effects.css">
 <link rel="stylesheet" href="/sync.css">
 </head>
 <body data-tab="show">
@@ -26,7 +27,7 @@
   <header class="top">
     <h1>Motion Studio</h1>
     <nav id="tabs" aria-label="Sections">
-      <button data-tab="show">Show</button><button data-tab="library">Library</button><button data-tab="mapping">Mapping</button><button data-tab="system">System</button>
+      <button data-tab="show">Show</button><button data-tab="library">Library</button><button data-tab="mapping">Mapping</button><button data-tab="effects">Effects</button><button data-tab="system">System</button>
     </nav>
     <div id="live" class="choice" role="group" aria-label="Projection">
       <button data-live="false">Setup</button><button data-live="true">Live</button>
@@ -119,7 +120,26 @@
         <div id="map-layers" class="stack"></div>
         <div id="map-setlists" class="stack"></div>
       </div>
-      <dialog id="map-dialog"></dialog>
+    </section>
+
+    <section data-page="effects" class="effects">
+      <div id="fx-off" class="problem line" hidden><span>The projection shows one visual on the whole surface, so only the effects of everything work. Layers and the crossfader need Zones.</span><button id="fx-zones">Turn on Zones</button></div>
+      <div class="panel stack fx-cross">
+        <div class="line"><h3>Crossfader</h3><span id="fx-sides"></span></div>
+        <div class="cross"><button id="fx-a">To A</button><input id="fx-mix" type="range" min="0" max="100" step="1" aria-label="Crossfader, from A to B"><button id="fx-b">To B</button></div>
+      </div>
+      <div class="fx-main">
+        <div id="fx-whose" class="chips" role="group" aria-label="Whose effects"></div>
+        <div id="fx-head" class="line"></div>
+        <div id="fx-chain" class="fx-chain"></div>
+      </div>
+      <div id="fx-layer" class="panel stack" hidden></div>
+      <div class="panel stack fx-setup">
+        <h3>Sides of the crossfader</h3>
+        <p>A layer on a side comes and goes with the crossfader. All others are always there.</p>
+        <div id="fx-layers" class="stack"></div>
+        <label class="fader">To the other side by itself takes <output></output><input type="range" min="0" max="60" step="1" data-setting="mix_seconds" data-unit=" s"></label>
+      </div>
     </section>
 
     <section data-page="system">
@@ -198,7 +218,7 @@
       </div>
       <div class="panel stack">
         <h3>Defaults</h3>
-        <p>Puts all settings back to how they were at first. Favorites, mappings, setlists, the password, phones and computers stay.</p>
+        <p>Puts all settings back to how they were at first, and takes away all effects. Favorites, mappings, setlists, the password, phones and computers stay. Undo on the Effects page brings the effects back.</p>
         <button id="reset">Reset all settings</button>
       </div>
       <form id="change-password" class="panel stack">
@@ -217,10 +237,12 @@
   </div>
 </div>
 
+<dialog id="map-dialog"></dialog>
 <div id="toast" class="toast" role="status"></div>
 <script src="/portal.js"></script>
 <script src="/sync.js"></script>
 <script src="/setlist.js"></script>
+<script src="/effects.js"></script>
 <script src="/mapping.js"></script>
 </body>
 </html>

@@ -18,7 +18,7 @@ until now. With ``time`` times a knob, the picture would race whenever somebody
 moves the knob.
 """
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import cached_property
 
 from . import checks
@@ -274,6 +274,28 @@ class Effect:
     def move(self, number):
         """What moves the amount (0) or a knob (from 1), or None."""
         return self.moves[number] if number < len(self.moves) else None
+
+    def _place(self, number):
+        """Checks the number of a knob, where 0 is the amount."""
+        if type(number) is not int or not 0 <= number <= len(self.knobs):
+            raise checks.Mistake("this effect has no such knob")
+        return number
+
+    def value(self, number):
+        """Where somebody has set the amount (0) or a knob (from 1)."""
+        return self.knobs[number - 1] if number else self.amount
+
+    def turned(self, number, to):
+        """The same with the amount (0) or a knob (from 1) somewhere else."""
+        number, to = self._place(number), checks.number(to, 0, 1, "a knob")
+        return replace(self, knobs=(*self.knobs[:number - 1], to, *self.knobs[number:])) if number else replace(self, amount=to)
+
+    def driven(self, number, drive):
+        """The same with something else that moves the amount or a knob. ``drive`` has what changes of it, and None takes it away."""
+        moves = list(self.moves or (None,) * (len(self.knobs) + 1))
+        there = moves[self._place(number)]
+        moves[number] = None if drive is None else Drive.read({**(asdict(there) if there else {}), **checks.table(drive, "what moves a knob")})
+        return replace(self, moves=tuple(moves) if any(moves) else ())
 
     @property
     def works(self):

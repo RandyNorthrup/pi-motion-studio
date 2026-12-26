@@ -45,6 +45,12 @@ def list_of(value, most, what):
     return value
 
 
+def pair(value, what):
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise Mistake(f"{what} has to be a pair")
+    return value
+
+
 def table(value, what):
     if not isinstance(value, dict):
         raise Mistake(f"{what} cannot be read")

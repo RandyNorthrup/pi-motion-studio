@@ -29,6 +29,8 @@ PAGES = {
     "/portal.js": (WEB_DIR / "portal.js", "text/javascript; charset=utf-8"),
     "/mapping.css": (WEB_DIR / "mapping.css", "text/css; charset=utf-8"),
     "/mapping.js": (WEB_DIR / "mapping.js", "text/javascript; charset=utf-8"),
+    "/effects.css": (WEB_DIR / "effects.css", "text/css; charset=utf-8"),
+    "/effects.js": (WEB_DIR / "effects.js", "text/javascript; charset=utf-8"),
     "/setlist.js": (WEB_DIR / "setlist.js", "text/javascript; charset=utf-8"),
     "/sync.js": (WEB_DIR / "sync.js", "text/javascript; charset=utf-8"),
     "/sync.css": (WEB_DIR / "sync.css", "text/css; charset=utf-8"),
@@ -272,7 +274,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"ok": True})
 
     def post_reset(self, _data):
-        """All settings as in the beginning. What somebody has made stays."""
+        """All settings as in the beginning, without any effect. What somebody has made stays."""
         self.studio.reset()
         self.json({"ok": True})
 
@@ -361,7 +363,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/me": (get_me, True), "/api/status": (get_status, False), "/api/lights": (get_lights, False), "/api/wifi": (get_wifi, False),
         "/api/qr/wifi.png": (get_wifi_code, False), "/api/qr/address.png": (get_address_code, False), "/api/qr/other.png": (get_other_code, False),
         "/api/mapping": (mapping.get_mapping, False), "/api/found.jpg": (mapping.get_found, False),
-        "/api/forms": (mapping.get_forms, False), "/api/word": (mapping.get_word, False),
+        "/api/effects": (mapping.get_effects, False), "/api/forms": (mapping.get_forms, False), "/api/word": (mapping.get_word, False),
         "/api/touchosc": (get_touchosc, False),
     }
     POST = {

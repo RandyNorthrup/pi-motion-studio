@@ -312,7 +312,15 @@ def test_changing_the_effects_of_a_layer_and_of_everything():
     mapping, _ = rewired(mapping, "", "add", {"kind": "glow"})
     assert [len(mapping.effects_of(layer)) for layer in ("l1", "")] == [1, 1] and mapping.chain("l1").kinds == ("mirror", "glow")
     assert not rewired(mapping, "", "clear", {})[0].effects
-    for layer, do, facts in (("gone", "add", {"kind": "hue"}), ("l1", "set", {"id": "e9"}), ("l1", "burn", {}), ("l1", "add", {"kind": "x"}), ("l1", "move", {"id": "e1", "to": "1"})):
+    mapping, _ = rewired(mapping, "l1", "turn", {"id": "e1", "turns": [[2, 0.8], [0, 0.3]]})
+    turned = mapping.effects_of("l1")[0]
+    assert (turned.amount, turned.knobs[1], turned.value(0), turned.value(2)) == (0.3, 0.8, 0.3, 0.8)
+    for drive, then in ({"source": "mid"}, Drive("mid")), ({"low": 0.4}, Drive("mid", low=0.4)), (None, None):
+        mapping, _ = rewired(mapping, "l1", "drive", {"id": "e1", "knob": 1, "drive": drive})
+        assert mapping.effects_of("l1")[0].move(1) == then
+    assert mapping.effects_of("l1")[0].moves == ()
+    for layer, do, facts in (("gone", "add", {"kind": "hue"}), ("l1", "set", {"id": "e9"}), ("l1", "burn", {}), ("l1", "add", {"kind": "x"}), ("l1", "move", {"id": "e1", "to": "1"}),
+                              ("l1", "turn", {"id": "e1", "turns": [[9, 0]]}), ("l1", "turn", {"id": "e1"}), ("l1", "drive", {"id": "e1", "knob": 1, "drive": 5})):
         with pytest.raises(Mistake):
             rewired(mapping, layer, do, facts)
     for _ in range(effects.MOST - 1):

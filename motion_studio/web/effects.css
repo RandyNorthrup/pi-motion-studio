@@ -1,0 +1,78 @@
+/* The Effects page. Colors and keys come from portal.css, and most parts from mapping.css. */
+[data-tab=effects] [data-page=effects] { display: grid; }
+.effects { gap: 12px; align-items: start; grid-template-columns: minmax(0, 1fr); }
+.fx-main { display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+#fx-off button { min-height: 46px; }
+#fx-off span { flex: 1 1 260px; }
+#fx-whose button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#fx-head { justify-content: flex-start; }
+#fx-head .main { min-width: 150px; }
+#fx-head span { color: var(--soft); }
+#fx-head .last { margin-left: auto; display: flex; gap: 6px; }
+#fx-head .last button { min-height: 46px; color: var(--bone); padding: 4px 14px; }
+
+/* the crossfader */
+.cross { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.cross button { min-width: 72px; min-height: 60px; }
+.cross input {
+  appearance: none; width: 100%; height: 72px; cursor: pointer; touch-action: none;
+  background: linear-gradient(var(--black), var(--black)) center / 100% 8px no-repeat, repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 10%) center / calc(100% - 40px) 36px no-repeat;
+}
+.cross input::-webkit-slider-thumb { appearance: none; width: 40px; height: 60px; border-radius: 5px; background: linear-gradient(90deg, transparent 19px, var(--black) 19px 21px, transparent 21px), var(--bone); }
+.cross input::-moz-range-thumb { width: 40px; height: 60px; border: 0; border-radius: 5px; background: linear-gradient(90deg, transparent 19px, var(--black) 19px 21px, transparent 21px), var(--bone); }
+#fx-sides { color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.side { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 12px; align-items: center; border-left: 6px solid var(--mark); padding-left: 10px; }
+.side b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* the chain */
+.fx-chain { display: grid; gap: 12px; align-items: start; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); }
+.fx-chain > p { grid-column: 1 / -1; }
+.effect { display: grid; gap: 10px; min-width: 0; grid-template-columns: minmax(0, 1fr); background: var(--panel); border-radius: 8px; padding: 12px 14px; }
+.effect.off .knob, .effect.off .place { opacity: .4; }
+.effect-top { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
+.effect-top b { font-size: 1.15rem; }
+.effect-top i { font-style: normal; color: var(--soft); margin-right: 8px; }
+.effect-top button { min-height: 46px; min-width: 62px; padding: 4px 12px; }
+.effect .more { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.knob { display: grid; grid-template-columns: minmax(0, 1fr) 76px; gap: 0 12px; align-items: end; }
+.moves { min-height: 44px; padding: 2px 6px; margin-bottom: 2px; font-size: .95rem; }
+.moves[aria-expanded=true]:not([aria-pressed=true]) { background: var(--line); }
+.driven i { grid-column: 1 / -1; height: 8px; margin: 20px 0; border-radius: 4px; background: linear-gradient(var(--amber), var(--amber)) no-repeat var(--black); background-size: 0; position: relative; }
+.driven i::after { content: ""; position: absolute; inset: 0 var(--to) 0 var(--from); min-width: 6px; border-radius: 4px; background: var(--amber); }
+.picks { display: grid; gap: 4px; }
+.picks .steps { grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); }
+.mover { grid-column: 1 / -1; margin: 6px 0 4px; padding: 12px; background: var(--black); border-radius: 6px; }
+.mover .fader input { background: linear-gradient(var(--key), var(--key)) center / 100% 6px no-repeat, repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 10%) center / calc(100% - 26px) 24px no-repeat; }
+.mover .steps { grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); }
+.mover .steps:first-child { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.mover .steps button { padding: 4px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.place { display: grid; gap: 8px; }
+.spot { position: relative; aspect-ratio: 16 / 9; border-radius: 6px; cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; overflow: hidden;
+  background: linear-gradient(var(--line), var(--line)) center / 1px 100% no-repeat, linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat, var(--black); }
+.spot i { position: absolute; left: var(--x); top: var(--y); width: 26px; height: 26px; margin: -13px; border-radius: 50%; border: 5px solid var(--bone); background: var(--black); pointer-events: none; }
+.of { display: flex; align-items: center; gap: 10px; }
+.of .moves { min-width: 76px; margin: 0; }
+
+/* the wall of effects */
+.jumps { position: sticky; top: -16px; z-index: 1; margin: 0 -16px; padding: 8px 16px; background: var(--panel); }
+.jumps button { border: 0; min-height: 44px; padding: 4px 12px; }
+dialog h3 { scroll-margin-top: 112px; }
+.kinds { display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); }
+.kinds button { display: grid; align-content: start; gap: 2px; text-align: left; padding: 10px 14px; }
+.kinds small { color: var(--soft); font-weight: 500; font-size: .95rem; line-height: 1.3; }
+
+@media (min-width: 1000px) {
+  .effects { grid-template-columns: minmax(0, 1fr) 420px; grid-template-rows: auto auto auto 1fr; }
+  #fx-off { grid-column: 1 / -1; }
+  .fx-main { grid-area: 2 / 1 / 5 / 2; }
+  .fx-cross { grid-area: 2 / 2; } #fx-layer { grid-area: 3 / 2; } .fx-setup { grid-area: 4 / 2; }
+}
+@media (min-width: 660px) and (max-width: 999px) and (max-height: 500px) {
+  .effects { grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: auto auto auto 1fr; }
+  #fx-off { grid-column: 1 / -1; }
+  .fx-main { grid-area: 2 / 1 / 5 / 2; }
+  .fx-cross { grid-area: 2 / 2; } #fx-layer { grid-area: 3 / 2; } .fx-setup { grid-area: 4 / 2; }
+  .cross { gap: 8px; } .cross button { min-width: 58px; padding: 4px; }
+  .side { grid-template-columns: minmax(0, 1fr) 176px; }
+}

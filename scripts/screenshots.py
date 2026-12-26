@@ -189,6 +189,17 @@ class Scene:
         for name in "Warehouse", "Blue Room":
             self.act("save", name=name)
 
+    def dress(self):
+        """Effects for a layer and for everything, some knobs that move by themselves, and two sides of the crossfader."""
+        for layer, kind, value in (
+            ("l1", "kaleido", {"knobs": [0.3, 0.2, 0.45], "moves": [None, None, None, {"source": "time", "shape": "wander", "length": 16, "low": 0.3, "high": 0.7}]}), ("l1", "trails", {"amount": 0.8}),
+            ("", "hue", {"moves": [None, {"source": "beat", "shape": "sine", "length": 8, "low": 0.0, "high": 0.5}]}), ("", "bulge", {"knobs": [0.35, 0.4, 0.8, 0.7], "moves": [None, None, None, {"source": "bass", "low": 0.5, "high": 0.9}]}),
+            ("", "vignette", {}),
+        ):
+            self.act("effect", layer=layer, do="add", kind=kind, value=value)
+        self.act("edit", edits=[{"part": "layers", "id": number, "value": {"side": side}} for number, side in (("l1", "a"), ("l2", "b"))])
+        self.studio.apply({"mix": 35})
+
     def visual(self, number):
         picture = self.show.lights.library.picture(number) or self.show.lights.library.picture(self.show.lights.library.ids()[number % 6])
         return {"kind": "visual", "key": picture.key, "name": picture.name}
@@ -403,6 +414,13 @@ class Page:
         self.page.evaluate(script)
         self.page.wait_for_timeout(700)
 
+    def effects(self, layer, more=""):
+        """The effects of a layer, or of everything."""
+        self.tab("effects")
+        self.page.wait_for_function("() => plan && catalog")
+        self.page.evaluate(f"() => {{ whose = '{layer}'; openEffect = openKnob = ''; {more}; drawMapping(); }}")
+        self.page.wait_for_timeout(300)
+
     def panel(self, title):
         """The panel with this heading."""
         return f'.panel:visible:has(h3:text-is("{title}"))'
@@ -482,6 +500,25 @@ def on_a_computer(page):
         page.page.evaluate("() => closeDialog()")
 
 
+def effects_in_the_browser(page):
+    page.open(PHONE)
+    page.effects("")
+    page.snap("page-effects")
+    page.page.click("#fx-head .main")
+    page.snap("page-effects-choose")
+    page.open({**PHONE, "height": TALL})
+    page.effects("", "openKnob = 'all e1 1'; openEffect = 'e1'")
+    page.snap("panel-effect", ".effect", 10)
+    page.effects("l1")
+    page.snap("panel-effects-layer", "#fx-layer", 10)
+    page.snap("panel-crossfader", ".fx-setup", 10)
+    page.open(DESKTOP, 1.0)
+    page.effects("")
+    page.snap("page-effects-desktop")
+    page.page.click("#fx-head .main")
+    page.snap("dialog-effects", "#map-dialog")
+
+
 def shapes_in_the_browser(page, made):
     star, heart = made[0], made[-1]
     page.open(DESKTOP, 1.0)
@@ -518,6 +555,10 @@ def page(scene):
                 on_a_phone(controls, scene)
                 panels_on_a_phone(controls)
                 on_a_computer(controls)
+                dressed = threading.Event()
+                wishes.append(lambda: (scene.dress(), dressed.set()))
+                dressed.wait(30)
+                effects_in_the_browser(controls)
                 made, ready = [], threading.Event()
                 wishes.append(lambda: (made.extend(scene.shapes()), ready.set()))
                 ready.wait(30)

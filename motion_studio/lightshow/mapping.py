@@ -188,6 +188,10 @@ class Mapping:
         """The effects of a layer and then those of everything, or only these without a ``layer``, see ``effects.Chain``."""
         return self._chains[layer]
 
+    def without_effects(self):
+        """No effects, no sides of the crossfader, and nothing that moves a fader by itself."""
+        return replace(self, layers=tuple(replace(layer, effects=(), side="", move=None) for layer in self.layers), effects=())
+
     def with_effects(self, layer, chain):
         """Other effects for a layer, or for everything with ``""``."""
         return self.with_layer(layer, effects=chain) if layer else replace(self, effects=chain)
@@ -500,14 +504,18 @@ class Plans:
             self._changed()
 
     # -- reports --------------------------------------------------------------------------------------
+    def state(self):
+        """What changes with every step, for the controls. This is short enough for a knob that somebody is turning."""
+        with self.lock:
+            return {"revision": self.revision, "on": self.on, "name": self.name, "changed": bool(self.name) and self.saved.get(self.name) != self.mapping,
+                    "undo": bool(self._past.before), "redo": bool(self._past.after)}
+
     def report(self):
         """Everything, for the controls."""
         with self.lock:
             return {
-                "revision": self.revision, "on": self.on, "name": self.name, "mapping": asdict(self.mapping), "saved": sorted(self.saved, key=str.lower),
-                "changed": bool(self.name) and self.saved.get(self.name) != self.mapping,
+                **self.state(), "mapping": asdict(self.mapping), "saved": sorted(self.saved, key=str.lower),
                 "setlists": {name: asdict(self.setlists[name]) for name in sorted(self.setlists, key=str.lower)},
-                "undo": bool(self._past.before), "redo": bool(self._past.after),
             }
 
 
@@ -541,10 +549,11 @@ def edited(mapping, edits):
 def rewired(mapping, layer, do, facts):
     """A mapping after a change to the effects of a layer, or to those of everything for ``layer`` ``""``: (the mapping, the effect or "").
 
-    ``do`` is "add" with a ``kind``, "set" with what changes, "delete", "move" with ``to``, or "clear".
+    ``do`` is "add" with a ``kind``, "set" with what changes, "turn" with ``turns``, which are pairs of the number of a knob and where it goes,
+    "drive" with a ``knob`` and what moves it, "delete", "move" with ``to``, or "clear".
     """
     chain = list(mapping.effects_of(layer))
-    checks.one(do, ("add", "set", "delete", "move", "clear"), "the change")
+    checks.one(do, ("add", "set", "turn", "drive", "delete", "move", "clear"), "the change")
     number = facts.get("id")
     at = next((place for place, effect in enumerate(chain) if effect.id == number), None)
     if do == "clear":
@@ -558,6 +567,11 @@ def rewired(mapping, layer, do, facts):
         raise Mistake("somebody has deleted this")
     elif do == "delete":
         del chain[at]
+    elif do == "turn":
+        for turn in checks.list_of(facts.get("turns"), effects.KNOBS + 1, "knobs"):
+            chain[at] = chain[at].turned(*checks.pair(turn, "a knob"))
+    elif do == "drive":
+        chain[at] = chain[at].driven(facts.get("knob"), facts.get("drive"))
     elif do == "move":
         to = facts.get("to")
         if type(to) is not int:
