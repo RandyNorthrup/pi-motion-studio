@@ -16,7 +16,7 @@ from motion_studio.app import Show
 from motion_studio.engine.render import Texture
 from motion_studio.lightshow import library as collection, masks, media, shapes
 from motion_studio.lightshow.compose import Compositor
-from motion_studio.lightshow.mapping import MOST_LAYERS, Content, Entry, Layer, Mapping, Mistake, Plans, Setlist, Zone, edited
+from motion_studio.lightshow.mapping import MOST_LAYERS, Content, Entry, Layer, Mapping, Mistake, Plans, Setlist, Zone, adjusted, edited
 from motion_studio.lightshow.parameters import Parameter, Registry
 from motion_studio.lightshow.setlist import Metronome, Runner, Step
 from motion_studio.lightshow.stage import FRAME, SIZES, Costs, Measured, Stage
@@ -93,6 +93,7 @@ def test_everything_is_there_after_a_restart(tmp_path):
     plans.save_as("  Main   stage ")
     plans.put_setlist("Friday", Setlist((Entry("e1", key="abc", length=8, unit="bars"),), "stop"))
     plans.save()
+    assert json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))["now"] == json.loads(json.dumps(asdict(example())))
     again = Plans(tmp_path / "m.json")
     assert (again.mapping, again.on, again.name) == (example(), True, "Main stage") and again.setlists["Friday"].entries[0].unit == "bars"
     assert [file.name for file in tmp_path.iterdir()] == ["m.json"] and not again.report()["changed"]
@@ -913,6 +914,20 @@ def test_a_change_touches_only_what_it_names():
     after = edited(plan, [{"part": "layers", "do": "delete", "id": "l2"}])
     assert [zone.layers for zone in after.zones] == [("l1",), ()], "the zones forget it as well"
     assert edited(plan, [{"part": "layers", "do": "add", "id": "l1", "value": {}}]).layers[-1].id == "l3", "two people have added one at the same time"
+
+
+def test_dragging_a_shape_reads_only_that_shape_again():
+    plan = example()
+    edits = [{"part": "layers", "id": "l2", "value": {"opacity": 0.4, "id": "l1"}}, {"part": "zones", "id": "z1", "value": {"soft": 0.2, "layers": ["l2", "gone"]}}, {"part": "zones", "id": "z1", "value": {"turn": 1}}]
+    after = adjusted(plan, edits)
+    assert after == edited(plan, edits) == plan.with_layer("l2", opacity=0.4).with_zone("z1", soft=0.2, layers=("l2",), turn=1)
+    assert after.zones[1] is plan.zones[1] and after.layers[0] is plan.layers[0]
+    with pytest.raises(Mistake, match="deleted"):
+        adjusted(plan, [{"part": "zones", "id": "z9", "value": {"soft": 0.2}}])
+    with pytest.raises(Mistake):
+        adjusted(plan, [{"part": "zones", "id": "z1", "value": {"points": 4}}])
+    for more in ([{"part": "zones", "do": "delete", "id": "z1"}], [*edits, {"part": "layers", "do": "add", "value": {}}], [], None, [5], [{"part": "zones", "id": "z1", "value": 5}]):
+        assert adjusted(plan, more) is None
 
 
 @pytest.mark.parametrize("edits", [None, [5], [{}], [{"part": "layers", "id": "l9"}], [{"part": "zones", "id": "z1", "value": {"points": 4}}], [{"part": "layers", "id": "l1", "do": "burn"}],

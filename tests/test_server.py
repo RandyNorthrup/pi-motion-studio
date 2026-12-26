@@ -373,6 +373,19 @@ def test_working_on_a_mapping(artist, studio, files):
     assert status["on"] and status["revision"] == studio.plans.revision
 
 
+def test_a_shape_that_is_dragged_gets_short_answers(artist, studio, files):
+    begun = artist.get("/api/mapping").json["revision"]
+    edits = [{"part": "zones", "id": "z1", "value": {"soft": 0.3}}]
+    short = act(artist, "edit", edits=edits, gesture="drag 1", brief=True)
+    assert "mapping" not in short and (short["before"], short["revision"], short["undo"], short["redo"]) == (begun, begun + 1, True, False)
+    assert studio.plans.mapping.zones[0].soft == 0.3
+    assert act(artist, "edit", edits=edits, gesture="drag 1", brief=True)["revision"] == begun + 1, "nothing has changed"
+    studio.plans.switch(True)
+    assert act(artist, "edit", edits=[{"part": "zones", "id": "z1", "value": {"soft": 0.4}}], brief=True)["before"] == begun + 2, "so the page knows that somebody else has changed something"
+    assert act(artist, "edit", 409, edits=[{"part": "zones", "id": "z7", "value": {"soft": 0.4}}], brief=True)["error"]
+    assert act(artist, "edit", edits=[{"part": "zones", "id": "z1", "value": {"soft": 0.5}}])["mapping"]["zones"][0]["soft"] == 0.5, "a page from before an update knows only this answer"
+
+
 def test_shapes_and_letters_over_the_network(artist, studio, files):
     forms = artist.get("/api/forms").json
     assert {"star", "heart"} <= set(forms["figures"]) and {"A", "z", "7"} <= set(forms["letters"]) and forms["figures"]["star"]["lines"][0]

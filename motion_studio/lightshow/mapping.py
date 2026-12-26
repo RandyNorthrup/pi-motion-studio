@@ -273,6 +273,27 @@ def sent(mapping, number, kind):
     return mapping.with_zone(number, path=path, way=way, curved=curved, moves=True)
 
 
+def adjusted(mapping, edits):
+    """A mapping with other settings of some zones and layers, or None if the ``edits`` are more than that. See ``edited``.
+
+    This is what somebody sends many times a second while dragging a shape or a fader, so only what has a new setting is read again.
+    """
+    if not isinstance(edits, list) or not 0 < len(edits) <= 200:
+        return None
+    for edit in edits:
+        if not isinstance(edit, dict) or edit.get("do", "set") != "set" or not isinstance(edit.get("value"), dict) or edit.get("part") not in ("zones", "layers"):
+            return None
+        part = edit["part"]
+        things = getattr(mapping, part)
+        before = next((thing for thing in things if thing.id == edit.get("id")), None)
+        if before is None:
+            raise Mistake("somebody has deleted this")
+        data = {**asdict(before), **edit["value"], "id": before.id}
+        after = Zone.read(data, {layer.id for layer in mapping.layers}) if part == "zones" else Layer.read(data)
+        mapping = replace(mapping, **{part: tuple(after if thing is before else thing for thing in things)})
+    return mapping
+
+
 def reformed(mapping, number, facts):
     """A mapping in which this zone has another shape. It stays where it is and as high as it is, and gets the proportion of the new shape.
 
@@ -366,6 +387,11 @@ class Setlist:
 
 
 # -- the file -------------------------------------------------------------------------------
+def _facts(thing):
+    """A zone, a layer or anything else from here as a table, for the file."""
+    return {each.name: getattr(thing, each.name) for each in fields(thing)}
+
+
 @dataclass
 class _Past:
     """What can be undone. Edits that belong to one movement of a hand are one step."""
@@ -425,12 +451,12 @@ class Plans:
             if not self._dirty:
                 return
             self._dirty = False
-            data = {"on": self.on, "name": self.name, "now": asdict(self.mapping), "saved": {name: asdict(mapping) for name, mapping in self.saved.items()},
-                    "setlists": {name: asdict(setlist) for name, setlist in self.setlists.items()}}
+            data = {"on": self.on, "name": self.name, "now": self.mapping, "saved": self.saved, "setlists": self.setlists}
+        text = json.dumps(data, default=_facts, separators=(",", ":"))
         fresh = self.path.with_suffix(".new")
         try:
             with fresh.open("w", encoding="utf-8") as file:
-                json.dump(data, file, separators=(",", ":"))
+                file.write(text)
                 file.flush()
                 os.fsync(file.fileno())
             fresh.replace(self.path)
@@ -523,14 +549,18 @@ class Plans:
             self._changed()
 
     # -- reports --------------------------------------------------------------------------------------
+    def state(self):
+        """What changes with every step, for the controls. This is short enough for a knob that somebody is turning."""
+        with self.lock:
+            return {"revision": self.revision, "on": self.on, "name": self.name, "changed": bool(self.name) and self.saved.get(self.name) != self.mapping,
+                    "undo": bool(self._past.before), "redo": bool(self._past.after)}
+
     def report(self):
         """Everything, for the controls."""
         with self.lock:
             return {
-                "revision": self.revision, "on": self.on, "name": self.name, "mapping": asdict(self.mapping), "saved": sorted(self.saved, key=str.lower),
-                "changed": bool(self.name) and self.saved.get(self.name) != self.mapping,
+                **self.state(), "mapping": asdict(self.mapping), "saved": sorted(self.saved, key=str.lower),
                 "setlists": {name: asdict(self.setlists[name]) for name in sorted(self.setlists, key=str.lower)},
-                "undo": bool(self._past.before), "redo": bool(self._past.after),
             }
 
 

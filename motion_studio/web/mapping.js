@@ -128,15 +128,23 @@ async function pump() {
   await new Promise((done) => { setTimeout(done, Math.max(0, 60 - (Date.now() - sent))); });
   const { gesture, edits } = batches.shift();
   sent = Date.now();
-  const result = await post("/api/mapping", { action: "edit", gesture, edits });
+  const result = await post("/api/mapping", { action: "edit", gesture, edits, brief: Boolean(drag || holding || batches.length) });
   pump.busy = false;
   if (result.error) {
     batches.length = 0;
     drag = null;
     explain(result.error);
     loadMapping();
-  } else if (!batches.length && !drag) take(result);
+  } else if (!result.mapping) noted(result);
+  else if (!batches.length && !drag) take(result);
   pump();
+}
+
+/* A short answer: only what has changed with this request. If somebody else has changed something in between, the revision stays the old one, and so the next look reads everything. */
+function noted({ before, made, ok, ...state }) {
+  if (before !== plan.revision) delete state.revision;
+  Object.assign(plan, state);
+  if (!drag && !batches.length) drawMapping();
 }
 
 function apply(mapping, { part: list, id, do: what = "set", value = {}, to }) {
