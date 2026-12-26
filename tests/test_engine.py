@@ -1,10 +1,13 @@
 """The renderer, checked by looking at the pixels it produces."""
 
 import gc
+import threading
+import time
 
 import numpy as np
 import pytest
 
+from motion_studio import overlays
 from motion_studio.engine import gl as G
 from motion_studio.engine.render import READ_H, READ_W, Texture
 from motion_studio.overlays import ConnectCard, Messages
@@ -225,8 +228,35 @@ def test_a_broken_shader_says_why(gfx):
         gfx.ren.shader("precision mediump float; void main() { gl_FragColor = nonsense; }")
 
 
+def ready(card):
+    """Wait for what the other thread finds."""
+    until = time.monotonic() + 5
+    while not card._found and time.monotonic() < until:
+        time.sleep(0.01)
+    return bool(card._found)
+
+
+def test_codes_are_made_beside_the_show(gfx, monkeypatch):
+    wifi, makers, real = [{"ap_enabled": False, "eth_url": "http://10.0.0.2:8080", "addresses": []}], [], overlays.make_qr_matrix
+    monkeypatch.setattr(overlays, "load_wifi_info", lambda: dict(wifi[0]))
+    monkeypatch.setattr(overlays, "make_qr_matrix", lambda text: makers.append((threading.current_thread().name, text)) or real(text))
+    card = ConnectCard(gfx)
+    assert ready(card)
+    card.draw()
+    first, address = card.codes, card.address
+    assert address == "http://10.0.0.2:8080" and len(first) == 1
+    wifi[0] = {**wifi[0], "eth_url": "http://10.0.0.3:8080", "ap_enabled": True, "portal_url": "http://192.168.4.1", "ssid": "Studio", "password": "12345678"}
+    card._looked, until = -1e9, time.monotonic() + 5
+    while card.codes is first and time.monotonic() < until:
+        card.draw()     # with the old ones until the new ones are there
+        time.sleep(0.01)
+    assert card.address == "http://192.168.4.1" and len(card.codes) == 2
+    assert {name for name, _ in makers} == {"codes"} and [text for _, text in makers][1:] == ["WIFI:T:WPA;S:Studio;P:12345678;;", "http://192.168.4.1"]
+
+
 def test_messages_and_the_connect_card_draw(gfx):
     messages, card = Messages(gfx), ConnectCard(gfx)
+    ready(card)
     for draw in (lambda: messages.draw(1.0, ("Hello", (120, 200, 255), 3.0), "No audio input."), messages.loading, card.draw, lambda: card.draw("ABCD-EFGHJ")):
         gfx.ren.clear()
         draw()

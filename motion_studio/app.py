@@ -67,7 +67,7 @@ class Telemetry(threading.Thread):
             except (OSError, ValueError):
                 pass  # not a Raspberry Pi
             self.studio.save()
-            time.sleep(4.0)
+            self.studio.unsaved.wait(4.0)
 
 
 class Show:

@@ -1,5 +1,8 @@
 """What the studio writes on the projection: notes, the start, and how to connect a phone."""
 
+from collections import deque
+import logging
+import threading
 import time
 
 import numpy as np
@@ -8,6 +11,8 @@ from .auth import load_wifi_info
 from .engine.render import SCREEN_H as H, SCREEN_W as W, Region, Texture
 from .gfx import AMBER, BLACK, PANEL, SOFT, WHITE
 from .qr_util import build_wifi_qr_payload, make_qr_matrix
+
+log = logging.getLogger(__name__)
 
 
 def portal_address(wifi, own=""):
@@ -25,9 +30,8 @@ def other_way(wifi):
     return (wifi.get("wifi") or "the same network", addresses[0].replace("http://", "")) if addresses else None
 
 
-def code_texture(ren, text):
-    """The QR code of a text, one pixel for each of its squares. None without the qrcode package."""
-    modules = make_qr_matrix(text)
+def code_texture(ren, modules):
+    """A QR code, one pixel for each of its squares. None without the qrcode package."""
     if modules is None:
         return None
     gray = np.where(modules, 0, 255).astype(np.uint8)
@@ -38,30 +42,51 @@ class ConnectCard:
     """The codes that bring a phone to the controls. The address depends on the network of the phone: with a hotspot beside
     another network there are three, one for phones in that network and two for all others. Without a hotspot there is one."""
 
-    LOOK = 2.0  # seconds between two looks at the network, while the card is shown
+    LOOK = 2.0  # seconds between two looks at the network, while the card is shown. They take longer than a frame, so another thread does it
 
     def __init__(self, gfx):
         self.gfx = gfx
         self.wifi, self.address, self.codes, self._looked = None, "", [], -1e9
         self.wide = 940
         self.picture, self.shown = None, None
+        self._asked, self._found = threading.Event(), deque(maxlen=1)
+        self._asked.set()       # so that the card is ready when somebody wants to see it
+        threading.Thread(target=self._search, daemon=True, name="codes").start()
+
+    def _search(self):
+        """The hotspot comes and goes, and so do the codes."""
+        before = None
+        while True:
+            self._asked.wait()
+            self._asked.clear()
+            try:
+                wifi = load_wifi_info()
+                if wifi == before:
+                    continue
+                other = other_way(wifi)
+                texts = [f"http://{other[1]}"] if other else []
+                if wifi.get("ap_enabled"):
+                    texts.append(build_wifi_qr_payload(wifi["ssid"], wifi.get("password", "")))
+                self._found.append((wifi, [make_qr_matrix(text) for text in (*texts, portal_address(wifi))]))
+                before = wifi
+            except Exception:  # the card stays as it is, and the next look tries again
+                log.exception("cannot look at the network")
 
     def _look(self):
-        """The hotspot comes and goes, and so do the codes."""
+        """Take over what the other thread has found."""
         now = time.monotonic()
-        if now - self._looked < self.LOOK:
-            return
-        self._looked, wifi = now, load_wifi_info()
-        if wifi != self.wifi:
-            self.wifi, self.address, self.shown, other = wifi, portal_address(wifi), None, other_way(wifi)
-            self.wide = 1180 if other else 940
-            texts = [f"http://{other[1]}"] if other else []
-            if wifi.get("ap_enabled"):
-                texts.append(build_wifi_qr_payload(wifi["ssid"], wifi.get("password", "")))
-            self.codes = [code_texture(self.gfx.ren, text) for text in (*texts, self.address)]
+        if now - self._looked >= self.LOOK:
+            self._looked = now
+            self._asked.set()
+        if self._found:
+            self.wifi, codes = self._found.pop()
+            self.address, self.shown, self.wide = portal_address(self.wifi), None, 1180 if other_way(self.wifi) else 940
+            self.codes = [code_texture(self.gfx.ren, modules) for modules in codes]
 
     def draw(self, first_password=""):
         self._look()
+        if self.wifi is None:
+            return              # the studio has just started
         ren = self.gfx.ren
         if self.shown != first_password:
             # The card may stay for hours. As one finished picture it hardly costs the show behind it anything.

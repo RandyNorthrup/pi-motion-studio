@@ -3,6 +3,8 @@
 import json
 import math
 from pathlib import Path
+import threading
+import time
 
 import pytest
 
@@ -32,6 +34,7 @@ def test_settings_survive_a_restart(studio):
     studio.save()
     studio.choose_input("plughw:CARD=C920,DEV=0")
     studio.choose_speaker("off")
+    studio.save()
     after = Studio()
     assert (after.show_seconds, after.live, after.show_key, after.input, after.speaker) == (45, True, "abc", "plughw:CARD=C920,DEV=0", "off")
     assert after.show_change == "cut" and not after.blackout and not after.fade, "nobody wants to look for the picture after a restart"
@@ -57,8 +60,30 @@ def test_computers_that_were_chosen_are_known_again(studio):
         studio.choose_input(f"computer:{number}", f"Laptop {number}")
     studio.choose_input("computer:5", "New name")
     studio.choose_input("phone:1", "Phone")
+    studio.save()
     known = Studio().computers
     assert len(known) == MOST_COMPUTERS and "computer:0" not in known and known["computer:5"] == "New name" and "phone:1" not in known
+
+
+def test_nobody_waits_for_the_memory_card(studio, monkeypatch):
+    """Whoever chooses an input at the projection would see the picture stop."""
+    real, writers = config.update, []
+    monkeypatch.setattr(config, "update", lambda **entries: writers.append((threading.current_thread().name, sorted(entries))) or real(**entries))
+    telemetry = app.Telemetry(studio)
+    telemetry.start()
+    until = time.monotonic() + 3
+    studio.choose_input("computer:1", "Laptop")
+    studio.choose_speaker("off")
+    studio.keep_paired(["10.0.0.5"])
+    while time.monotonic() < until and config.load().get("osc_paired") != ["10.0.0.5"]:
+        time.sleep(0.01)
+    studio.running = False
+    studio.unsaved.set()
+    telemetry.join(3)
+    assert time.monotonic() < until, "at once, and not only after the usual four seconds"
+    assert {name for name, _ in writers} == {"telemetry"}
+    again = Studio()
+    assert (again.input, again.computers, again.speaker, again.osc_paired) == ("computer:1", {"computer:1": "Laptop"}, "off", ["10.0.0.5"])
 
 
 def test_nothing_is_written_without_a_change(studio):
