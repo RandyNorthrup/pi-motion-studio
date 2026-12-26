@@ -238,6 +238,8 @@ def effects_at_the_projection(scene):
     """The column of the effects: those of a layer, one of them, what moves a knob, the list of all, and the help for it."""
     desk, press, snap = scene.show.desk, Player(scene).press, scene.snap
     before = scene.studio.plans.mapping
+    scene.act("start over")
+    scene.act("edit", edits=[{"part": "layers", "do": "add", "id": "l2", "value": {"name": "Logo", "content": scene.visual(GOLD)}}])
     scene.dress()
     scene.studio.apply({"mix": 0})
     desk.do("effects")
@@ -650,6 +652,12 @@ def readme(folder):
 
     side_by_side("controls", ("page-show", "page-library", "page-map-phone", "page-system"), 4, 390)
     side_by_side("projection", ("bar", "map-movement", "sound", "help-xbox"), 2, 800)
+    column, phone = Image.open(folder / "effects-knobs.jpg"), Image.open(folder / "page-effects.jpg")
+    phone = phone.resize((phone.width * column.height // phone.height, column.height), Image.Resampling.LANCZOS)
+    sheet = Image.new("RGB", (column.width + phone.width + 48, column.height + 32), (46, 42, 38))
+    sheet.paste(column, (16, 16))
+    sheet.paste(phone, (column.width + 32, 16))
+    sheet.save(README / "effects.jpg", quality=84, optimize=True, progressive=True)
     shutil.copyfile(folder / "map-page-zone.jpg", README / "mapping.jpg")
     shutil.copyfile(folder / "shapes-moving.webp", README / "shapes-moving.webp")
 

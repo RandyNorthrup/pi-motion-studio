@@ -32,6 +32,7 @@ Motion Studio turns a Raspberry Pi and a projector into a light show for perform
 | **Movement** | Let shapes travel along a path that you draw, in seconds or in bars of the music. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Movement) |
 | **Mapping** | Put visuals on walls, screens, drums and boxes, with the right perspective. A camera or a photo finds the shapes in your room. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Mapping) |
 | **Layers and setlists** | Up to twelve layers at once: visuals, films, pictures, colors. Each can follow a timeline. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Layers) |
+| **Effects** | 67 of them: blur, trails, mirrors, glitch and more, for one layer or for everything. Each knob can follow the beat or the bass. A crossfader leads from some layers to others. [More](#effects) |
 | **Every kind of sound** | USB audio interfaces, Bluetooth from a phone, a computer over the network, or a webcam. It finds them by itself. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Sound) |
 | **In time with your set** | Follows the music by ear, or DJ players, Ableton Link, VirtualDJ, MIDI clock and your taps. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Beat-and-Tempo) |
 | **Made for the stage** | **Live** keeps every menu off the projection. **Blackout** and **Fade out** are always one press away. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Going-Live) |
@@ -77,6 +78,18 @@ A Raspberry Pi 3 Model B+ shows about three demanding visuals at once. The studi
 
 [Mapping](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Mapping) · [Shapes, letters and numbers](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Shapes-Letters-and-Numbers) · [Movement](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Movement) · [Layers](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Layers) · [Setlists](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Setlists) · [Find shapes](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Find-Shapes)
 
+## Effects
+
+![Effects at the projection and on a phone](docs/screenshots/effects.jpg)
+
+Up to six effects for each layer, and six for everything together. The picture goes through them in their order, and you turn their knobs while the show is on.
+
+- **Knobs that move by themselves.** Let the beat, the time, the bass or the volume turn a knob, between two ends that you set.
+- **A crossfader.** Put layers on side A or B, and lead from one side to the other by hand, or let it go there by itself.
+- **From wherever you are.** The page **Effects** on your phone, the column at the projection (<kbd>F4</kbd>, or **Effects** in the bar), and the layout for TouchOSC do the same.
+
+Without effects nothing is slower than before. With some, watch the load on the page: on a Raspberry Pi 3 Model B+, effects that look at many places of the picture, such as **Blur** and **Glow**, cost the most.
+
 ## TouchOSC
 
 A finished layout for the app [TouchOSC](https://hexler.net/touchosc) turns a tablet or a phone into a mixing desk for the show. It shows what the studio really does, on as many devices as you like. [Setting it up](https://github.com/RandyNorthrup/pi-motion-studio/wiki/TouchOSC) · [Tablet](docs/touchosc/Motion-Studio-tablet.tosc) · [Phone](docs/touchosc/Motion-Studio-phone.tosc) · [Addresses for other programs](docs/SYNC.md#touchosc-and-other-osc)
@@ -121,7 +134,7 @@ Then get the other 83,000 visuals: connect the Raspberry Pi to the internet, ope
 
 ## Safety
 
-Fast flashes can cause seizures. The studio leaves out visuals that flash more than three times in a second, unless you allow them. Moving patterns remain, so please tell your audience.
+Fast flashes can cause seizures. The studio leaves out visuals that flash more than three times in a second, unless you allow them. The effects **Strobe** and **Flash**, and knobs that move in time, keep to the same limit. Moving patterns remain, so please tell your audience.
 
 ## Related projects
 
