@@ -41,6 +41,17 @@ def test_settings_survive_a_restart(studio):
     assert after.identity == studio.identity and len(after.identity) == 16
 
 
+def test_faders_are_switched_off_only_by_a_person(studio):
+    """Off was the default once, and stands in the files of that time although nobody has chosen it."""
+    studio.save()
+    config.update(settings={"osc": "off", "show_seconds": 45})
+    after = Studio()
+    assert after.osc == "paired" and after.show_seconds == 45
+    after.apply({"osc": "off"})
+    after.save()
+    assert Studio().osc == "off"
+
+
 def test_one_setting_or_all_go_back_to_their_defaults(studio):
     studio.apply({"show_order": "loop", "show_seconds": 60, "live": True, "blackout": True})
     studio.choose_input("line", "Line in")

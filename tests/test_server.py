@@ -560,9 +560,9 @@ def test_nonsense_moves_no_beat(synced, artist, data):
 
 
 def test_a_device_is_let_in_and_sent_away(synced, artist):
-    assert artist.get("/api/status").json["sync"]["osc"]["mode"] == "off"
-    assert artist.post("/api/config", {"osc": "paired"}).code == 200
+    assert artist.get("/api/status").json["sync"]["osc"]["mode"] == "off"        # until the loop turns
     synced.sync.tick(time.monotonic())
+    assert artist.get("/api/status").json["sync"]["osc"]["mode"] == "paired"
     synced.sync.osc.read(b"/show/next\0\0,f\0\0?\x80\0\0", "10.0.0.5", 9000, time.monotonic())
     osc = artist.get("/api/status").json["sync"]["osc"]
     assert osc["asking"] == ["10.0.0.5"] and not osc["paired"]
@@ -570,6 +570,27 @@ def test_a_device_is_let_in_and_sent_away(synced, artist):
     osc = artist.get("/api/status").json["sync"]["osc"]
     assert osc["paired"] == ["10.0.0.5"] and not osc["asking"]
     assert artist.post("/api/sync", {"action": "pair", "id": "10.0.0.5", "on": False}).code == 200 and not synced.osc_paired
+
+
+def test_whoever_is_signed_in_may_move_the_faders(synced, artist):
+    """The tablet that has fetched its layout here does not have to be let in as well."""
+    synced.sync.tick(time.monotonic())
+    assert artist.get("/api/status").code == 200
+    fader = b"/show/blackout\0\0,f\0\0?\x80\0\0"
+    synced.sync.osc.read(fader, "127.0.0.1", 9000, time.monotonic())
+    osc = artist.get("/api/status").json["sync"]["osc"]
+    assert osc["paired"] == ["127.0.0.1"] and not osc["asking"] and list(synced.osc_paired) == ["127.0.0.1"]
+    assert artist.post("/api/sync", {"action": "pair", "id": "127.0.0.1", "on": False}).code == 200
+    artist.get("/api/status")
+    synced.sync.osc.read(fader, "127.0.0.1", 9000, time.monotonic())
+    assert artist.get("/api/status").json["sync"]["osc"]["paired"] == []        # sent away is sent away
+
+
+def test_a_stranger_at_the_door_vouches_for_nobody(synced, phone):
+    synced.sync.tick(time.monotonic())
+    assert phone().get("/api/status").code == 401
+    synced.sync.osc.read(b"/show/next\0\0,f\0\0?\x80\0\0", "127.0.0.1", 9000, time.monotonic())
+    assert synced.sync.osc.status()["asking"] == ["127.0.0.1"]
 
 
 def test_the_layout_for_touchosc_is_a_download(studio, artist):

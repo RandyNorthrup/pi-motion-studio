@@ -42,14 +42,14 @@ The studio does not disturb a set. With Pro DJ Link it only listens and never ta
 
 ## TouchOSC and other OSC
 
-OSC has no passwords, so it is off at first.
+1. On the tablet or phone itself, open the controls in the browser and sign in. Under **System**, **TouchOSC and other OSC**, download the layout **For a tablet** or **For a phone**. The same files are here: [tablet](touchosc/Motion-Studio-tablet.tosc), [phone](touchosc/Motion-Studio-phone.tosc).
+2. Open the file with [TouchOSC](https://hexler.net/touchosc).
+3. In TouchOSC, touch the chain, then **OSC**. Tick the box of connection 1 and choose **UDP**. Tap **Browse** and choose the studio, or enter the **Host** that the controls show and **Send Port** 8000. **Receive Port** is 9000 in both cases.
+4. Touch the triangle to play. The faders jump to where the show is.
 
-1. In the controls, open **System**, **TouchOSC and other OSC**, and choose **Chosen devices**.
-2. Get the layout for your device: [for a tablet](touchosc/Motion-Studio-tablet.tosc) or [for a phone](touchosc/Motion-Studio-phone.tosc). The controls offer the same files. Open it in [TouchOSC](https://hexler.net/touchosc).
-3. In TouchOSC, open **Connections**, **OSC**, and switch on connection 1 with **UDP**. Tap **Browse** and choose the studio, or enter the **Host** that the controls show and **Send Port** 8000. **Receive Port** is 9000 in both cases.
-4. Press play. The layout says that the studio does not know this device yet. In the controls, tap **Let in**. From then on it is known.
+OSC has no passwords. So a device may move the show only if its browser is signed in to the controls, if it is paired by Bluetooth, if it is at the USB cable, or if somebody lets it in: a device that nobody knows shows up in the controls with the button **Let in**. A device that has been let in once stays known until you send it away.
 
-**Everybody** leaves out step 4. Use it only in a network that nobody else is in.
+**Everybody** opens the show to every device. Use it only in a network that nobody else is in. **Off** closes OSC altogether.
 
 ### Over Bluetooth, without any Wi-Fi
 
@@ -63,12 +63,12 @@ The controls are at `http://192.168.5.1` for that device. Tablets and phones kee
 
 ### Over a USB cable, without any network
 
-Nobody in the room can disturb this way, and it works where there is no Wi-Fi at all. **System**, **TouchOSC and other OSC** has to be on, but a device at the cable does not need to be let in.
+Nobody in the room can disturb this way, and it works where there is no Wi-Fi at all. A device at the cable does not need to be let in.
 
 **iPad or iPhone:**
 
 1. Plug it into the Raspberry Pi. It asks whether it may trust this computer. Tap **Trust**.
-2. In TouchOSC, open **Connections**, **OSC**, and choose **TCP Server** for connection 1 with **Receive Port** 9000. Either kind of **Framing** is fine.
+2. In TouchOSC, touch the chain, then **OSC**. Tick the box of connection 1 and choose **TCP Server** with **Receive Port** 9000. Either kind of **Framing** is fine.
 3. Press play. After a few seconds, the controls show the device as connected.
 
 **Android:** plug it in, and switch on **USB tethering** in the settings of the phone or tablet, under hotspot and tethering. The cable is a network now. In TouchOSC, choose **UDP** and tap **Browse**, as over Wi-Fi.
@@ -157,7 +157,7 @@ A program that wants to know whether the studio is there sends `/hello 1` to lea
 | UDP 20808 | Ableton Link, listening only | Always |
 | UDP 50001 | Pro DJ Link, listening only | Always |
 | UDP 51337 | StagelinQ | Always. Sends only after it has heard a device. |
-| UDP 8000 | OSC | Only while it is switched on |
+| UDP 8000 | OSC | Unless it is switched off |
 
 If a port is taken, only that source stays away. With OSC another port is used, and the controls show it.
 

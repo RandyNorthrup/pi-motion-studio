@@ -209,6 +209,25 @@ def test_strangers_have_to_be_let_in():
     assert stage.server.status()["asking"] == [] and stage.server.status()["devices"] == ["10.0.0.5"]
 
 
+def test_known_devices_need_no_question():
+    """Paired by Bluetooth, or signed in to the controls a moment ago."""
+    stage, welcomed = Stage(mode="paired"), []
+    stage.server.welcome, stage.server.near = welcomed.append, "10.42.7."
+    stage.server.vouch("10.0.0.5", stage.now)
+    stage.send(message("/show/blackout", 1.0))
+    stage.send(message("/show/live", 1.0), sender="10.42.7.20")
+    stage.send(message("/show/live", 0.0), sender="10.42.70.20")
+    assert stage.values["/show/blackout"] is True and stage.values["/show/live"] is True
+    assert welcomed == ["10.0.0.5", "10.42.7.20"] and stage.server.status()["asking"] == ["10.42.70.20"]
+
+
+def test_a_visit_of_yesterday_does_not_count():
+    stage = Stage(mode="paired")
+    stage.server.vouch("10.0.0.5", stage.now - osc.TRUST - 1)
+    stage.send(message("/show/blackout", 1.0))
+    assert stage.values["/show/blackout"] is False and stage.server.status()["asking"] == ["10.0.0.5"]
+
+
 def test_the_address_over_bluetooth_is_told_apart(monkeypatch):
     """A tablet that is not paired would try it in vain."""
     stage, clock, looks = Stage(mode="open"), [100.0], []

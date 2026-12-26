@@ -68,7 +68,7 @@ SETTINGS = {
     "show_qr_overlay": Switch(False, keep=False),
     "sync_source": Choice("auto", ("auto", *KINDS)),        # who gives the beat
     "sync_offset": Number(0, -500, 500),        # milliseconds by which the show is ahead of the music
-    "osc": Choice("off", ("off", "paired", "open")),        # who may move the show over OSC: nobody, devices that have been let in, or everybody
+    "osc": Choice("paired", ("off", "paired", "open")),     # who may move the show over OSC: nobody, devices that have been let in, or everybody
 }
 DEFAULTS = {name: setting.default for name, setting in SETTINGS.items()}
 MOST_COMPUTERS = 20
@@ -93,6 +93,8 @@ class Studio:
         self.home = bool(os.environ.get("PI_HOME"))  # whether a home screen has started the studio, and waits for its end
         saved = config.load()
         kept = _table(saved.get("settings"))
+        if saved.get("edition", 1) == 1 and kept.get("osc") == "off":      # nobody has chosen that: it was the default before edition 2
+            kept = {name: value for name, value in kept.items() if name != "osc"}
         for name, setting in SETTINGS.items():
             value = kept.get(name, setting.default) if setting.keep else setting.default
             try:
@@ -216,7 +218,7 @@ class Studio:
             entries, self._entries = self._entries, {}
             if self._dirty:
                 self._dirty = False
-                entries |= {"settings": {name: getattr(self, name) for name, setting in SETTINGS.items() if setting.keep}, "show_key": self.show_key}
+                entries |= {"settings": {name: getattr(self, name) for name, setting in SETTINGS.items() if setting.keep}, "show_key": self.show_key, "edition": 2}
         if entries:
             config.update(**entries)
 

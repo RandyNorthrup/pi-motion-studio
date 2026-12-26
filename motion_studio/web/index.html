@@ -190,9 +190,16 @@
         <p id="osc-help"></p>
         <div id="osc-devices" class="stack"></div>
         <dl id="osc-facts"></dl>
-        <p>In TouchOSC, open Connections, OSC, and enter what fits your way. An iPad or iPhone at the USB cable asks whether it may trust this computer. Say yes. On Android, switch on USB tethering, then the cable is a network.</p>
-        <p>Then open one of these layouts in the app:</p>
-        <div class="line"><a class="button" href="/api/touchosc?for=tablet" download>For a tablet</a><a class="button" href="/api/touchosc?for=phone" download>For a phone</a></div>
+        <h4>In four steps</h4>
+        <ol>
+          <li>Open this page on the tablet or phone itself, and download the layout there: <span class="line"><a class="button" href="/api/touchosc?for=tablet" download>For a tablet</a><a class="button" href="/api/touchosc?for=phone" download>For a phone</a></span></li>
+          <li>Open the file with TouchOSC.</li>
+          <li>In TouchOSC, touch the chain, then OSC. Tick the box of connection 1.
+            <br>With Wi-Fi: type UDP, touch Browse and choose Motion Studio. Receive port 9000.
+            <br>With the USB cable of an iPad or iPhone: type TCP Server, receive port 9000. Trust this computer if the device asks.
+            <br>On Android, switch on USB tethering. The cable is a network then, so take the way for Wi-Fi.</li>
+          <li>Touch the triangle to play. The faders jump to where the show is.</li>
+        </ol>
       </div>
       <div class="panel stack">
         <h3>Strobe filter</h3>

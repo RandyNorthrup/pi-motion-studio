@@ -104,6 +104,8 @@ class Handler(BaseHTTPRequestHandler):
         elif change and not self.auth.verify_csrf(session, self.headers.get("X-CSRF-Token", "")):
             self.refuse(403, "This page is out of date. Please reload it.")
         else:
+            if self.studio.sync is not None:
+                self.studio.sync.vouch(self.client)
             return True
         return False
 

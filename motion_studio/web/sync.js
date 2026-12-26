@@ -3,7 +3,7 @@
 
 const OSC_HELP = {
   off: "Nobody can move the show over OSC.",
-  paired: "Only devices that you let in. Move something on a new device, and it shows up here.",
+  paired: "Devices that you let in, and those that are signed in to this page. Move something on another device, and it shows up here.",
   open: "OSC knows no passwords: everybody in this network can move the show.",
 };
 let pulse = null;         // where the music is: beats at the time 0 of this page, beats in a millisecond, and beats in a bar
