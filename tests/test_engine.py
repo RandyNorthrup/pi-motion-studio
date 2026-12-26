@@ -9,7 +9,7 @@ import pytest
 
 from motion_studio import overlays
 from motion_studio.engine import gl as G
-from motion_studio.engine.render import READ_H, READ_W, Texture
+from motion_studio.engine.render import READ_H, READ_W, Texture, numbers
 from motion_studio.overlays import ConnectCard, Messages
 
 
@@ -260,6 +260,29 @@ def test_codes_are_made_beside_the_show(gfx, monkeypatch):
         card.draw()
         time.sleep(0.01)
     assert card.current and card.wifi["ssid"] == "Studio"
+
+
+def test_a_shader_only_gets_the_values_that_are_new(gfx):
+    """Each of them is a call to the driver, and there may be hundreds in a frame."""
+    ren = gfx.ren
+    shader = ren.shader("precision mediump float; uniform float a; uniform vec3 b; uniform vec4 c[2]; void main() { gl_FragColor = vec4(b * a, 1.0) + c[1]; }")
+    sent, ways = [], shader._ways
+
+    def color(**values):
+        sent.clear()
+        ren.clear()
+        ren.fullscreen(shader, **values)
+        seen = tuple(ren.screenshot()[300, 300])
+        ren.present()
+        return seen
+
+    shader._ways = tuple(way and (lambda *numbers, way=way: sent.append(numbers[1:]) or way(*numbers)) for way in ways)
+    more = numbers(2)
+    assert color(a=1.0, b=(0.2, 0.4, 0.6), c=more) == (51, 102, 153) and (0.2, 0.4, 0.6) in sent
+    assert color(a=1.0, b=(0.2, 0.4, 0.6), c=more) == (51, 102, 153) and not sent
+    more[4] = 0.4
+    assert color(a=1.0, b=[0.2, 0.4, 0.0], c=more) == (153, 102, 0) and sent == [(0.2, 0.4, 0.0)]
+    shader._ways = ways
 
 
 def test_messages_and_the_connect_card_draw(gfx):

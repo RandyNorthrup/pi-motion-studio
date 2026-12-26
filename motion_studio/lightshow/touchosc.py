@@ -24,6 +24,7 @@ import zlib
 
 from ..pace import easy
 from .board import FAVORITES, LAYERS, SCENES, SETLISTS, ZONES
+from .effects import KNOBS, MOST
 from .osc import ALIVE, ASK, HELLO
 from .sync.clock import KINDS
 
@@ -594,6 +595,95 @@ class Layout:
         self.press(blend, f"{path}/blend/next", "Normal", f"{path}/blend/text", size=self.small)
         self.steps(steps, path)
 
+    def effects(self, area):
+        """The effects of everything and of each layer, and the crossfader."""
+        area = inset(area, 10 if self.phone else 12)
+        owners = [("All" if self.phone else "Everything", self.chain("/effect"))]
+        owners += [(str(number) if self.phone else f"Layer {number}", self.chain(f"/layer/{number}/effect", number)) for number in range(1, LAYERS + 1)]
+        if self.phone:
+            self.pager(area, [*owners, ("Mix", self.crossfader)], size=self.inner, name="effects")
+            return
+        rest, below = split(area, 1, 72, across=False, gap=10)
+        self.pager(rest, owners, size=self.inner, name="effects")
+        way, seconds = split(below, 0.75, 0.25, gap=16)
+        self.fade_over(way)
+        self.slide(seconds, "/mix/seconds")
+
+    def fade_over(self, area):
+        """The crossfader between its two sides, which it goes to by itself if somebody touches them."""
+        first, middle, second = split(area, *([64, 1, 64] if self.phone else [110, 1, 110]))
+        for frame, side in (first, "a"), (second, "b"):
+            self.add(button(frame, [Osc(f"/mix/to/{side}")]))
+            self.text(frame, side.upper(), size=self.large, color=BONE)
+        self.slide(middle, "/mix/fader")
+
+    def crossfader(self, area):
+        """A page of its own for a phone."""
+        _, _, wide, high = area
+        way, seconds, sides = split((0, 8, wide, high - 8), 84, 76, 1, across=False, gap=10)
+        self.fade_over(way)
+        self.slide(seconds, "/mix/seconds")
+        for number, frame in enumerate(grid(self.title(sides, "The side of each layer"), 1, LAYERS, 6), 1):
+            self.within(frame, lambda inside, number=number: self.side(inside, number), there=f"/layer/{number}/there")
+
+    def side(self, frame, number):
+        """The name of a layer, and its side of the crossfader."""
+        name, sides = split(frame, 0.45, 0.55, gap=12)
+        self.text(name, f"Layer {number}", f"/layer/{number}/name", size=self.usual, color=BONE, align=1)
+        self.sides(sides, number)
+
+    def sides(self, area, number):
+        self.options(area, f"/layer/{number}/side", {"always": "Always", "a": "A", "b": "B"}, 3)
+
+    def chain(self, path, number=0):
+        """The page with the effects of a layer, or without a number with those of everything."""
+        def fill(area):
+            _, _, wide, high = area
+            head, rest = split((0, 8, wide, high - 8), 60 if self.phone else 44, 1, across=False, gap=6)
+            words, sides = split(head, *((0.5, 0.5) if self.phone else (0.75, 0.25)), gap=12)
+            name, hint = split(words, 22, 1, across=False, gap=0) if self.phone else split(words, 0.33, 0.67)
+            self.text(name, f"Layer {number}" if number else "All that is on", f"/layer/{number}/name" if number else "", size=self.usual, color=BONE, align=1)
+            self.text(hint, "", f"{path}/hint", align=1, lines=True)
+            if number:
+                self.within(inset(sides, 8) if self.phone else sides, lambda inside: self.sides(inside, number), there=f"/layer/{number}/there")
+            if self.phone:
+                self.pager(rest, [(f"{first} and {first + 1}", self.pair(path, first)) for first in range(1, MOST, 2)], size=self.inner, name=f"effects {number}")
+                return
+            for place, frame in enumerate(grid(rest, MOST), 1):
+                self.within(frame, lambda inside, place=place: self.effect(inside, f"{path}/{place}"), there=f"{path}/{place}/there")
+        return fill
+
+    def pair(self, path, first):
+        def fill(area):
+            _, _, wide, high = area
+            for place, frame in enumerate(grid((0, 6, wide, high - 6), 1, 2, 6), first):
+                self.within(frame, lambda inside, place=place: self.effect(inside, f"{path}/{place}"), there=f"{path}/{place}/there")
+        return fill
+
+    def effect(self, frame, path):
+        """An effect: its name, on, how much of it, and its knobs. What moves by itself says so in place of its value."""
+        self.add(box(frame))
+        inside = inset(frame, 6)
+        if self.phone:
+            head, first, second, third = split(inside, 22, *[1 / 3] * 3, across=False, gap=3)
+            (on, amount), knobs = split(first, 84, 1), (*grid(second, 2), *grid(third, 2))
+            on = on[0], on[1] + 26, on[2], on[3] - 26        # beside the fader, not beside its name
+        else:
+            head, on, amount, *knobs = split(inside, 26, 46, *[0.2] * (KNOBS + 1), across=False, gap=6)
+        self.text(head, "Effect", f"{path}/name", size=self.usual, color=BONE, align=1 if self.phone else 2)
+        self.switch(on, f"{path}/on", "On")
+        self.knob(amount, f"{path}/amount", "Amount")
+        for number, place in enumerate(knobs, 1):
+            knob = f"{path}/knob/{number}"
+            self.within(place, lambda area, knob=knob: self.knob(area, knob), there=f"{knob}/there")
+
+    def knob(self, area, path, text=""):
+        head, body = split(area, 24, 1, across=False, gap=2)
+        name, value = split(head, 0.55, 0.45, gap=0)
+        self.text(name, text, "" if text else f"{path}/name", align=1, color=BONE)
+        self.text(value, "", f"{path}/text", align=3)
+        self.level(body, path)
+
     def zones(self, area):
         rest = self.mapping(inset(area, 10 if self.phone else 12))
         count = 4 if self.phone else 8
@@ -726,10 +816,10 @@ class Layout:
         self.slide(two[1], "/sync/tempo", "Tempo by hand")
 
     def build(self):
-        pages = [("Show", self.show), ("Visuals", self.visuals), ("Layers", self.layers), ("Zones", self.zones), ("Setlists", self.setlists), ("Beat", self.beat)]
+        pages = [("Show", self.show), ("Visuals", self.visuals), ("Layers", self.layers), ("Effects", self.effects), ("Zones", self.zones), ("Setlists", self.setlists), ("Beat", self.beat)]
         if self.phone:
             pages[1:1] = [("Hands", self.hands)]
-            pages[5] = "Sets", self.setlists
+            pages[4], pages[6] = ("FX", self.effects), ("Sets", self.setlists)
         self.top()
         self.pager((0, self.bar, self.wide, self.high - self.bar), pages, size=self.tabs, bottom=self.phone)
         self.offline()

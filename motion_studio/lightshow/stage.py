@@ -13,9 +13,10 @@ import statistics
 from time import monotonic, perf_counter
 
 from ..engine.render import Texture
-from . import media, paths
+from . import media, mixer, paths
 from .compose import Compositor
 from .player import SIZES, scaled
+from .rack import Rack
 from .setlist import Metronome, SetPlayer
 
 log = logging.getLogger(__name__)
@@ -83,7 +84,7 @@ class Still:
     moving, problem = False, ""
 
     def __init__(self, ren, content):
-        self.content, self.film, self._image = content, None, None
+        self.content, self.film, self._image, self.looks = content, None, None, {}
         if content.kind == "video":
             self.film = media.Film(ren, content.key)
         elif content.kind == "picture":
@@ -100,8 +101,13 @@ class Still:
             self._image, self.problem = self.film.image(), self.film.problem
         return self._image is not None
 
-    def image(self):
-        return self._image
+    def dress(self, looks):
+        """``looks`` are the layers that show this: {layer: (its rack, its effects)}."""
+        self.looks = looks
+
+    def image(self, layer):
+        rack, chain = self.looks[layer]
+        return rack.once(self._image, chain)
 
     def report(self):
         return {"problem": self.problem}
@@ -119,13 +125,24 @@ class Moving:
     def __init__(self, player, measured):
         self.player, self.measured, self.costs = player, measured, Costs()
         self.level, self.turns, self.phase = None, 1, 0     # which size, and in every how many frames it moves
-        self._of = None                                     # the visual that the costs belong to
+        self._of = None                                     # what the costs belong to: a visual, and the effects
+        self._kinds, self._groups, self._dressed = (), [], {}   # the effects of the layers that show this, and for each layer the picture with them
+
+    def dress(self, looks):
+        """``looks`` are the layers that show this: {layer: (its rack, its effects)}. Those with the same effects share the result."""
+        groups = {}
+        for layer, (rack, chain) in looks.items():
+            if chain:
+                groups.setdefault(chain.looks, (rack, chain, []))[2].append(layer)
+        self._groups, self._kinds = list(groups.values()), tuple(dict.fromkeys(chain.kinds for _, chain, _ in groups.values()))
+        self._dressed = {layer: self._dressed.get(layer) for _, _, layers in self._groups for layer in layers}
 
     def step(self, dt, now):
         there = self.player.step(dt, now)
         picture = self.player.picture
-        if picture is not None and picture.id != self._of:
-            self._of, self.costs = picture.id, self.measured.of(picture.id)
+        if picture is not None and (picture.id, self._kinds) != self._of:
+            self._of = picture.id, self._kinds
+            self.costs = self.measured.of(self._of)
             if self.level is None:
                 self.level = 1 if self.player.now.level == 0 else min(len(SIZES) - 1, self.player.now.level + 1)
         return there
@@ -146,12 +163,18 @@ class Moving:
     def draw(self, steer, sharing):
         self.player.turns = self.turns
         self.player.move(steer, sharing)
+        if self._groups:
+            picture = self.player.image()
+            for rack, chain, layers in self._groups:
+                dressed = rack.run(picture, chain, self.turns)
+                for layer in layers:
+                    self._dressed[layer] = dressed
 
     def due(self, frame):
         return not self.player.now.frames or (frame + self.phase) % self.turns == 0
 
-    def image(self):
-        return self.player.image()
+    def image(self, layer):
+        return self._dressed[layer] if layer in self._dressed else self.player.image()
 
     def cost(self, level=None, turns=None):
         """What it takes in a frame, see ``Costs.at``."""
@@ -176,6 +199,9 @@ class Stage:
         self.clock = clock or self.metronome
         self.compositor = Compositor(ren)
         self.streams, self._of = {}, {}         # by the number of a layer, and what each of them plays
+        self._matched = None, None, {}, False   # for which mapping and setlists the streams are right, those that are seen, and whether the show is one of them
+        self.racks, self.shares = {}, {}        # the effects of each layer, and how much of a layer each zone shows
+        self.fader = mixer.Crossfader(studio)
         self.output = Costs()                   # what putting everything on the zones takes
         self.measured = Measured()
         self.number, self._show = 0, None
@@ -224,11 +250,27 @@ class Stage:
             stream.close()
 
     def _match(self, mapping, setlists):
+        """The streams of all layers that can be seen, and whether one of them is the show. There is only something to do after a change."""
+        if self._matched[0] is not mapping or self._matched[1] is not setlists:
+            self._matched = mapping, setlists, *self._made(mapping, setlists)
+        return self._matched[2:]
+
+    def _made(self, mapping, setlists):
+        self.lights.rack.rest()     # each layer has a rack of its own now
         for number in self.streams.keys() - {layer.id for layer in mapping.layers}:
             self._drop(self.streams.pop(number))
             self._of.pop(number, None)
+            self.racks.pop(number, None)
         self.compositor.forget(mapping.zones)
-        return {layer.id: self._stream(layer, setlists) for layer in busy(mapping)}
+        layers, looks = busy(mapping), {}
+        streams = {layer.id: self._stream(layer, setlists) for layer in layers}
+        for layer in layers:
+            if layer.id not in self.racks:
+                self.racks[layer.id] = Rack(self.ren, self.lights.rig)
+            looks.setdefault(streams[layer.id], {})[layer.id] = self.racks[layer.id], mapping.chain(layer.id)
+        for stream, those in looks.items():
+            stream.dress(those)
+        return streams, any(layer.content.kind == "show" for layer in layers)
 
     def _wishes(self):
         """What somebody wants from a layer: next, back, pause, go on, or the number of an entry."""
@@ -269,19 +311,19 @@ class Stage:
             return lights.frame(dt)
         if not lights.ready:
             return False
-        now, dt, house = monotonic(), max(dt, 1e-3), lights.house
+        now, dt = monotonic(), max(dt, 1e-3)
         mapping, setlists = plans.mapping, plans.setlists
         self._time()
-        house.listen(dt, self.studio.show_sensitivity / 100)
-        house.time += dt
+        lights.attend(dt, self.clock)
+        self.fader.tick(dt)
         lights.steer.advance(dt)
         self._wishes()
-        streams = self._match(mapping, setlists)
+        streams, with_show = self._match(mapping, setlists)
         shown = {number: stream for number, stream in streams.items() if stream.step(dt, now)}
         self.active = [stream for stream in dict.fromkeys(shown.values()) if stream.moving]
         if self._show is None or self._show not in self.active:
             lights._tell(now)
-        if all(layer.content.kind != "show" for layer in busy(mapping)):
+        if not with_show:
             self._without_show(shown)
         self._move(mapping, shown)
         self._compose(mapping, shown)
@@ -301,8 +343,10 @@ class Stage:
 
     def _move(self, mapping, shown):
         """Let the visuals of this frame move. One of them may be measured."""
-        # A layer whose fader is down waits.
-        self.running = list(dict.fromkeys(shown[layer.id] for layer in mapping.layers if layer.id in shown and shown[layer.id].moving and layer.opacity > 0))
+        self.shares = self.fader.shares(mapping, self.lights.rig.mover)
+        # A layer that nobody can see waits.
+        seen = {layer for (_, layer), much in self.shares.items() if much > 0}
+        self.running = list(dict.fromkeys(shown[layer.id] for layer in mapping.layers if layer.id in shown and shown[layer.id].moving and layer.id in seen))
         due = [stream for stream in self.running if stream.due(self.number)]
         hand = self._show if self._show in due else due[0] if due else None
         probe = self._probe(due)
@@ -342,7 +386,7 @@ class Stage:
 
     def _compose(self, mapping, shown):
         """Put the streams on the zones, layer by layer."""
-        compositor, images = self.compositor, {number: stream.image() for number, stream in shown.items()}
+        compositor, shares = self.compositor, self.shares
         zones = compositor.places([zone for zone in mapping.zones if zone.on and zone.opacity > 0])
         measured = self.number % (SOON if self.output.count(0) < 3 else SELDOM) == SOON // 2
         if measured:
@@ -351,12 +395,12 @@ class Stage:
         resting, time, beats = self._resting(), self.lights.house.time, self.clock.place
         shifts = {zone.id: paths.shift(zone, time, beats) for zone, _ in zones if zone.travels and zone.id not in resting}
         for layer in mapping.layers:
-            image = images.get(layer.id)
-            if image is None or not layer.on:
+            wanted = [(zone, place) for zone, place in zones if shares.get((zone.id, layer.id), 0) > 0] if layer.id in shown else ()
+            image = shown[layer.id].image(layer.id) if wanted else None
+            if image is None:
                 continue
-            for zone, place in zones:
-                if layer.id in zone.layers:
-                    compositor.draw(place, image, layer.opacity * zone.opacity, layer.blend, shifts.get(zone.id, paths.RESTS))
+            for zone, place in wanted:
+                compositor.draw(place, image, shares[zone.id, layer.id], layer.blend, shifts.get(zone.id, paths.RESTS))
         if measured:
             self._note(self.output, 0, began)
 
@@ -366,7 +410,8 @@ class Stage:
             return
         for stream in self.streams.values():
             self._drop(stream)
-        self.streams, self._of, self.active, self._show = {}, {}, [], None
+        self.streams, self._of, self.racks, self.active, self._show = {}, {}, {}, [], None
+        self._matched = None, None, {}, False
         lights = self.lights
         lights.size, lights.turns = None, 1
         for act in (lights.now, lights.old):

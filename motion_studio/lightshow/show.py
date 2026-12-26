@@ -5,6 +5,8 @@ import statistics
 import time
 
 from .player import SHORT, SIZES, House, Player, scaled
+from .effects import Chain
+from .rack import Rack, Rig
 
 MELT = 4.5              # seconds from one visual to the next, if nobody has asked for it
 PART = 0.6              # share of the time of a visual that a change may take
@@ -26,10 +28,13 @@ class LightShow(Player):
         self.studio, self.ears, self.steer = studio, ears, self.house.steer
         self.past, self.list, self._list_of, self.deck = [], [], None, []
         self._watched, self._took = 0.0, 0.0
-        self._probes, self._display = [], []            # milliseconds for a frame of a new visual, and to put a picture on the display
+        self._probes, self._display = [], ([], [])      # milliseconds for a frame of a new visual, and to put a picture on the display in both ways
         self._asked, self._nothing = False, ""          # whether somebody waits for the next one, and why there is none
         self._bar = None                                # the bar in which the next one has begun to wait
         self._told = self._last = 0.0
+        self.rig = Rig()                                # time, beat and music for all effects
+        self.rack, self._chain, self._since = Rack(ren, self.rig), Chain(), 0   # the effects of everything, and from which frame of a visual it is measured
+        self._shown = None                              # the size of the visuals for which showing them has been measured
 
     @property
     def engine(self):
@@ -144,8 +149,52 @@ class LightShow(Player):
         if self.past[-1:] != [picture.id]:
             self.past = [*self.past[-PAST:], picture.id]
         self._watched = self._took = self._engine_took = 0.0
-        self._probes = []
+        self._probes, self._since = [], 0
         self._told = 0.0
+
+    # -- effects ------------------------------------------------------------------------
+    def attend(self, dt, clock=None):
+        """Begin a frame: listen, and let the time go on for everything."""
+        house, studio = self.house, self.studio
+        house.listen(dt, studio.show_sensitivity / 100)
+        house.time += dt
+        self.rig.tick(dt, house.time, clock or studio.clock, house.engine.levels, self.ears.loudness.level, studio.show_calm)
+
+    def _attach(self):
+        """Take the effects of everything. Others take another time, so the size of the visual that is on has to be found again."""
+        chain = self.studio.plans.mapping.chain()
+        if chain is self._chain:
+            return
+        if chain.kinds != self._chain.kinds:
+            self._since, self._probes, self._shown = self.now.frames, [], None
+            self.house.heavy.clear()
+        if not chain:
+            self.rack.rest()
+        self._chain = chain
+
+    def show(self, direct=None):
+        """Put the picture on the display, with its effects. The last ones may work ``direct`` on the display, and only the graphics chip knows whether that is quicker."""
+        if self._chain:
+            self.rack.show(self.image(), self._chain, self._quicker if direct is None else direct)
+        else:
+            super().show()
+
+    @property
+    def _quicker(self):
+        copied, direct = self._display
+        return bool(direct) and statistics.median(direct) < statistics.median(copied)
+
+    def _show_measured(self):
+        """Show the picture. The first times for a size of the visuals tell how long that takes."""
+        size = self.now.canvas.size if self._chain else SIZES[0]    # without effects it always takes as long
+        if size != self._shown:
+            self._shown, self._display = size, ([], [])
+        ways = self._display if self._chain else self._display[:1]
+        way = next((way for way, taken in enumerate(ways) if len(taken) < len(PROBES)), None)
+        if way is None or self.change < 1:
+            self.show()
+        else:
+            ways[way].append(self._measure(self.show, way == 1))
 
     # -- frames ----------------------------------------------------------------------
     def step(self, dt, now):
@@ -162,25 +211,22 @@ class LightShow(Player):
         if not self.ready:
             return False
         now, dt = time.monotonic(), max(dt, 1e-3)
-        self.house.listen(dt, self.studio.show_sensitivity / 100)
+        self.attend(dt)
         if not self.step(dt, now):
             return False
-        self.house.time += dt
+        self._attach()
         self._watch(now)
         self.steer.advance(dt)
         act = self.now
-        if act.frames in PROBES and act.picture.id not in self.house.heavy:
+        if act.frames - self._since in PROBES and act.picture.id not in self.house.heavy:
             took = self._measure(self.move, self.steer)
-            if act.frames - 1 in PROBES:    # and not the visual that is leaving
+            if act.frames - self._since - 1 in PROBES:    # and not the visual that is leaving
                 self._probes.append(took)
                 self._fit(act)
         else:
             self.move(self.steer)
-        if self.change >= 1 and len(self._display) < len(PROBES):
-            self._display.append(self._measure(self.show))
-        else:
-            self.show()
-        self._light_up(now, self._seen)
+        self._show_measured()
+        self._light_up(now, self.glance if self._chain else self._seen)     # an effect may well make everything dark
         return True
 
     def _measure(self, work, *arguments):
@@ -195,7 +241,7 @@ class LightShow(Player):
         """Once a new visual has been measured, give it the largest size that the graphics chip draws in time."""
         if len(self._probes) < len(PROBES):
             return
-        took, room = statistics.median(self._probes), FULL - (statistics.median(self._display) if self._display else DISPLAY)
+        took, room = statistics.median(self._probes), FULL - min((statistics.median(taken) for taken in self._display if taken), default=DISPLAY)
         level = next((level for level, size in enumerate(SIZES) if scaled(took, size, act.canvas.size) <= room), len(SIZES) - 1)
         self.house.heavy[act.picture.id] = level
         if level != act.level:

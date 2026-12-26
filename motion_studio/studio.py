@@ -63,6 +63,8 @@ SETTINGS = {
     "blackout": Switch(False, keep=False),
     "fade": Switch(False, keep=False),          # to black as well, but slowly
     "brightness": Number(100, 0, 100, keep=False),  # of the whole projection, in percent
+    "mix": Number(0, 0, 100, keep=False),       # the crossfader between the two sides of a mapping, from left to right
+    "mix_seconds": Number(4, 0, 60),            # how long it takes to the other side by itself
     "show_qr_overlay": Switch(False, keep=False),
     "sync_source": Choice("auto", ("auto", *KINDS)),        # who gives the beat
     "sync_offset": Number(0, -500, 500),        # milliseconds by which the show is ahead of the music
@@ -110,6 +112,7 @@ class Studio:
         self.ears = None
         # The mapping, what it has to say about its layers, and what somebody wants from them, see ``Stage._wishes``.
         self.plans, self.stage_report, self.layer_wishes = Plans(), {}, deque(maxlen=50)
+        self.mix_goal = None                # the side that the crossfader is on its way to, 0 or 1
         self.finder = Finder()
         self.refusal = lambda _mapping: ""  # why a mapping with one more layer does not fit. The stage knows.
         self.resting = ""                   # the zone that somebody is adjusting at the projection. It does not travel meanwhile.
@@ -148,10 +151,15 @@ class Studio:
         """Put these settings back to how they were in the beginning, or all of them with the audio input and output.
 
         What somebody has made or allowed stays: favorites, mappings, setlists, the password, phones and computers. So does
-        ``live``, because the audience may be there.
+        ``live``, because the audience may be there. All of them take the effects and the sides of the crossfader away as well,
+        and undo brings those back.
         """
         self.apply({name: DEFAULTS[name] for name in names or DEFAULTS if names or name != "live"})
+        if "mix" in names or not names:
+            self.mix_goal = None
         if not names:
+            with self.plans.lock:
+                self.plans.change(self.plans.mapping.without_effects())
             self.choose_input("")
             self.choose_speaker("")
 

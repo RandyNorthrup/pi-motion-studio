@@ -1,10 +1,12 @@
 """The part of the API for mappings: zones, layers, setlists, files of the user, and finding zones."""
 
+from functools import lru_cache
+import json
 import time
 from urllib.parse import parse_qs, unquote, urlparse
 
-from ..lightshow import finder, forms, media
-from ..lightshow.mapping import Content, Mistake, Setlist, adjusted, dressed, edited, reformed, sent, with_form
+from ..lightshow import drive, effects, finder, forms, media
+from ..lightshow.mapping import Content, Mistake, Setlist, adjusted, dressed, edited, reformed, rewired, sent, with_form
 
 LARGEST_PHOTO = 30_000_000
 POINT = 2.5             # seconds that the projection marks what somebody touches on the page
@@ -34,6 +36,27 @@ def _edit(studio, data):
         before = plans.revision
         _change(studio, lambda mapping: adjusted(mapping, edits) or edited(mapping, edits), str(data.get("gesture") or "")[:40])
         return {"before": before, **plans.state()} if data.get("brief") is True else None
+
+
+def _effect(studio, data):
+    """Change the effects of a layer, or those of everything. The answer is short, because somebody may be turning a knob."""
+    made, plans = [], studio.plans
+
+    def make(mapping):
+        fresh, number = rewired(mapping, data.get("layer") or "", data.get("do"), data)
+        made.append(number)
+        return fresh
+    with plans.lock:
+        before = plans.revision
+        _change(studio, make, str(data.get("gesture") or "")[:40])
+        return {"made": made[-1], "before": before, **plans.state()}
+
+
+def _mix(studio, data):
+    """Let the crossfader go to one of its sides by itself."""
+    if data.get("to") not in ("a", "b"):
+        raise Mistake("a side is a or b")
+    studio.mix_goal = int(data["to"] == "b")
 
 
 def _facts(data):
@@ -125,12 +148,12 @@ def _forget(_studio, data):
 
 
 ACTIONS = {
-    "edit": _edit, "form": _form, "reform": _reform, "dress": _dress, "travel": _travel, "switch": _switch, "undo": _undo, "redo": _undo, "setlist": _setlist, "wish": _wish,
+    "edit": _edit, "effect": _effect, "mix": _mix, "form": _form, "reform": _reform, "dress": _dress, "travel": _travel, "switch": _switch, "undo": _undo, "redo": _undo, "setlist": _setlist, "wish": _wish,
     "point": _point, "find": _find, "forget": _forget, "start over": lambda studio, _data: studio.plans.start_over(),
     "save": lambda studio, data: studio.plans.save_as(data.get("name")), "load": lambda studio, data: studio.plans.load(data.get("name")),
     "delete": lambda studio, data: studio.plans.delete(data.get("name")), "delete setlist": lambda studio, data: studio.plans.delete_setlist(data.get("name")),
 }
-QUIET = {"wish", "point"}       # these change nothing that the page would have to read again
+QUIET = {"wish", "point", "mix", "effect"}      # after these the page does not have to read everything again
 
 
 # -- requests ----------------------------------------------------------------------------------------------------------------
@@ -161,6 +184,16 @@ def get_forms(handler, _query):
     """All ready shapes, and the letters that there are."""
     handler.json({"figures": {key: {"name": name, **_drawn(*forms.figure(key))} for key, name in forms.FIGURES.items()},
                   "letters": "".join(sorted(forms.LETTERS)), "most": forms.MOST_LETTERS})
+
+
+@lru_cache(maxsize=1)
+def _catalog():
+    """All effects and what can move a knob. This never changes, so it is only written down once."""
+    return json.dumps({"most": effects.MOST, "groups": effects.GROUPS, "kinds": effects.catalog(), "sources": drive.SOURCES, "shapes": drive.SHAPES, "lengths": drive.LENGTHS}).encode()
+
+
+def get_effects(handler, _query):
+    handler.send(_catalog(), "application/json; charset=utf-8")
 
 
 def get_word(handler, query):

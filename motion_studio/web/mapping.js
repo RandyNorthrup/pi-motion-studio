@@ -19,19 +19,21 @@ const FIT_HELP = {
   contain: "The whole picture is visible. The rest of the zone stays empty.",
   stretch: "The picture is pulled to the size of the zone.",
 };
-const BLEND_NAMES = { normal: "Normal", add: "Add", screen: "Screen", multiply: "Multiply" };
+const BLEND_NAMES = { normal: "Normal", add: "Add", screen: "Screen", multiply: "Multiply", lighten: "Lighten", darken: "Darken", subtract: "Subtract", exclusion: "Exclusion" };
 const BLEND_HELP = {
   normal: "Covers the layers below.", add: "Adds its light to the layers below. Black is invisible.",
   screen: "Like Add, but softer in bright places.", multiply: "Darkens the layers below. White is invisible.",
+  lighten: "Of both pictures, the brighter one in each place.", darken: "Of both pictures, the darker one in each place.",
+  subtract: "Takes its light away from the layers below. Black is invisible.", exclusion: "White turns the colors below into their opposite. Black is invisible.",
 };
 const CONTENT_NAMES = { show: "Show", visual: "Visual", setlist: "Setlist", picture: "Picture", video: "Film", color: "Color", black: "Mask" };
 
 let plan = null;            // the last answer of /api/mapping, with the changes of this page
 let live = {};              // what the stage reports: load, crowded, layers
 let zoneId = "", corner = null, stop = null, part = "zones", openLayer = "";
-let snapping = true, room = true, drag = null, holding = false, gestures = 0, sent = 0;
+let snapping = true, room = true, drag = null, holding = null, gestures = 0, sent = 0;      // holding: what a finger or the mouse is on
 let offers = null;          // proposed zones: { revision, zones, taken }
-const batches = [];         // edits that the studio does not know yet
+const batches = [];         // edits, and other requests, that the studio does not know yet
 let forms = null;           // the ready shapes: { figures, letters, most }
 const words = new Map();    // the outlines of texts, as far as they are known
 
@@ -79,11 +81,11 @@ const named = (value, onName, key) => {
   return input;
 };
 
-/* Fills a box again, unless somebody is using something in it. The focus stays where it was. */
+/* Fills a box again, unless somebody is using something in it. The focus stays where it was, and it only comes to a fader after the first step of the mouse. */
 function fill(box, known, make) {
   const active = document.activeElement, inside = box.contains(active);
   if (box.dataset.known === known) return;
-  if (inside && (holding || active.matches("input[type=text], input[type=number], input[type=search]"))) return;
+  if (box.contains(holding) || inside && active.matches("input[type=text], input[type=number], input[type=search]")) return;
   const key = inside ? active.dataset.key : "";
   box.dataset.known = known;
   box.replaceChildren(...[make()].flat().filter(Boolean));
@@ -126,9 +128,9 @@ async function pump() {
   if (pump.busy || !batches.length) return;
   pump.busy = true;
   await new Promise((done) => { setTimeout(done, Math.max(0, 60 - (Date.now() - sent))); });
-  const { gesture, edits } = batches.shift();
+  const { gesture, edits, request } = batches.shift();
   sent = Date.now();
-  const result = await post("/api/mapping", { action: "edit", gesture, edits, brief: Boolean(drag || holding || batches.length) });
+  const result = await post("/api/mapping", request || { action: "edit", gesture, edits, brief: Boolean(drag || holding || batches.length) });
   pump.busy = false;
   if (result.error) {
     batches.length = 0;
@@ -158,7 +160,7 @@ function apply(mapping, { part: list, id, do: what = "set", value = {}, to }) {
   else Object.assign(things[at], value);
 }
 const defaults = {
-  layers: { name: "Layer", content: { kind: "show", key: "", name: "", color: [255, 255, 255] }, on: true, opacity: 1, blend: "normal" },
+  layers: { name: "Layer", content: { kind: "show", key: "", name: "", color: [255, 255, 255] }, on: true, opacity: 1, blend: "normal", side: "", move: null, effects: [] },
   zones: { name: "Zone", shape: "rectangle", points: [], frame: null, layers: [], fit: "window", turn: 0, flip: false, soft: 0, outside: false, on: true, opacity: 1,
     figure: "", text: "", path: [], way: "loop", curved: true, facing: "still", lap: 8, lap_unit: "seconds", lead: 0, moves: true },
 };
@@ -175,6 +177,7 @@ async function act(action, data = {}) {
   const result = await post("/api/mapping", { action, ...data });
   if (result.error) explain(result.error);
   else if (result.mapping) take(result);
+  else if (result.revision) noted(result);
   return result.error ? null : result;
 }
 
@@ -652,6 +655,9 @@ function repeat(button, action) {
 }
 
 /* ---------- layers ---------- */
+const blends = (each, set) => el("div", { className: "steps", role: "group", "aria-label": "Mix with the layers below" },
+  Object.entries(BLEND_NAMES).map(([blend, label]) => press(label, () => set({ blend }), { "aria-pressed": String(blend === each.blend), key: `blend ${each.id} ${blend}` })));
+
 /* Stops the time of a setlist, or lets it go on. */
 const pause = (id, where) => press("Pause", () => act("wish", { layer: id, what: live.layers?.[id]?.paused ? "go on" : "pause" }),
   { key: `pause ${id} ${where}`, "aria-pressed": String(Boolean(live.layers?.[id]?.paused)) });
@@ -677,9 +683,10 @@ function layerCard(each, at, count) {
       named(each.name, (name) => set({ name }), `name ${each.id}`),
       press("Choose what it shows", () => chooseContent(each)),
       el("h3", { textContent: "Mix with the layers below" }),
-      choose1(BLEND_NAMES, each.blend, (blend) => set({ blend }), `blend ${each.id}`),
+      blends(each, set),
       el("p", { textContent: BLEND_HELP[each.blend] }),
       el("p", { data: { cost: "" } }),
+      press(each.effects.length ? `Effects: ${each.effects.length}` : "Effects", () => openEffects(each.id), { key: `effects ${each.id}` }),
       backToDefaults("layers", each, ["on", "opacity", "blend"], set, `defaults ${each.id}`),
       el("div", { className: "line" },
         press("Move up", () => edit([{ part: "layers", do: "move", id: each.id, to: at + 1 }]), { disabled: at === count - 1, key: `up ${each.id}` }),
@@ -878,6 +885,7 @@ function closeDialog() { if ($("map-dialog").open) $("map-dialog").close(); }
 
 /* ---------- drawing everything ---------- */
 function drawMapping() {
+  if (plan && document.body.dataset.tab === "effects") drawEffects();
   if (!plan || document.body.dataset.tab !== "mapping") return;
   drawCanvas();
   all("[data-on]", $("map-on")).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.on === String(plan.on))));
@@ -924,13 +932,15 @@ function drawLive() {
 /* The state of the studio, several times a second. */
 function showMapping(report) {
   live = report || {};
-  if (document.body.dataset.tab !== "mapping" || !csrf) return;
+  const { tab } = document.body.dataset;
+  if (!["mapping", "effects"].includes(tab) || !csrf) return;
   const looking = plan?.finder.state && Date.now() - (showMapping.asked || 0) > 600;
   if (!plan || looking || report.revision !== plan.revision && !drag && !batches.length && !pump.busy) {
     showMapping.asked = Date.now();
     loadMapping().then(() => { if ($("map-dialog").dataset.finding) finding(); });
     return;
   }
+  if (tab === "effects") { showMix(); return; }
   drawLive();
   const faces = JSON.stringify(plan.mapping.layers.map((each) => thumbOf(each.content, each.id)));
   if (!drag && faces !== showMapping.faces) { showMapping.faces = faces; drawCanvas(); }
@@ -957,7 +967,7 @@ $("map-snap").onclick = () => { snapping = !snapping; drawMapping(); };
 $("map-room").onclick = () => { room = !room; drawMapping(); };
 $("map-dialog").oncancel = () => { if ($("map-dialog").dataset.finding) stopFinding(); };
 $("map-dialog").onclick = (e) => { if (e.target === e.currentTarget && !e.target.dataset.finding) closeDialog(); };
-document.addEventListener("pointerdown", () => { holding = true; });
-for (const end of ["pointerup", "pointercancel"]) document.addEventListener(end, () => { holding = false; setTimeout(drawMapping, 0); });
+document.addEventListener("pointerdown", (e) => { holding = e.target; }, true);
+for (const end of ["pointerup", "pointercancel"]) document.addEventListener(end, () => { holding = null; setTimeout(drawMapping, 0); });
 document.addEventListener("focusout", () => setTimeout(drawMapping, 0));
 addEventListener("resize", () => { if (plan) drawMapping(); });

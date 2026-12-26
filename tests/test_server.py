@@ -13,6 +13,7 @@ import pytest
 from motion_studio.auth import AuthManager
 from motion_studio.lightshow import finder, media
 from motion_studio.lightshow.library import Library
+from motion_studio.lightshow.drive import Drive
 from motion_studio.lightshow.mapping import Mapping
 from motion_studio.lightshow.native import engine
 from motion_studio.lightshow.sources import Input
@@ -153,7 +154,7 @@ def test_signing_out(artist):
 def test_pages_and_pictures(phone):
     device = phone()
     for path, kind in (("/", "text/html"), ("/portal.css", "text/css"), ("/portal.js", "text/javascript"), ("/mapping.css", "text/css"),
-                       ("/mapping.js", "text/javascript"), ("/setlist.js", "text/javascript"), ("/sync.js", "text/javascript"), ("/sync.css", "text/css"), ("/medium.ttf", "font/ttf"),
+                       ("/mapping.js", "text/javascript"), ("/setlist.js", "text/javascript"), ("/effects.js", "text/javascript"), ("/effects.css", "text/css"), ("/sync.js", "text/javascript"), ("/sync.css", "text/css"), ("/medium.ttf", "font/ttf"),
                        ("/semibold.ttf", "font/ttf"), ("/icon.svg", "image/svg+xml")):
         answer = device.get(path)
         assert answer.code == 200 and answer.headers["Content-Type"].startswith(kind) and len(answer.content) > 200
@@ -201,6 +202,21 @@ def test_all_settings_go_back_to_their_defaults(artist, studio):
     status = artist.get("/api/status").json
     assert {name: status[name] for name in status["defaults"]} == {**status["defaults"], "live": True}, "the audience may be there"
     assert (studio.input, studio.speaker) == ("", "")
+
+
+def test_effects_and_the_crossfader_go_back_as_well(artist, studio, files):
+    act(artist, "effect", layer="", do="add", kind="hue")
+    act(artist, "effect", layer="l1", do="add", kind="mirror")
+    act(artist, "edit", edits=[{"part": "layers", "id": "l1", "value": {"side": "a", "move": {"source": "beat"}, "blend": "add", "name": "Left"}}])
+    artist.post("/api/config", {"mix": 40})
+    act(artist, "mix", to="b")
+    before = studio.plans.mapping
+    assert artist.post("/api/reset").code == 200
+    layer, = studio.plans.mapping.layers
+    assert not studio.plans.mapping.effects and (layer.effects, layer.side, layer.move) == ((), "", None) and (studio.mix, studio.mix_goal) == (0, None)
+    assert (layer.name, layer.blend) == ("Left", "add"), "what somebody has made stays"
+    act(artist, "undo")
+    assert studio.plans.mapping == before
 
 
 def test_the_ways_to_connect(artist):
@@ -409,6 +425,29 @@ def test_shapes_and_letters_over_the_network(artist, studio, files):
         act(artist, action, 409, **facts)
     act(artist, "start over")
     assert studio.plans.mapping == Mapping() and len(act(artist, "undo")["mapping"]["zones"]) == 2
+
+
+def test_effects_over_the_network(artist, studio, files):
+    offer = artist.get("/api/effects").json
+    assert offer["most"] == 6 and {"hue", "trails"} <= {kind["kind"] for kind in offer["kinds"]} and {kind["group"] for kind in offer["kinds"]} == set(offer["groups"])
+    assert offer["sources"]["bass"] == "Bass" and offer["shapes"]["sine"] == "Smooth" and 4 in offer["lengths"]
+    plans, begun = studio.plans, studio.plans.revision
+    made = act(artist, "effect", layer="", do="add", kind="hue")
+    assert (made["made"], made["before"], made["revision"], made["undo"]) == ("e1", begun, begun + 1, True) and "mapping" not in made
+    act(artist, "effect", layer="l1", do="add", kind="mirror")
+    for place in 0.2, 0.4:
+        act(artist, "effect", layer="", do="turn", id="e1", turns=[[1, place]], gesture="slide 1")
+    act(artist, "effect", layer="", do="drive", id="e1", knob=0, drive={"source": "bass"})
+    act(artist, "effect", layer="", do="drive", id="e1", knob=0, drive={"calm": 0.8})
+    effect = plans.mapping.effects[0]
+    assert effect.knobs[0] == 0.4 and effect.moves[0] == Drive("bass", calm=0.8) and plans.mapping.layers[0].effects[0].kind == "mirror"
+    act(artist, "undo"), act(artist, "undo"), act(artist, "undo")
+    assert plans.mapping.effects[0].knobs[0] == 0.33 and not plans.mapping.effects[0].moves, "sliding a knob is one step"
+    for facts in ({"do": "burn"}, {"do": "add", "kind": "sofa"}, {"do": "turn", "id": "e1", "turns": [[9, 1]]}, {"do": "turn", "id": "e1", "turns": [[1, "1"]]}, {"do": "turn", "id": "e1", "turns": [1]},
+                  {"do": "drive", "id": "e1", "knob": 1, "drive": {"source": "moon"}}, {"do": "delete", "id": "e7"}, {"do": "clear", "layer": "l9"}):
+        act(artist, "effect", 409, **{"layer": "", **facts})
+    act(artist, "mix", to="b")
+    assert studio.mix_goal == 1 and act(artist, "mix", 409, to="c")["error"]
 
 
 def test_setlists_over_the_network(artist, studio, files):

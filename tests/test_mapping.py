@@ -322,7 +322,8 @@ def test_a_soft_edge_fades_to_the_middle(gfx):
 
 @pytest.mark.parametrize("blend, much, result", [
     ("normal", 1, (200, 100, 0)), ("normal", 0.5, (125, 100, 50)), ("add", 1, (250, 200, 100)), ("add", 0.5, (150, 150, 100)), ("screen", 1, (211, 161, 100)),
-    ("multiply", 1, (39, 39, 0)), ("multiply", 0.5, (45, 70, 50)),
+    ("multiply", 1, (39, 39, 0)), ("multiply", 0.5, (45, 70, 50)), ("lighten", 1, (200, 100, 100)), ("lighten", 0.4, (80, 100, 100)), ("darken", 1, (50, 100, 0)),
+    ("darken", 0.8, (50, 100, 51)), ("subtract", 1, (0, 0, 100)), ("subtract", 0.2, (10, 80, 100)), ("exclusion", 1, (172, 122, 100)),
 ])
 def test_ways_to_mix(gfx, blend, much, result):
     color = painted(gfx, (200, 100, 0), Zone("z"), ground=(50, 100, 100), much=much, blend=blend)[300, 300]
@@ -806,6 +807,18 @@ def test_every_kind_of_parameter_checks_its_value():
         table.set("/gone", 1)
     with pytest.raises(ValueError):
         table.add(Parameter("/f", "float", "", None, None))
+
+
+def test_nobody_is_asked_again_while_the_whole_is_the_same():
+    whole, asked, table = [{"a": 1}], [], Registry()
+    table.add(Parameter("/a", "int", "A", lambda: asked.append("a") or whole[0]["a"], None, of=lambda: whole[0]))
+    table.add(Parameter("/b", "int", "B", lambda: asked.append("b") or 7, None))
+    stamp, seen = table.changed()
+    assert seen == {"/a": 1, "/b": 7} and asked == ["a", "b"]
+    assert table.changed(stamp) == (stamp, {}) and asked == ["a", "b", "b"], "/a cannot have changed"
+    whole[0] = {"a": 2}
+    fresh, seen = table.changed(stamp)
+    assert seen == {"/a": 2} and fresh > stamp and table.changed()[1] == {"/a": 2, "/b": 7}, "somebody new still learns everything"
 
 
 def test_the_controls_of_a_studio(studio):

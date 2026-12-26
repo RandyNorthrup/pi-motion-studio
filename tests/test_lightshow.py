@@ -475,7 +475,7 @@ def test_the_size_of_a_picture_is_measured_and_not_guessed(stage, monkeypatch):
 
     monkeypatch.setattr(lights, "_measure", measure)
     lights.house.heavy.clear()
-    lights._display.clear()
+    lights._shown = None
     light, medium, heavy = [number for number in lights.library.ids() if number != lights.picture.id][:3]
     # Milliseconds for the largest size. The guess before says the opposite.
     costs.update({light: 8.0, medium: 15.0, heavy: 90.0})
@@ -623,7 +623,7 @@ def test_visuals_change_after_the_chosen_time(stage, order):
 
 
 def test_changes_wait_for_the_bar_if_the_beat_is_known(stage, monkeypatch):
-    lights, clock = begin(stage), SimpleNamespace(tempo=120.0, bar=7, bar_position=2.0)
+    lights, clock = begin(stage), SimpleNamespace(tempo=120.0, bar=7, bar_position=2.0, place=30.0)
     monkeypatch.setattr(stage.studio, "clock", clock)
     stage.studio.apply({"show_order": "loop", "show_seconds": 5})
     on = lights.picture.id

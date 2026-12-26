@@ -89,6 +89,7 @@ Nothing has to be made or changed. One file fits every studio, because the names
 | **Show** | Next, back, random, favorite, splash, live, brightness, sensitivity and the level of the music, the time for each visual, Hold, Loop and Shuffle, what to play from, the transition, and a field that pushes, turns, zooms and swirls the picture. On a phone the field has a page of its own, **Hands**. |
 | **Visuals** | Choose where, then what: up to 72 favorites and 12 setlists, for the show or for a layer. The one that is on is lit. |
 | **Layers** | A mixer with eight layers: opacity, on, blend, back and next |
+| **Effects**, on a phone **FX** | Up to six effects of everything and of each layer: on, how much, and their knobs. A knob that moves by itself shows what moves it. Below is the crossfader between A and B, and how long it takes by itself. A page for each layer puts it on a side. On a phone, the crossfader and the sides are under **Mix**. |
 | **Zones** | Opacity and on for sixteen zones, and which layers each of them shows |
 | **Setlists**, on a phone **Sets** | What each layer plays, what follows, back, pause and go, and twelve scenes |
 | **Beat** | Tap, the first beat of the bar, half and double tempo, where the beat comes from, and how far the show is ahead of the music |
@@ -99,7 +100,7 @@ Colors mean something: amber is a level or a choice, green is on, red makes the 
 
 Faders and buttons follow the studio, whoever moves them. A fader moves with the finger and does not jump to it. If the studio is out of reach for a few seconds, the layout says so and what to do, and catches up by itself as soon as it is back. Several tablets and phones may take part at the same time.
 
-Favorites come in the order in which you have chosen them, so each keeps its place. Setting up stays in the controls: the shapes of zones, new layers and setlists, files, audio inputs and the filter for strobes.
+Favorites come in the order in which you have chosen them, so each keeps its place. Setting up stays in the controls: the shapes of zones, new layers, effects and setlists, files, audio inputs and the filter for strobes.
 
 ### Addresses
 
@@ -127,6 +128,10 @@ Whoever has sent something gets every change back for the next minutes, on the p
 | `/layer/1/opacity`, `/on`, `/blend`, `/next`, `/back`, `/pause`, `/entry` | For layers 1 to 8. `/entry 4` goes to the fourth part of a setlist. |
 | `/layer/1/play 3`, `/setlist 2`, `/show 1` | A favorite, a setlist or the show on this layer |
 | `/zone/1/opacity`, `/on`, `/soft`, `/moves`, `/zone/1/layer/2` | For zones 1 to 16. `/moves` lets a zone travel along its path or rest. The last one switches a layer in a zone on or off. |
+| `/effect/1/on`, `/amount`, `/knob/1` to `/knob/4` | The effects of everything that is shown, 1 to 6 in their order. The knobs go from 0 to 1. |
+| `/layer/1/effect/1/on`, `/amount`, `/knob/1` to `/knob/4` | The same for the effects of a layer |
+| `/mix/fader`, `/mix/to`, `/mix/seconds` | The crossfader, from 0 (A) to 1 (B). `/mix/to b` lets it go to that side by itself, and `/mix/seconds` is how long that takes, 0 to 60. |
+| `/layer/1/side` | `a` or `b`: the side of the crossfader that a layer is on. `always`: it is there on both sides. |
 | `/mapping/on`, `/undo`, `/redo`, `/load/1` | The mapping, and its scenes by their place in the alphabet |
 | `/sync/tap`, `/downbeat`, `/half`, `/double`, `/earlier`, `/later`, `/source`, `/offset`, `/tempo` | The beat |
 
@@ -138,6 +143,7 @@ Beside the values there is something to show:
 | `/show/visual`, `/show/left`, `/studio/line`, `/sound/level`, `/sound/input` | What plays, for how long, what the studio does, and the music |
 | `/sync/bpm`, `/sync/beat`, `/sync/beat/1` to `/4`, `/sync/now`, `/sync/track` | The beat |
 | `/layer/1/name`, `/visual`, `/left`, `/content`, `/coming`, `/place`, `/passed` | A layer and its setlist |
+| `/effect/1/name`, `/effect/1/knob/1/name`, `/layer/1/effect/1/name` and so on | The names of effects and of their knobs. The same with `/there` is 1 if there is one. |
 | `/zone/1/name`, `/setlist/1/name`, `/mapping/load/1/name`, `/favorite/1/name` | What there is to choose from. The same with `/there` is 1 if this place is taken. |
 
 A program that wants to know whether the studio is there sends `/hello 1` to learn everything, and then `/hello 0` every two seconds. The studio answers with `/studio/alive`, also once a second without a question, or with `/studio/ask` if somebody has to let the device in.

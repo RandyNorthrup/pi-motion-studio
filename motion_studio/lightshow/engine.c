@@ -1118,6 +1118,9 @@ API void hear(const int16_t *sound, double gain, double extra, double fps) {
     S.heard++;
 }
 
+/* How much bass, middle and treble there is now, compared with what is usual: about 1 on average. */
+API void levels(double *out) { for (int i = 0; i < 3; i++) out[i] = S.level[i]; }
+
 /* The wave as the built-in waves show it: scaled and smoothed as the preset wants it. */
 static void smooth_wave(const Preset *p) {
     double scale = p->unit->base[V_wave_scale], keep = p->unit->base[V_wave_smoothing];

@@ -43,10 +43,15 @@ _QUADS, _FULL, _GRID, _PATCH, _SHAPES = range(5)  # kinds of commands
 BLENDS = {               # how the colors of a patch and those behind it are weighed
     "normal": (G.ONE, G.ONE_MINUS_SRC_ALPHA), "add": (G.ONE, G.ONE), "screen": (G.ONE, G.ONE_MINUS_SRC_COLOR),
     "multiply": (G.DST_COLOR, G.ONE_MINUS_SRC_ALPHA),
+    "exclusion": (G.ONE_MINUS_DST_COLOR, G.ONE_MINUS_SRC_COLOR),
+    "subtract": (G.ONE, G.ONE), "lighten": (G.ONE, G.ONE), "darken": (G.ONE, G.ONE),     # with one of EQUATIONS
     "invert": (G.ONE_MINUS_DST_COLOR, G.ONE_MINUS_SRC_COLOR),  # white turns everything over, and gray does it in part
     "empty": (G.ZERO, G.ZERO),       # nothing is left of either
     "least": (G.ZERO, G.SRC_COLOR),  # the darker one of both, or their product where the graphics chip cannot compare
 }
+
+EQUATIONS = {"subtract": G.FUNC_REVERSE_SUBTRACT, "lighten": G.MAX, "darken": G.MIN}
+INSTEAD = {"lighten": "screen", "darken": "multiply"}    # where the graphics chip cannot compare
 
 _SPRITE_VS = """
 attribute vec2 a_pos; attribute vec2 a_uv; attribute vec4 a_rgba;
@@ -82,12 +87,22 @@ void main() { gl_FragColor = vec4(texture2D(t0, uv).rgb * u_tint, 1.0); }
 """
 
 
+def numbers(vectors):
+    """Room for so many vectors of four numbers that a shader gets in one go. ``struct`` can write to it."""
+    return (C.c_float * (4 * vectors))()
+
+
+def columns_of(warp):
+    """A 3 x 3 matrix as a patch shader wants it."""
+    return {name: tuple(map(float, column)) for name, column in zip(("u_x", "u_y", "u_1"), np.transpose(warp), strict=True)}
+
+
 def _pointer(array):
     return array.ctypes.data_as(C.c_void_p)
 
 
 class Shader:
-    """A linked program with cached uniform locations. With an ``owner``, it goes when nobody holds it any more."""
+    """A linked program that remembers its values. With an ``owner``, it goes when nobody holds it any more."""
 
     def __init__(self, gl, vertex, fragment, attributes=("a_pos", "a_uv", "a_rgba"), owner=None):
         self.gl, self.owner = gl, owner
@@ -104,7 +119,8 @@ class Shader:
             gl.glBindAttribLocation(self.program, index, name.encode())
         gl.glLinkProgram(self.program)
         self._check(gl.glGetProgramiv, gl.glGetProgramInfoLog, self.program, G.LINK_STATUS)
-        self._locations = {}
+        self._locations, self._sent = {}, {}
+        self._ways = None, gl.glUniform1f, gl.glUniform2f, gl.glUniform3f, gl.glUniform4f      # for so many numbers
         gl.glUseProgram(self.program)
         for unit in range(UNITS):
             gl.glUniform1i(self.location(f"t{unit}"), unit)
@@ -124,17 +140,29 @@ class Shader:
         return self._locations[name]
 
     def set(self, **uniforms):
+        """Give the program these values: a number, up to four of them, vectors as an array of (n, 4) or as ``numbers``, or matrices as (n, 4, 4), column by column.
+
+        A program keeps its values, so only those that are new go to the graphics chip.
+        """
+        sent = self._sent
         for name, value in uniforms.items():
-            where = self.location(name)
-            if isinstance(value, np.ndarray):  # (n, 4) vectors or (n, 4, 4) matrices, column by column
+            if isinstance(value, C.Array):
+                self.gl.glUniform4fv(self.location(name), len(value) // 4, value)
+            elif isinstance(value, np.ndarray):
                 if value.ndim == 2:
-                    self.gl.glUniform4fv(where, len(value), _pointer(value))
+                    self.gl.glUniform4fv(self.location(name), len(value), _pointer(value))
                 else:
-                    self.gl.glUniformMatrix4fv(where, len(value), 0, _pointer(value))
-            elif isinstance(value, (tuple, list)):
-                getattr(self.gl, f"glUniform{len(value)}f")(where, *value)
+                    self.gl.glUniformMatrix4fv(self.location(name), len(value), 0, _pointer(value))
             else:
-                self.gl.glUniform1f(where, value)
+                if isinstance(value, list):     # somebody may change it later
+                    value = tuple(value)
+                if name in sent and sent[name] == value:
+                    continue
+                sent[name] = value
+                if isinstance(value, tuple):
+                    self._ways[len(value)](self.location(name), *value)
+                else:
+                    self.gl.glUniform1f(self.location(name), value)
 
     def __del__(self):
         if getattr(self, "owner", None) is not None:
@@ -145,6 +173,7 @@ class Texture:
     """An image on the graphics chip."""
 
     uv = (0.0, 0.0, 1.0, 1.0)
+    clear = False           # whether an offscreen image has clear parts, for those who care
 
     def __init__(self, renderer, width, height, fmt=G.RGBA, *, mipmap=False, repeat=False, smooth=True):
         self.ren, self.width, self.height, self.fmt = renderer, width, height, fmt
@@ -286,6 +315,10 @@ class Renderer:
         if fragment not in self._effects:
             self._effects[fragment] = self._compile(_FULL_VS, fragment, ("a_pos",))
         return self._effects[fragment]
+
+    def compiled(self, fragment):
+        """Whether an effect is there already. Compiling one takes a moment."""
+        return fragment in self._effects
 
     def quad_shader(self, fragment):
         """Compile an effect for quads. It receives ``uv``, the color ``rgba`` of the corners, and t0."""
@@ -463,9 +496,16 @@ class Renderer:
         self._note(_FULL, shader, self._sources(textures), blend, {**uniforms, "u_rows": rows})
 
     def patch(self, shader, box, warp, *textures, blend="normal", **uniforms):
-        """Draw the rectangle ``box`` (left, top, right, bottom). ``warp`` is the 3 x 3 matrix from places on the display to places in an image."""
-        columns = {name: tuple(map(float, column)) for name, column in zip(("u_x", "u_y", "u_1"), np.transpose(warp), strict=True)}
-        self._note(_PATCH, shader, self._sources(textures), BLENDS[blend], {**uniforms, **columns, "u_box": tuple(map(float, box))})
+        """Draw the rectangle ``box`` (left, top, right, bottom).
+
+        ``warp`` is the 3 x 3 matrix from places on the display to places in an image, or what ``columns_of`` has made of it.
+        """
+        columns = warp if isinstance(warp, dict) else columns_of(warp)
+        self._note(_PATCH, shader, self._sources(textures), self.blend(blend), {**uniforms, **columns, "u_box": tuple(map(float, box))})
+
+    def blend(self, name):
+        """The one of BLENDS that this graphics chip uses for a patch."""
+        return name if self.compares else INSTEAD.get(name, name)
 
     def quads(self, shader, corners, *textures, blend="normal", rows=None, **uniforms):
         """Draw quads with a ``grid_shader``, from an (n, 4, 4) array of corners (x, y, u, v). ``rows`` of an offscreen image limits that to a first and a last one."""
@@ -568,11 +608,15 @@ class Renderer:
         for unit, texture in enumerate(textures):
             self.bind(unit, texture)
         gl.glEnable(G.BLEND)
-        gl.glBlendFunc(*blend)
+        gl.glBlendFunc(*BLENDS[blend])
+        if blend in EQUATIONS:
+            gl.glBlendEquation(EQUATIONS[blend])
         gl.glBindBuffer(G.ARRAY_BUFFER, self._full_vbo)
         self._arrays(0b001)
         gl.glVertexAttribPointer(0, 2, G.FLOAT, 0, 0, None)
         gl.glDrawArrays(G.TRIANGLE_STRIP, 0, 4)
+        if blend in EQUATIONS:
+            gl.glBlendEquation(G.FUNC_ADD)
         gl.glBlendFunc(*BLENDS["normal"])
 
     def _run_grid(self, shader, points, columns, textures, uniforms):
