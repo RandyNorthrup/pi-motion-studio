@@ -6,28 +6,32 @@ place without a layer has the value None, and setting it does nothing.
 """
 
 from dataclasses import replace
+from functools import partial
 import math
 import threading
 
 from .board import FAVORITES, LAYERS, SCENES, SETLISTS, ZONES
-from .mapping import BLENDS, CHANGES, Content
+from .effects import KNOBS, MOST
+from .mapping import BLENDS, CHANGES, Content, rewired
 
 KINDS = "float", "int", "bool", "choice", "trigger"
 MOST_VISUALS = 9_999_999    # the highest number that a visual can have
+SIDES = {"both": "", "a": "a", "b": "b"}        # of the crossfader. "" would be no address
 
 
 class Parameter:
     """One control. ``get`` returns its value and ``set`` takes a checked one. ``label`` may be a function, because names change.
 
-    ``unit`` follows the value in what people read. ``named`` is False where the names of so many controls would only fill the network.
+    ``unit`` follows the value in what people read. ``named`` is False where the names of so many controls would only fill the network,
+    and ``text`` where the board tells it. ``of`` returns what the value is a part of: while that is the same thing, nobody has to ask for the value again.
     """
 
-    def __init__(self, path, kind, label, get, set, low=0.0, high=1.0, choices=(), unit="", named=True):  # noqa: A002
+    def __init__(self, path, kind, label, get, set, low=0.0, high=1.0, choices=(), unit="", named=True, text=True, of=None):  # noqa: A002
         if kind not in KINDS:
             raise ValueError(f"unknown kind {kind}")
         self.path, self.kind, self._label, self.get, self.set = path, kind, label, get, set
         self.low, self.high, self.choices, self.named = low, high, tuple(choices), named
-        self.unit = unit
+        self.unit, self.text, self.of = unit, text, of
 
     @property
     def label(self):
@@ -56,11 +60,15 @@ class Registry:
     def __init__(self):
         self._all, self._lock = {}, threading.Lock()
         self._stamp, self._known = 0, {}        # path: (value, when it changed)
+        self._groups, self._seen = {}, {}       # the parameters by what they are a part of, and that thing at the last look
 
     def add(self, parameter):
         if parameter.path in self._all:
             raise ValueError(f"{parameter.path} is there already")
         self._all[parameter.path] = parameter
+        if parameter.kind != "trigger":         # these have no value
+            self._groups.setdefault(parameter.of, []).append(parameter)
+            self._seen.pop(parameter.of, None)
         return parameter
 
     def get(self, path):
@@ -85,17 +93,26 @@ class Registry:
     def changed(self, since=0):
         """(stamp, {path: value}) of everything that has changed after an earlier stamp. Triggers have no value."""
         with self._lock:
-            now = {path: parameter.get() for path, parameter in self._all.items() if parameter.kind != "trigger"}
-            fresh = [path for path, value in now.items() if path not in self._known or self._known[path][0] != value]
-            if fresh:
-                self._stamp += 1
-                self._known.update((path, (now[path], self._stamp)) for path in fresh)
-            return self._stamp, {path: value for path, (value, when) in self._known.items() if when > since}
+            known, stamp = self._known, self._stamp + 1
+            for of, parameters in self._groups.items():
+                if of is not None:
+                    thing = of()
+                    if self._seen.get(of) is thing:
+                        continue
+                    self._seen[of] = thing
+                for parameter in parameters:
+                    path, value = parameter.path, parameter.get()
+                    if path not in known or known[path][0] != value:
+                        known[path], self._stamp = (value, stamp), stamp
+            return self._stamp, {path: value for path, (value, when) in known.items() if when > since} if since < self._stamp else {}
 
 
 def controls(studio):
     """The table of a studio."""
     table, plans, board = Registry(), studio.plans, studio.board
+
+    def mapping():
+        return plans.mapping
 
     def add(path, kind, label, get, set, *more, **others):  # noqa: A002
         table.add(Parameter(path, kind, label, get, set, *more, **others))
@@ -163,7 +180,7 @@ def controls(studio):
                     plans.change(replace(plans.mapping, **{things: fresh}), gesture=path)
 
         path = f"/{things[:-1]}/{number + 1}/{what}"
-        add(path, kind, lambda: f"{one().name if one() else things[:-1].title() + ' ' + str(number + 1)} {label}".strip(), get, put, *more, **others)
+        add(path, kind, lambda: f"{one().name if one() else things[:-1].title() + ' ' + str(number + 1)} {label}".strip(), get, put, *more, of=mapping, **others)
 
     for number in range(LAYERS):
         def layer(number=number):
@@ -192,8 +209,58 @@ def controls(studio):
         part("zones", "bool", number, "moves", "moves", "moves")
         for other in range(LAYERS):
             add(f"/zone/{number + 1}/layer/{other + 1}", "bool", "", lambda number=number, other=other: shows(plans, number, other),
-                lambda value, number=number, other=other: let_show(plans, number, other, value), named=False)
+                lambda value, number=number, other=other: let_show(plans, number, other, value), named=False, of=mapping)
+
+    # The crossfader
+    setting("/mix/fader", "float", "Crossfader", "mix", scale=100)
+    add("/mix/to", "choice", "Go to", lambda: going_to(studio), lambda side: setattr(studio, "mix_goal", int(side == "b")), choices=("a", "b"))
+    setting("/mix/seconds", "int", "Goes by itself in", "mix_seconds", 0, 60, unit=" s")
+    for number in range(LAYERS):
+        add(f"/layer/{number + 1}/side", "choice", "Side", lambda number=number: side_of(board.layer(number)),
+            lambda name, number=number: put_side(plans, board, number, SIDES[name], f"/layer/{number + 1}/side"), choices=SIDES, named=False, of=mapping)
+
+    # The effects, first those of everything
+    for owner in range(LAYERS + 1):
+        for place in range(MOST):
+            path = f"/layer/{owner}/effect/{place + 1}" if owner else f"/effect/{place + 1}"
+            see, change = partial(board.effect, owner, place), partial(rewire, plans, board, owner, place)
+            add(f"{path}/on", "bool", "On", lambda see=see: getattr(see(), "on", None), lambda on, change=change: change("set", value={"on": on}), named=False, of=mapping)
+            for number in range(KNOBS + 1):
+                knob = f"{path}/knob/{number}" if number else f"{path}/amount"
+                add(knob, "float", "", lambda see=see, number=number: standing(see(), number),
+                    lambda to, change=change, knob=knob, number=number: change("turn", gesture=knob, turns=[[number, to]]),
+                    named=False, text=False, of=mapping)
     return table
+
+
+def going_to(studio):
+    """The side that the crossfader is on, or on its way to. None between the two."""
+    return {0: "a", 1: "b"}.get(studio.mix / 100 if studio.mix_goal is None else studio.mix_goal)
+
+
+def side_of(layer):
+    """The side of the crossfader that a layer is on, as it is called here. None without a layer."""
+    return None if layer is None else layer.side or "both"
+
+
+def put_side(plans, board, number, side, gesture):
+    with plans.lock:
+        layer = board.layer(number)
+        if layer is not None and layer.side != side:
+            plans.change(plans.mapping.with_layer(layer.id, side=side), gesture=gesture)
+
+
+def standing(effect, number):
+    """Where the amount (0) or a knob (from 1) of an effect is. None if there is no such knob."""
+    return effect.value(number) if effect is not None and number <= len(effect.knobs) else None
+
+
+def rewire(plans, board, owner, place, do, *, gesture="", **facts):
+    """Change the effect at a place, if there is one, see ``mapping.rewired``."""
+    with plans.lock:
+        effect = board.effect(owner, place)
+        if effect is not None and (do != "turn" or facts["turns"][0][0] <= len(effect.knobs)):
+            plans.change(rewired(plans.mapping, board.layer(owner - 1).id if owner else "", do, {"id": effect.id, **facts})[0], gesture=gesture)
 
 
 def show_favorite(studio, number):

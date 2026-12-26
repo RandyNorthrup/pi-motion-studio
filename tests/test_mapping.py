@@ -769,6 +769,18 @@ def test_every_kind_of_parameter_checks_its_value():
         table.add(Parameter("/f", "float", "", None, None))
 
 
+def test_nobody_is_asked_again_while_the_whole_is_the_same():
+    whole, asked, table = [{"a": 1}], [], Registry()
+    table.add(Parameter("/a", "int", "A", lambda: asked.append("a") or whole[0]["a"], None, of=lambda: whole[0]))
+    table.add(Parameter("/b", "int", "B", lambda: asked.append("b") or 7, None))
+    stamp, seen = table.changed()
+    assert seen == {"/a": 1, "/b": 7} and asked == ["a", "b"]
+    assert table.changed(stamp) == (stamp, {}) and asked == ["a", "b", "b"], "/a cannot have changed"
+    whole[0] = {"a": 2}
+    fresh, seen = table.changed(stamp)
+    assert seen == {"/a": 2} and fresh > stamp and table.changed()[1] == {"/a": 2, "/b": 7}, "somebody new still learns everything"
+
+
 def test_the_controls_of_a_studio(studio):
     table, plans = studio.parameters, studio.plans
     stamp, everything = table.changed()

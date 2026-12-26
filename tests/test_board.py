@@ -1,10 +1,11 @@
 """What control surfaces show and choose from: names, times, lamps, and the lists of favorites, setlists and scenes."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
-from motion_studio.lightshow import board as board_module
+from motion_studio.lightshow import board as board_module, effects
 from motion_studio.lightshow.board import FAVORITES, LAYERS, SCENES, SETLISTS, ZONES
 from motion_studio.lightshow.mapping import BLENDS, Content, Entry, Layer, Mapping, Setlist, Zone
 
@@ -158,6 +159,77 @@ def test_blends_go_round(full):
         seen.append(full.plans.mapping.layers[0].blend)
     assert sorted(seen) == sorted(BLENDS) and seen[-1] == "normal"
     table.set("/layer/8/blend/next", 1)
+
+
+@pytest.fixture
+def dressed(full):
+    """The same with effects: two for everything, and one for the wall that the beat moves."""
+    drive = {"source": "beat", "length": 2}
+    full.plans.change(replace(full.plans.mapping, effects=effects.read_all([{"id": "e1", "kind": "hue"}, {"id": "e2", "kind": "mirror", "knobs": [0.5, 0.5], "on": False}]))
+                      .with_layer("a", effects=effects.read_all([{"id": "e1", "kind": "blur", "moves": [None, drive]}]), side="a"))
+    return full
+
+
+def test_faders_for_effects(dressed):
+    table, plans = dressed.parameters, dressed.plans
+    everything, wall = lambda: plans.mapping.effects, lambda: plans.mapping.layers[0].effects
+    table.set("/effect/1/amount", 0.25)
+    table.set("/effect/1/knob/3", 0.75)
+    table.set("/effect/2/on", 1)
+    table.set("/layer/1/effect/1/knob/1", 0.9)
+    assert everything()[0].amount == 0.25 and everything()[0].knobs == (0.33, 0.5, 0.75) and everything()[1].on and wall()[0].knobs == (0.9,)
+    assert [table.get(f"/effect/1/knob/{number}").get() for number in range(1, 5)] == [0.33, 0.5, 0.75, None], "it has three knobs"
+    assert table.get("/effect/2/on").get() is True and table.get("/effect/3/on").get() is None and table.get("/layer/8/effect/1/amount").get() is None
+    before = plans.mapping
+    for path in "/effect/1/knob/4", "/effect/6/amount", "/effect/3/on", "/layer/1/effect/2/knob/1", "/layer/8/effect/1/on":
+        table.set(path, 1)
+    assert plans.mapping is before, "empty places do nothing"
+
+
+def test_a_fader_of_an_effect_is_one_step_back(dressed):
+    table, plans = dressed.parameters, dressed.plans
+    for much in 0.8, 0.6, 0.4, 0.2:
+        table.set("/effect/1/amount", much)
+    plans.undo()
+    assert plans.mapping.effects[0].amount == 1
+
+
+def test_the_crossfader_from_outside(dressed):
+    table = dressed.parameters
+    table.set("/mix/fader", 0.35)
+    assert dressed.mix == 35 and table.get("/mix/fader").get() == 0.35 and table.get("/mix/to").get() is None, "it stands between the two sides"
+    table.set("/mix/to", "b")
+    assert dressed.mix_goal == 1 and table.get("/mix/to").get() == "b"
+    table.set("/mix/to", "a")
+    assert dressed.mix_goal == 0 and table.get("/mix/to").get() == "a"
+    dressed.mix_goal = None
+    table.set("/mix/fader", 1)
+    table.set("/mix/seconds", 12)
+    assert table.get("/mix/to").get() == "b" and dressed.mix_seconds == 12
+    assert [table.get(f"/layer/{number}/side").get() for number in (1, 2, 8)] == ["a", "both", None]
+    table.set("/layer/2/side", "b")
+    table.set("/layer/1/side", "both")
+    table.set("/layer/8/side", "b")
+    assert [layer.side for layer in dressed.plans.mapping.layers] == ["", "b", "", ""]
+
+
+def test_names_of_effects_and_of_their_knobs(dressed):
+    seen = dressed.board.effects()
+    assert [seen[f"/effect/{number}/there"] for number in range(1, 7)] == [1, 1, 0, 0, 0, 0] and seen["/effect/1/name"] == "Hue" and "/effect/3/name" not in seen
+    assert [seen[f"/effect/1/knob/{number}/there"] for number in range(1, 5)] == [1, 1, 1, 0] and seen["/effect/1/knob/2/name"] == "Saturation"
+    assert seen["/effect/1/amount/text"] == "100%" and seen["/effect/1/knob/1/text"] == "33%" and seen["/effect/2/knob/1/text"] == "Top", "steps have names"
+    assert seen["/layer/1/effect/1/knob/1/text"] == "Beat" and seen["/layer/1/effect/1/amount/text"] == "100%", "what moves by itself tells what moves it"
+    assert [seen[f"{path}/effect/hint"] for path in ("", "/layer/1", "/layer/2", "/layer/8")] == ["2 effects", "1 effect", board_module.NO_EFFECTS, board_module.NO_LAYER]
+
+
+def test_nothing_is_made_again_while_nothing_changes(dressed):
+    board = dressed.board
+    seen, wall = board.effects(), board._named["/layer/1/effect/1"]
+    dressed.show = {**dressed.show, "level": 0.5}
+    assert board.effects() is seen
+    dressed.parameters.set("/effect/1/amount", 0.5)
+    assert board.effects() is not seen and board.effects()["/effect/1/amount/text"] == "50%"
+    assert board._named["/layer/1/effect/1"] is wall, "the effect of another layer is still the same"
 
 
 def test_buttons_of_the_show(full):

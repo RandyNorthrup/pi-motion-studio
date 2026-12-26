@@ -234,15 +234,17 @@ class Osc:
     """A member of the loop. ``registry`` is the table of parameters.
 
     ``news`` has (function, seconds) for what can only be seen: a function gives {address: value}, and is asked again after so many seconds.
+    If it gives the very same thing again, nothing has changed.
     """
 
     def __init__(self, loop, registry, announcer, *, mode="off", paired=(), port=PORT, news=()):
-        self.loop, self.registry, self.announcer, self.news = loop, registry, announcer, [[look, every, 0.0] for look, every in news]
+        self.loop, self.registry, self.announcer, self.news = loop, registry, announcer, [[look, every, 0.0, None] for look, every in news]
         self.mode, self.paired, self.port = mode, set(paired), port
         self.clients, self.asking = {}, {}
         self._socket, self._usual_port, self._tried, self._problem = None, port, -60.0, ""
         self._stamp, self._due, self._names_due = 0, 0.0, 0.0
         self._values, self._names, self._told, self._answered = {}, {}, {}, {}
+        self._again = [], -1            # everything that there is to tell, and how many news it was made of
 
     # -- on and off ------------------------------------------------------------------------
     def tick(self, now):
@@ -386,22 +388,29 @@ class Osc:
             return
         fresh = set()
         for one in self.news:
-            look, every, due = one
+            look, every, due, before = one
             if now >= due:
-                one[2], seen = now + every, look()
+                one[2], one[3] = now + every, (seen := look())
+                if seen is before:
+                    continue
                 fresh |= {address for address, value in seen.items() if self._told.get(address) != value}
                 self._told.update(seen)
         if now >= self._due:
             self._due = now + OFTEN
             self._stamp, changed = self.registry.changed(self._stamp)
-            self._values.update(changed)
             fresh |= changed.keys()
+            if changed:
+                self._values.update(changed)
+                self._again = [], -1
         if now >= self._names_due:
             self._names_due = now + SLOWLY
             names = {f"{parameter.path}/label": parameter.label for parameter in self.registry if parameter.named}
             fresh |= {address for address, name in names.items() if self._names.get(address) != name}
             self._names = names
-        everything = [*self._values, *self._names, *self._told]
+        everything, made_of = self._again
+        if made_of != len(self._told):
+            everything = [*(path for path, value in self._values.items() if value is not None), *self._names, *self._told]
+            self._again = everything, len(self._told)
         for client in self.clients.values():
             client.pending |= fresh
             if everything and client.pending <= fresh:      # nothing else to do
@@ -431,7 +440,7 @@ class Osc:
         if parameter.kind == "choice":
             for option in parameter.choices:
                 yield message(f"{path}/{option}", float(option == value))
-        if parameter.kind != "bool":
+        if parameter.kind != "bool" and parameter.text:
             yield message(f"{path}/text", spoken(parameter, value))
 
     def status(self):

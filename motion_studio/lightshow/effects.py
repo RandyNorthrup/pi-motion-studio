@@ -47,6 +47,10 @@ class Knob:
     start: float = 0.5
     options: tuple = ()     # names, if the knob only has steps
 
+    def option(self, value):
+        """The number of the step that a knob is on."""
+        return min(len(self.options) - 1, int(value * len(self.options)))
+
 
 @dataclass(frozen=True)
 class Kind:
@@ -60,6 +64,11 @@ class Kind:
     lively: bool = False    # whether it moves although the picture does not
     clear: bool = False     # whether it makes parts of the picture clear
     runs: tuple = ()        # up to two knobs that are a speed: (which, and where it stands still)
+
+    def spoken(self, number, value):
+        """Where the amount (0) or a knob (from 1) is, for people."""
+        knob = self.knobs[number - 1] if number else None
+        return knob.options[knob.option(value)] if knob and knob.options else f"{value * 100:.0f}%"
 
 
 def _knobs(*wanted):
@@ -172,7 +181,7 @@ KINDS = {
                  "return fold(rolled((uv - 0.5) * vec2(ratio, 1.0), run@.x * 5.0) * exp2((0.5 - k@.y) * 4.0) / vec2(ratio, 1.0) + 0.5);", lively=True, runs=((0, 0.5),)),
     # -- retro ---------------------------------------------------------------------------------------------------
     "pixels": Kind("Pixels", RETRO, "Large squares instead of points.", "place", _knobs(("Size", 0.3),), "vec2 g = vec2(ratio, 1.0) * floor(120.0 * exp2(-k@.x * 5.0) + 2.0); return (floor(uv * g) + 0.5) / g;"),
-    "dots": Kind("Print dots", RETRO, "Dots of different sizes, like in a newspaper.", "picture", _knobs(("Size", 0.4), ("Angle", 0.12), ("Color", 0.9, ("Black and white", "Own"))),
+    "dots": Kind("Print dots", RETRO, "Dots of different sizes, like in a newspaper.", "picture", _knobs(("Size", 0.4), ("Angle", 0.12), ("Color", 0.9, ("No", "Yes"))),
                  """vec2 g = vec2(ratio, 1.0) * (90.0 - k@.x * 78.0); vec2 p = rolled((uv - 0.5) * g, k@.y * 6.2832), m = floor(p) + 0.5; vec3 c = at(rolled(m, -k@.y * 6.2832) / g + 0.5);
                  float s = sqrt(gray(c)) * 0.78, d = 1.0 - smoothstep(s - 0.12, s + 0.12, length(p - m)); return k@.z < 0.5 ? vec3(d) : min(c * 1.4, 1.0) * d;"""),
     "led": Kind("LED wall", RETRO, "Round lamps with dark gaps.", "picture", _knobs(("Size", 0.4), ("Lamp", 0.6), ("Light", 0.5)),

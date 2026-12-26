@@ -7,6 +7,8 @@ only be seen, and about the lists that somebody chooses from.
 import sqlite3
 import time
 
+from .drive import SOURCES
+from .effects import KINDS as EFFECTS, KNOBS, MOST
 from .mapping import Content
 
 LAYERS, ZONES, SCENES = 8, 16, 12       # with a place on a control surface
@@ -20,6 +22,7 @@ MAPPING_OFF = "The mapping is off: the show has the whole projection."
 NO_FAVORITES = "No favorites yet. Press Favorite while a visual is on, or mark visuals in the library of the controls."
 NO_SETLISTS = "No layer plays a setlist. Choose one under Visuals."
 SETLISTS_ON = "What the layers play"
+NO_EFFECTS, NO_LAYER = "No effects yet. Add them in the controls.", "There is no such layer yet."
 STAYS = "Hold"
 ORDERS, FROM = {"one": "Hold", "loop": "Loop", "shuffle": "Shuffle"}, {"all": "all visuals", "best": "the best", "liked": "favorites"}
 
@@ -36,6 +39,7 @@ class Board:
     def __init__(self, studio):
         self.studio = studio
         self._library, self._changes, self._favorites, self._places = None, -1, [], {}
+        self._effects, self._named = (None, {}), {}     # what is told about the effects of a mapping, and about each of them
 
     # -- lists that somebody chooses from ----------------------------------------------------------
     @property
@@ -69,6 +73,11 @@ class Board:
         """The layer at a place, beginning with 0, or None."""
         layers = self.studio.plans.mapping.layers
         return layers[number] if number < len(layers) else None
+
+    def effect(self, owner, place):
+        """The effect at a place, beginning with 0, of a layer from 1 on, or of everything for the ``owner`` 0. None if there is none."""
+        layer = self.layer(owner - 1) if owner else self.studio.plans.mapping
+        return layer.effects[place] if layer is not None and place < len(layer.effects) else None
 
     def report(self, layer):
         """What the stage tells about a layer."""
@@ -189,6 +198,25 @@ class Board:
         seen |= {"/favorite/hint": "" if self.favorites or studio.library is None else NO_FAVORITES, "/setlist/hint": SETLISTS_ON if with_setlist else NO_SETLISTS}
         return seen
 
+    def effects(self):
+        """Which effects there are, what their knobs do and where they stand. This is the same thing again until somebody changes something."""
+        mapping = self.studio.plans.mapping
+        before, seen = self._effects
+        if before is mapping:
+            return seen
+        seen, named = {}, {}
+        for owner in range(LAYERS + 1):
+            path, layer = f"/layer/{owner}/effect" if owner else "/effect", self.layer(owner - 1) if owner else mapping
+            chain = layer.effects if layer is not None else ()
+            seen[f"{path}/hint"] = f"{len(chain)} effect{'s' * (len(chain) > 1)}" if chain else NO_EFFECTS if layer is not None else NO_LAYER
+            for place in range(1, MOST + 1):
+                effect, one = chain[place - 1] if place <= len(chain) else None, f"{path}/{place}"
+                known = self._named.get(one)
+                named[one] = known if known and known[0] is effect else (effect, _told_about(one, effect))
+                seen |= named[one][1]
+        self._effects, self._named = (mapping, seen), named
+        return seen
+
     def _places_of(self, path, setlist, on):
         """Where a setlist is, and what follows. ``on`` is the number of the entry that is on."""
         if setlist is None or not setlist.entries:
@@ -202,3 +230,18 @@ class Board:
     def _entry(entry):
         """An entry of a setlist for people."""
         return entry.name or (f"Shuffle: {POOLS.get(entry.pool, entry.pool)}" if entry.kind == "shuffle" else entry.key)
+
+
+def _told_about(path, effect):
+    """The names of an effect and of its knobs, and where these stand. For a knob that something moves, that is what moves it."""
+    seen = {f"{path}/there": float(effect is not None)}
+    if effect is None:
+        return seen
+    kind = EFFECTS[effect.kind]
+    seen[f"{path}/name"] = kind.title
+    for number in range(1, KNOBS + 1):
+        seen[f"{path}/knob/{number}/there"] = float(number <= len(kind.knobs))
+    for number, label in enumerate(("Amount", *(knob.label for knob in kind.knobs))):
+        knob, move = f"{path}/knob/{number}" if number else f"{path}/amount", effect.move(number)
+        seen |= {f"{knob}/name": label, f"{knob}/text": SOURCES[move.source] if move else kind.spoken(number, effect.value(number))}
+    return seen

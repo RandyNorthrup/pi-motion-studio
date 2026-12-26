@@ -269,6 +269,29 @@ def test_news_come_as_often_as_they_change():
     assert 45 <= calls.count("quick") <= 51 and calls.count("slow") == 5
 
 
+def test_the_same_thing_again_is_no_news():
+    stage = Stage()
+    seen = {"/effect/1/name": "Hue"}
+    stage.server.news.append([lambda: seen, 0.0, 0.0, None])
+    stage.settle()
+    assert stage.server._told["/effect/1/name"] == "Hue"
+    seen["/effect/1/name"] = "Blur"     # nobody does this: whoever gives the same thing again promises that it is still the same
+    stage.wait()
+    assert stage.server._told["/effect/1/name"] == "Hue"
+    seen = {"/effect/1/name": "Blur"}
+    stage.wait()
+    assert stage.socket.take()["/effect/1/name"] == "Blur"
+
+
+def test_a_text_that_the_board_tells_is_not_told_twice():
+    stage = Stage()
+    stage.registry.add(type(stage.registry.get("/show/brightness"))("/effect/1/amount", "float", "", lambda: 0.5, None, text=False))
+    stage.send(message("/hello"))
+    stage.wait(1.5)
+    told = stage.socket.take()
+    assert told["/effect/1/amount"] == 0.5 and "/effect/1/amount/text" not in told and told["/show/brightness/text"] == "100%"
+
+
 def test_many_strangers_do_not_fill_the_list():
     stage = Stage(mode="paired")
     for number in range(200):

@@ -41,7 +41,7 @@ class Sync:
             for parts in self._parameters():
                 registry.add(make(*parts))
             board = studio.board
-            self.osc = Osc(self.loop, registry, self.announcer, paired=studio.osc_paired, news=[(self._news, 0.0), (board.quick, 0.1), (board.slow, 1.0)])
+            self.osc = Osc(self.loop, registry, self.announcer, paired=studio.osc_paired, news=[(self._news, 0.0), (board.quick, 0.1), (board.effects, 0.1), (board.slow, 1.0)])
         if network:
             self.loop.members += [
                 self.announcer, Os2l(self.clock, self.loop, self.announcer), ProDj(self.clock, self.loop), AbletonLink(self.clock, self.loop),
