@@ -19,6 +19,7 @@ moves the knob.
 """
 
 from dataclasses import dataclass
+from functools import cached_property
 
 from . import checks
 from .drive import Drive
@@ -277,6 +278,32 @@ class Effect:
     @property
     def works(self):
         return self.on and (self.amount > 0 or self.move(0) is not None)
+
+
+class Chain(tuple):
+    """The effects that work, in the order in which a picture goes through them, each as a pair with a key of its own.
+
+    A chain never changes, so what follows from it is found out once and not in every frame.
+    """
+
+    @classmethod
+    def of(cls, pairs):
+        return cls(pair for pair in pairs if pair[1].works)
+
+    @cached_property
+    def kinds(self):
+        """What the chain costs depends on this."""
+        return tuple(effect.kind for _, effect in self)
+
+    @cached_property
+    def looks(self):
+        """The same for two chains that make the same of a picture."""
+        return tuple(effect for _, effect in self)
+
+    @cached_property
+    def still(self):
+        """Whether the same picture always comes out the same."""
+        return not any(effect.moves or KINDS[effect.kind].lively or KINDS[effect.kind].way == "memory" for _, effect in self)
 
 
 def fresh(kind, number):

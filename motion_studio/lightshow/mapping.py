@@ -8,6 +8,7 @@ frame while a phone is editing the next.
 """
 
 from dataclasses import asdict, dataclass, field, fields, replace
+from functools import cached_property
 import json
 import logging
 import os
@@ -177,9 +178,15 @@ class Mapping:
     def zone(self, number):
         return next((zone for zone in self.zones if zone.id == number), None)
 
-    def chain(self, layer=None):
-        """The effects of a layer and of everything, in the order in which they work, each with a key of its own."""
-        return [*((("layer", effect.id), effect) for effect in (layer.effects if layer else ())), *((("all", effect.id), effect) for effect in self.effects)]
+    @cached_property
+    def _chains(self):
+        everything = [(("all", effect.id), effect) for effect in self.effects]
+        own = {layer.id: effects.Chain.of([*((("layer", effect.id), effect) for effect in layer.effects), *everything]) for layer in self.layers}
+        return {"": effects.Chain.of(everything), **own}
+
+    def chain(self, layer=""):
+        """The effects of a layer and then those of everything, or only these without a ``layer``, see ``effects.Chain``."""
+        return self._chains[layer]
 
     def with_effects(self, layer, chain):
         """Other effects for a layer, or for everything with ``""``."""

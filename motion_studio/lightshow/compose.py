@@ -5,13 +5,13 @@ After that a zone costs one rectangle that looks up two images, no matter how
 many corners it has. A zone that travels takes its image along.
 """
 
-from functools import cached_property
+from functools import cached_property, lru_cache
 import math
 
 import numpy as np
 
 from ..engine.gl import RGBA
-from ..engine.render import SCREEN_H, SCREEN_W, Texture
+from ..engine.render import SCREEN_H, SCREEN_W, Texture, columns_of
 from . import forms, masks
 from .paths import RESTS
 from .shapes import WHOLE, box, perspective, pixels, proportion, rectangle
@@ -54,6 +54,16 @@ void main() {
 #endif
 }
 """
+
+
+_UNIT = columns_of(np.eye(3))
+
+
+@lru_cache(maxsize=300)
+def _shader(colored, clear, masked, edge, darken, moved, around):
+    """The shader for a picture or a color on a place."""
+    wanted = ("COLOR", colored), ("CLEAR", clear), ("MASK", masked), ("EDGE", edge), ("DARKEN", darken), ("MOVED", moved), ("AROUND", around)
+    return "".join(f"#define {name}\n" for name, there in wanted if there) + _PLACE
 
 
 def _turned(turn, flip):
@@ -113,7 +123,7 @@ class Place:
         elif self.visible:
             outline = masks.ellipse(points) if zone.shape == "ellipse" else forms.placed(zone) if zone.shape in ("figure", "text") else points
             self.mask = masks.Mask(outline, self.box, zone.soft * size / 2, zone.outside and not zone.travels)
-        self._warps = {}
+        self._warps, self._columns = {}, {}
 
     @staticmethod
     def _facts(zone):
@@ -170,6 +180,13 @@ class Place:
         return self._warps[shape]
 
 
+    def columns(self, shape):
+        """The same for the shader."""
+        if shape not in self._columns:
+            self._columns[shape] = columns_of(self.warp(shape))
+        return self._columns[shape]
+
+
 class Compositor:
     NEW = 2     # geometries that are made in one frame. Each takes a Raspberry Pi 3 some milliseconds.
 
@@ -210,18 +227,17 @@ class Compositor:
         clear = isinstance(picture, Texture) and picture.fmt == RGBA or getattr(getattr(picture, "tex", None), "clear", False)  # a picture may have holes, and a visual has none
         blend = self.ren.blend(blend)
         edge = color is None and place.zone.fit == "contain"
-        parts = "".join(f"#define {name}\n" for name, wanted in (("COLOR", color is not None), ("CLEAR", clear), ("MASK", place.masked), ("EDGE", edge), ("DARKEN", blend == "darken"),
-                                                              ("MOVED", travels), ("AROUND", travels and place.zone.outside)) if wanted)
-        shader = self.ren.patch_shader(parts + _PLACE)
+        shader = self.ren.patch_shader(_shader(color is not None, clear, place.masked, edge, blend == "darken", travels, travels and place.zone.outside))
         if color is not None:
-            textures, warp = [None], np.eye(3)
+            textures, warp = [None], _UNIT
             values["u_color"] = tuple(c / 255 for c in color)
         else:
             image = getattr(picture, "tex", picture)
-            textures, warp = [picture], place.warp(round(image.width / image.height, 4))
+            shape = round(image.width / image.height, 4)
+            textures, warp = [picture], place.columns(shape)
             if travels and place.zone.fit != "window":     # the picture goes along
                 cos, sin, x, y = shift
-                warp = warp @ np.array(((cos, sin, -cos * x - sin * y), (-sin, cos, sin * x - cos * y), (0, 0, 1)))
+                warp = place.warp(shape) @ np.array(((cos, sin, -cos * x - sin * y), (-sin, cos, sin * x - cos * y), (0, 0, 1)))
         if place.masked:
             textures.append(place.mask.image)
         self.ren.patch(shader, area, warp, *textures, blend=blend, u_much=min(1.0, much), **values)

@@ -59,17 +59,27 @@ def wave(shape, place):
 
 
 class Mover:
-    """Knows the time, the beat and the music of this frame. ``of`` tells where a knob is."""
+    """Knows the time, the beat and the music of this frame. ``of`` tells where a knob is.
+
+    It looks at the music only if a knob wants to know, so without one it costs nothing.
+    """
 
     def __init__(self):
         self.time = self.beats = 0.0
-        self._levels, self._held, self._dt = {}, {}, 0.0
+        self._listen, self._levels, self._held = None, None, {}     # what is held: (how much, when somebody has asked for it last)
 
-    def tick(self, dt, time, beats, levels):
-        """Begin a frame. ``levels`` are those of the bass, the mids and the treble, and how loud it is, each from 0 to 1."""
-        self.time, self.beats, self._dt = time, beats, dt
-        self._levels = dict(zip(("bass", "mid", "treble", "volume"), levels, strict=True))
-        self._held = {key: max(self._levels[key[0]], held - dt / (0.05 + SLOW * key[1])) for key, held in self._held.items()}
+    def tick(self, time, beats, listen):
+        """Begin a frame. ``listen`` returns how much bass, mids and treble there is, and how loud it is, each from 0 to 1."""
+        self.time, self.beats, self._listen, self._levels = time, beats, listen, None
+
+    def _heard(self, source, calm):
+        """How much there is of something in the music. It jumps up at once and falls back slowly."""
+        if self._levels is None:
+            self._levels = dict(zip(("bass", "mid", "treble", "volume"), self._listen() if self._listen else (0.0,) * 4, strict=True))
+        held, when = self._held.get((source, calm), (0.0, self.time))
+        much = max(self._levels[source], held - max(0.0, self.time - when) / (0.05 + SLOW * calm))
+        self._held[source, calm] = much, self.time
+        return much
 
     def of(self, drive, still=0.0):
         """Where a knob is. Without a drive it is where somebody has set it."""
@@ -78,7 +88,7 @@ class Mover:
         if drive.source in ("beat", "time"):
             much = wave(drive.shape, (self.beats if drive.source == "beat" else self.time) / drive.length + drive.lead)
         else:
-            much = self._held.setdefault((drive.source, drive.calm), self._levels.get(drive.source, 0.0))
+            much = self._heard(drive.source, drive.calm)
         return drive.low + (drive.high - drive.low) * much
 
 

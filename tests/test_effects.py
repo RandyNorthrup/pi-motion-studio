@@ -11,9 +11,9 @@ from motion_studio.engine.render import Texture
 from motion_studio.lightshow import effects, mixer
 from motion_studio.lightshow.checks import Mistake
 from motion_studio.lightshow.drive import SHAPES, Drive, Mover, heard, wave
-from motion_studio.lightshow.effects import KINDS, Effect
+from motion_studio.lightshow.effects import KINDS, Chain, Effect
 from motion_studio.lightshow.mapping import Content, Layer, Mapping, Plans, Zone, edited, rewired
-from motion_studio.lightshow.rack import Rack, Rig, kinds_of, passes, source
+from motion_studio.lightshow.rack import Rack, Rig, passes, source
 from motion_studio.lightshow.shapes import rectangle
 from stagehand import begin
 
@@ -31,8 +31,11 @@ class Bench:
         """What becomes of a picture, as numbers from 0 to 255 for red, green, blue and how solid it is."""
         self.time, self.clock.place = self.time + dt, self.clock.place + beats
         self.ren.clear()
-        self.rig.tick(dt, self.time, self.clock, levels, loud, calm)
-        done = self.rack.run(picture, [(effect.id, effect) for effect in chain])
+        self.rig.tick(dt, self.time, self.clock, lambda: levels, loud, calm)
+        chain = Chain.of((effect.id, effect) for effect in chain)
+        while not self.rack.ready(picture, chain):
+            pass
+        done = self.rack.run(picture, chain)
         self.ren.present()
         assert self.ren.gl.glGetError() == 0
         return self.ren.read(done).astype(int) if hasattr(done, "tex") else done
@@ -86,7 +89,65 @@ def test_effects_share_as_few_passes_as_possible():
     assert passes(("hue", "mirror", "levels", "twirl")) == [((0, 1, 2, 3), False)]
     assert passes(("hue", "blur", "mirror", "glow")) == [((0,), False), ((1, 2), False), ((3,), False)]
     assert passes(("mirror", "trails", "hue")) == [((0, 1), True), ((2,), False)] and passes(()) == []
+    assert passes(("hue",) * 8) == [((0, 1, 2, 3, 4, 5), False), ((6, 7), False)], "a small graphics chip has no room for a very long one"
     assert source(("hue", "mirror"), False) is source(("hue", "mirror"), False)
+
+
+def still(kind):
+    return Chain.of([("e1", one(kind))]).still
+
+
+def test_effects_that_only_depend_on_the_picture_are_known(bench):
+    """A photo with such an effect is only drawn once. If one of them moved after all, it would stand still in the show."""
+    picture = photo(bench.ren)
+    kinds = [kind for kind in KINDS if still(kind)]
+    assert {"levels", "mirror", "blur"} <= set(kinds) and not {"hue", "trails", "strobe", "waves"} & set(kinds)
+    for kind in kinds:
+        seen = [bench.frame(picture, one(kind), beats=0.37, dt=0.21, levels=(i, 1, 2), loud=i / 4) for i in range(4)]
+        assert all((later == seen[0]).all() for later in seen), kind
+    assert not Chain.of([("e1", one("levels", moves=[{"source": "beat"}]))]).still
+
+
+def test_a_photo_is_only_drawn_again_after_a_change(bench, monkeypatch):
+    drawn, picture, fullscreen = [], photo(bench.ren), bench.ren.fullscreen
+    monkeypatch.setattr(bench.ren, "fullscreen", lambda *arguments, **facts: drawn.append(1) or fullscreen(*arguments, **facts))
+
+    def frames(*chain, of=picture):
+        chain = Chain.of((effect.id, effect) for effect in chain)
+        while not bench.rack.ready(of, chain):
+            pass
+        drawn.clear()
+        for _ in range(5):
+            bench.rig.tick(1 / 60, 1.0, bench.clock, lambda: (1, 1, 1), 0.5, True)
+            shown = bench.rack.once(of, chain)
+            bench.ren.present()
+        return len(drawn), shown
+
+    assert frames(one("mirror"))[0] == 1 and frames(one("mirror", knobs=[0.9, 0.5]))[0] == 1 and frames(one("hue"))[0] == 5
+    assert frames(one("mirror"))[0] == 1 and frames(one("mirror"), of=photo(bench.ren, 2))[0] == 1
+    count, shown = frames()
+    assert count == 0 and shown is picture
+
+
+def test_new_shaders_come_one_in_a_frame(bench, monkeypatch):
+    """Compiling takes a moment, and the show must not stop for several of them."""
+    made, shader = [], bench.ren.shader
+
+    def counted(text):
+        if not bench.ren.compiled(text):
+            made.append(text)
+        return shader(text)
+
+    monkeypatch.setattr(bench.ren, "shader", counted)
+    picture, chain = photo(bench.ren), Chain.of((str(i), one(kind, f"e{i}")) for i, kind in enumerate(("blur", "swap", "glow", "slices", "echo")))
+    results, counts = [], []
+    for _ in range(len(passes(chain.kinds)) + 1):
+        bench.rig.tick(1 / 60, 1.0, bench.clock, lambda: (1, 1, 1), 0.5, True)
+        results.append(bench.rack.run(picture, chain))
+        counts.append(len(made))
+        bench.ren.present()
+    assert counts == [1, 2, 2]
+    assert results[0] is picture and results[-1] is not picture
 
 
 def test_effects_in_one_pass_do_the_same_as_one_after_the_other(bench):
@@ -98,6 +159,23 @@ def test_effects_in_one_pass_do_the_same_as_one_after_the_other(bench):
         step = Texture.from_array(bench.ren, pixels)
     difference = np.abs(together[:, :, :3] - pixels.astype(int))
     assert np.median(difference) <= 2 and (difference > 24).mean() < 0.03, "only at edges, where a picture in between is less exact"
+
+
+@pytest.mark.parametrize("kinds, copied, right_there", [(("hue", "vignette"), 2, 1), (("trails", "dark"), 3, 2), (("blur", "mirror"), 2, 2), (("mirror", "trails"), 2, 2)])
+def test_the_last_pass_draws_right_on_the_display_if_it_can(bench, kinds, copied, right_there):
+    """That saves a copy. It looks the same, only sharper."""
+    chain, seen = Chain.of((str(i), one(kind, f"e{i}", knobs=[0.5] * len(KINDS[kind].knobs))) for i, kind in enumerate(kinds)), []
+    for direct, draws in (False, copied), (True, right_there):
+        bench.rack, bench.time = Rack(bench.ren, bench.rig), 20.0
+        while not bench.rack.ready(photo(bench.ren), chain):
+            pass
+        bench.ren.clear()
+        bench.rig.tick(1 / 60, 20.0, SimpleNamespace(place=0.0, tempo=120.0), lambda: (1, 1, 1), 0.5, True)
+        bench.rack.show(photo(bench.ren), chain, direct)
+        assert bench.ren.draw_calls == draws + ("trails" in kinds), "a memory begins with a copy"
+        seen.append(bench.ren.screenshot().astype(int))
+        bench.ren.present()
+    assert np.abs(seen[0] - seen[1]).mean() < 5
 
 
 def test_what_has_been_seen_fades_away_completely(bench):
@@ -164,17 +242,27 @@ def test_movements_stay_within_their_ends_and_come_back():
 
 def test_a_knob_follows_the_beat_the_time_or_the_music():
     mover = Mover()
-    mover.tick(1 / 60, 10.0, 6.0, (0.9, 0.1, 0.0, 0.5))
+    mover.tick(10.0, 6.0, lambda: (0.9, 0.1, 0.0, 0.5))
     assert mover.of(None, 0.3) == 0.3
     assert mover.of(Drive("beat", "up", 4, 0.2, 0.6)) == pytest.approx(0.4) and mover.of(Drive("time", "down", 20)) == pytest.approx(0.5)
     assert mover.of(Drive("beat", "up", 4, 1.0, 0.0)) == pytest.approx(0.5), "it may go the other way"
     assert mover.of(Drive("beat", "up", 4, lead=0.25)) == pytest.approx(0.75)
     quick, slow = Drive("bass", calm=0.0), Drive("bass", calm=1.0)
     assert mover.of(quick) == mover.of(slow) == 0.9
-    mover.tick(0.05, 10.05, 6.1, (0.0, 0.0, 0.0, 0.0))
+    mover.tick(10.05, 6.1, lambda: (0.0, 0.0, 0.0, 0.0))
     assert mover.of(quick) == 0 and 0.8 < mover.of(slow) < 0.9, "it jumps up at once and falls back slowly"
-    mover.tick(0.05, 10.1, 6.2, (1.0, 0.0, 0.0, 0.0))
+    mover.tick(10.1, 6.2, lambda: (1.0, 0.0, 0.0, 0.0))
     assert mover.of(slow) == 1
+
+
+def test_nobody_listens_as_long_as_no_knob_follows_the_music():
+    """Whatever is not in use costs nothing."""
+    mover, asked = Mover(), []
+    for i in range(5):
+        mover.tick(i / 60, i / 30, lambda: asked.append(1) or (1, 1, 1, 1))
+        mover.of(None, 0.3), mover.of(Drive("beat")), mover.of(Drive("time"))
+    assert not asked
+    assert [mover.of(Drive(source)) for source in ("bass", "mid", "volume")] == [1, 1, 1] and len(asked) == 1, "and only once in a frame"
 
 
 def test_silence_moves_nothing():
@@ -222,7 +310,7 @@ def test_changing_the_effects_of_a_layer_and_of_everything():
     assert mapping.effects_of("l1")[0] == one("blur", second, amount=0.5), "another effect begins with knobs of its own"
     mapping, _ = rewired(mapping, "l1", "delete", {"id": second})
     mapping, _ = rewired(mapping, "", "add", {"kind": "glow"})
-    assert [len(mapping.effects_of(layer)) for layer in ("l1", "")] == [1, 1] and kinds_of(mapping.chain(mapping.layers[0])) == ("mirror", "glow")
+    assert [len(mapping.effects_of(layer)) for layer in ("l1", "")] == [1, 1] and mapping.chain("l1").kinds == ("mirror", "glow")
     assert not rewired(mapping, "", "clear", {})[0].effects
     for layer, do, facts in (("gone", "add", {"kind": "hue"}), ("l1", "set", {"id": "e9"}), ("l1", "burn", {}), ("l1", "add", {"kind": "x"}), ("l1", "move", {"id": "e1", "to": "1"})):
         with pytest.raises(Mistake):
@@ -247,6 +335,20 @@ def test_the_crossfader_leads_from_one_side_to_the_other():
     assert [part["y", "a"] for part in parts] == [0.5, 0.25, 0] and all(part["z", "c"] == 0.5 for part in parts)
     assert [mixer.shares(sided("add"), mover, 0.5)["z", layer] for layer in "ab"] == [0.5, 0.5]
     assert mixer.shares(sided(effects=(one("dark"),)), mover, 0.5)["z", "a"] == 0.5
+
+
+def test_faders_that_nobody_moves_are_not_counted_again(studio):
+    fader, mover, mapping = mixer.Crossfader(studio), Mover(), sided()
+    first = fader.shares(mapping, mover)
+    assert fader.shares(mapping, mover) is first
+    studio.apply({"mix": 100})
+    fader.tick(1)
+    assert fader.shares(mapping, mover)["z", "b"] == 1
+    moving = mapping.with_layer("c", move=Drive("beat", "up", 1))
+    mover.tick(0.0, 0.25, None)
+    assert fader.shares(moving, mover)["z", "c"] == 0.25
+    mover.tick(0.0, 0.75, None)
+    assert fader.shares(moving, mover)["z", "c"] == 0.75
 
 
 def test_the_crossfader_goes_to_the_other_side_by_itself(studio):
@@ -292,7 +394,30 @@ def test_effects_work_with_and_without_a_mapping(stage):
     stage.run(0.2)
     plans.switch(False)
     stage.run(0.2)
-    assert not lights._kinds
+    assert not lights._chain
+
+
+@pytest.mark.parametrize("copied, direct", [(6.0, 4.0), (5.0, 9.0)])
+def test_the_show_measures_which_way_to_the_display_is_quicker(stage, monkeypatch, copied, direct):
+    lights, plans, measured = begin(stage), stage.studio.plans, []
+    monkeypatch.setattr(lights, "_watch", lambda now: None)
+
+    def measure(work, *arguments):
+        work(*arguments)
+        if work != lights.show:
+            return 1.0
+        measured.append(arguments[0])
+        return direct if arguments[0] else copied
+
+    monkeypatch.setattr(lights, "_measure", measure)
+    stage.run(4)
+    measured.clear()
+    plans.change(Mapping(effects=(one("hue"),)))
+    stage.run(4)
+    assert measured == [False] * 3 + [True] * 3 and lights._quicker == (direct < copied)
+    plans.change(Mapping())
+    stage.run(4)
+    assert measured[6:] == [False] * 3, "without effects there is only one way"
 
 
 def test_two_layers_show_the_same_visual_with_different_effects(stage):

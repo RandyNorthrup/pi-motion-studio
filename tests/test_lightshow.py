@@ -475,7 +475,7 @@ def test_the_size_of_a_picture_is_measured_and_not_guessed(stage, monkeypatch):
 
     monkeypatch.setattr(lights, "_measure", measure)
     lights.house.heavy.clear()
-    lights._display.clear()
+    lights._shown = None
     light, medium, heavy = [number for number in lights.library.ids() if number != lights.picture.id][:3]
     # Milliseconds for the largest size. The guess before says the opposite.
     costs.update({light: 8.0, medium: 15.0, heavy: 90.0})

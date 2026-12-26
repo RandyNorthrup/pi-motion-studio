@@ -10,6 +10,7 @@ class Crossfader:
 
     def __init__(self, studio):
         self.studio, self.place, self._told = studio, studio.mix / 100, studio.mix
+        self._shares = None, None, None         # the last ones, and for which mapping and place
 
     def tick(self, dt):
         studio, goal = self.studio, self.studio.mix_goal
@@ -26,6 +27,15 @@ class Crossfader:
         studio.mix = self._told = round(self.place * 100)
         if self.place == goal:
             studio.mix_goal = None
+
+
+    def shares(self, mapping, mover):
+        """How much of each layer a zone shows, see ``shares``. That stays the same until somebody or something moves a fader."""
+        before, place, found = self._shares
+        if before is not mapping or place != self.place or any(layer.move for layer in mapping.layers):
+            found = shares(mapping, mover, self.place)
+            self._shares = mapping, self.place, found
+        return found
 
 
 def covers(layer, zone):
