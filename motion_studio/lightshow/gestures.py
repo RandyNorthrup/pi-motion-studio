@@ -86,12 +86,19 @@ class Hands:
         self._take(grip.zone)
         return grip
 
-    def move(self, number, at, slack=0.0):
-        """A finger is somewhere else. It only moves something once it is further away than ``slack``."""
+    def move(self, number, at, slack=0.0, *, whole=False):
+        """A finger is somewhere else. It only moves something once it is further away than ``slack``, and that much is left out so that nothing jumps.
+
+        ``whole``: it counts afterwards, as with a mouse, which means the place that it points at.
+        """
         finger = self.fingers.get(number)
-        if finger is not None:
-            finger.at = tuple(at)
-            finger.moved = finger.moved or math.dist(finger.at, finger.landed) > slack
+        if finger is None:
+            return
+        finger.at, far = tuple(at), math.dist(at, finger.landed)
+        if not finger.moved and far > slack:
+            finger.moved = True
+            if not whole and finger.began == finger.landed and len(self.of(number).fingers) == 1:
+                finger.began = tuple(start + (end - start) * slack / far for start, end in zip(finger.landed, finger.at, strict=True))
 
     def up(self, number):
         """A finger is gone. Returns what it had, and whether it only tapped that."""
@@ -103,6 +110,11 @@ class Hands:
             self.grips.remove(grip)
         self._take(grip.zone)
         return grip, grip.alone and not finger.moved
+
+    def give(self, grip, zone):
+        """Fingers that had something else have all of this zone now."""
+        self._whole(grip, zone)
+        self._take(zone)
 
     def clear(self):
         self.fingers, self.grips = {}, []

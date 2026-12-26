@@ -82,6 +82,16 @@
     {"name": "a short touch is a tap, also if the finger is not quite still", "slack": 5, "steps": [
       {"down": 1, "at": [100, 100], "zone": "z1", "zones": ["z1"]},
       {"move": 1, "at": [103, 101], "places": [[0, 0]], "then": [[0, 0]]},
-      {"up": 1, "tapped": true, "grips": []}]}
+      {"up": 1, "tapped": true, "grips": []}]},
+    {"name": "what a finger needs to get going is left out, so that nothing jumps", "slack": 10, "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z1", "zones": ["z1"]},
+      {"move": 1, "at": [112, 100], "places": [[0, 0]], "then": [[2, 0]]},
+      {"move": 1, "at": [100, 100], "places": [[0, 0]], "then": [[-10, 0]]},
+      {"up": 1, "tapped": false}]},
+    {"name": "two fingers have no slack that could be left out later", "slack": 10, "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z1", "zones": ["z1"]},
+      {"down": 2, "at": [200, 100], "zone": "z1", "zones": ["z1"]},
+      {"move": 1, "at": [91, 100], "places": [[200, 100]], "then": [[200, 100]]},
+      {"move": 1, "at": [89, 100], "places": [[200, 100]], "then": [[200, 100]]}]}
   ]
 }

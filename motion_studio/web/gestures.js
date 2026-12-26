@@ -50,12 +50,16 @@ class Hands {
     return grip;
   }
 
-  /* A finger is somewhere else. It only moves something once it is further away than slack. */
-  move(number, at, slack = 0) {
+  /* A finger is somewhere else. It only moves something once it is further away than slack, and that much is left out so that nothing jumps.
+     whole: it counts afterwards, as with a mouse, which means the place that it points at. */
+  move(number, at, slack = 0, whole = false) {
     const finger = this.fingers.get(number);
     if (!finger) return;
+    const { landed } = finger, far = Math.hypot(at[0] - landed[0], at[1] - landed[1]);
     finger.at = at;
-    finger.moved ||= Math.hypot(at[0] - finger.landed[0], at[1] - finger.landed[1]) > slack;
+    if (finger.moved || far <= slack) return;
+    finger.moved = true;
+    if (!whole && finger.began === landed && this.of(number).fingers.length === 1) finger.began = landed.map((start, axis) => start + (at[axis] - start) * slack / far);
   }
 
   /* A finger is gone. Returns what it had, and whether it only tapped that. */
@@ -67,6 +71,12 @@ class Hands {
     if (!grip.fingers.length) this.grips = this.grips.filter((each) => each !== grip);
     this.take(grip.zone);
     return [grip, grip.alone && !finger.moved];
+  }
+
+  /* Fingers that had something else have all of this zone now. */
+  give(grip, zone) {
+    this.whole(grip, zone);
+    this.take(zone);
   }
 
   clear() { this.fingers.clear(); this.grips = []; }

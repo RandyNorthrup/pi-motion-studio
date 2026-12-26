@@ -1,6 +1,7 @@
 """Working the show at the projection: the bar, the library, numbers, the sound and the mapping, by controller, keyboard and mouse."""
 
 from dataclasses import asdict
+import math
 import time
 from types import SimpleNamespace
 
@@ -187,7 +188,8 @@ def test_a_fast_finger_takes_the_corner_where_it_came_down(stage, player):
     stage.run(0.05)
     player.finger(1)
     x, y = plans.mapping.zones[0].points[0]
-    assert (round(x * W), round(y * H)) == (round(0.3 * W - 60), round(0.2 * H - 40)) and plans.mapping.zones[0].points[2] == (0.6, 0.6)
+    assert math.dist((x * W, y * H), (0.3 * W, 0.2 * H)) == pytest.approx(math.dist((60, 40), (0, 0)) - 8, abs=0.01), "the first points of its way are left out, so that nothing jumps"
+    assert plans.mapping.zones[0].points[2] == (0.6, 0.6)
 
 
 def test_the_pointer_is_only_there_with_a_mouse(stage, player, monkeypatch):
