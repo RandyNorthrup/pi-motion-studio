@@ -14,6 +14,7 @@ from .lightshow.download import Download
 from .lightshow.finder import Finder
 from .lightshow.mapping import CHANGES, Plans
 from .lightshow.parameters import controls
+from .lightshow.shows.start import ReadyShows
 from .lightshow.sync.clock import KINDS
 
 
@@ -113,6 +114,7 @@ class Studio:
         # The mapping, what it has to say about its layers, and what somebody wants from them, see ``Stage._wishes``.
         self.plans, self.stage_report, self.layer_wishes = Plans(), {}, deque(maxlen=50)
         self.mix_goal = None                # the side that the crossfader is on its way to, 0 or 1
+        self.shows = ReadyShows(self.plans, saved.get("show_words"))
         self.finder = Finder()
         self.refusal = lambda _mapping: ""  # why a mapping with one more layer does not fit. The stage knows.
         self.resting = ""                   # the zone that somebody is adjusting at the projection. It does not travel meanwhile.
@@ -203,6 +205,7 @@ class Studio:
 
     def save(self):
         """Write changed settings. Called every few seconds, to spare the memory card."""
+        self.shows.save()
         self.plans.save()
         with self.lock:
             if not self._dirty:

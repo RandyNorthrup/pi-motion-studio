@@ -370,6 +370,7 @@ class Plans:
         self.mapping, self.on, self.name = Mapping(), False, ""
         self.saved, self.setlists = {}, {}
         self.revision, self._past, self._dirty = 1, _Past(), False
+        self._whole = []        # what undo and redo also bring back, for a mapping that was exchanged: (the mapping, whether it was on, its name)
         self._read()
 
     # -- reading and writing ----------------------------------------------------------------
@@ -437,6 +438,24 @@ class Plans:
                 self.mapping = mapping
                 self._changed()
 
+    def exchange(self, mapping, gesture):
+        """Another mapping instead of this one, and switched on. Undo also brings back the name, and whether the mapping was on."""
+        with self.lock:
+            if not self.exchanged(gesture):
+                self._whole = [*self._whole[-9:], (self.mapping, self.on, self.name)]
+            self.change(mapping, gesture)
+            self.name = ""
+            self.switch(True)
+
+    def exchanged(self, gesture):
+        """Whether the last step was an exchange with this gesture."""
+        return bool(self._past.before) and self._past.gesture == gesture
+
+    def played(self):
+        """The names of the setlists in all mappings, also in those that undo and redo bring back."""
+        with self.lock:
+            return {layer.content.key for mapping in (self.mapping, *self.saved.values(), *self._past.before, *self._past.after) for layer in mapping.layers if layer.content.kind == "setlist"}
+
     def start_over(self):
         """One zone with the show, as in the beginning. Everything that was saved stays, and undo brings back what was there."""
         with self.lock:
@@ -450,7 +469,11 @@ class Plans:
             if not source:
                 return False
             target.append(self.mapping)
-            self.mapping, self._past.gesture = source.pop(), ""
+            left, self.mapping, self._past.gesture = self.mapping, source.pop(), ""
+            whole = next((whole for whole in self._whole if whole[0] is self.mapping), None)
+            if whole:
+                self._whole = [*(each for each in self._whole if each is not whole), (left, self.on, self.name)]
+                _, self.on, self.name = whole
             self._changed()
             return True
 

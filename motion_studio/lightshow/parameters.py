@@ -13,6 +13,7 @@ import threading
 from .board import FAVORITES, LAYERS, SCENES, SETLISTS, ZONES
 from .effects import KNOBS, MOST
 from .mapping import BLENDS, CHANGES, Content, rewired
+from .shows import CATALOG
 
 KINDS = "float", "int", "bool", "choice", "trigger"
 MOST_VISUALS = 9_999_999    # the highest number that a visual can have
@@ -152,6 +153,10 @@ def controls(studio):
     press("/show/splash", "Splash", lambda: studio.desk_wishes.append("splash"))
     for name, label in {"push_x": "Push sideways", "push_y": "Push up and down", "turn": "Turn", "zoom": "Zoom", "swirl": "Swirl"}.items():
         add(f"/hand/{name}", "float", label, lambda name=name: studio.hand[name], lambda value, name=name: studio.hand.__setitem__(name, value), -1.0, 1.0)
+
+    # The ready shows, by their number or their name
+    add("/ready/show", "choice", "Ready show", lambda: studio.shows.on() or "none", lambda key: key != "none" and studio.shows.start(key), choices=("none", *CATALOG))
+    press("/ready/undo", "Undo the ready show", studio.shows.back)
 
     # The mapping
     add("/mapping/on", "bool", "Mapping", lambda: plans.on, plans.switch)
