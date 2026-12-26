@@ -4,6 +4,7 @@ from dataclasses import asdict, replace
 from itertools import pairwise
 import json
 import math
+import time
 
 import numpy as np
 import pytest
@@ -30,10 +31,10 @@ def painted(gfx, *zones, seconds=0.0, beats=0.0, picture=(255, 255, 255), moved=
     """How bright everything is, from 0 to 1, when all outlines are there in full size."""
     ren, compositor = gfx.ren, Compositor(gfx.ren)
     ren.clear((0, 0, 0, 255))
-    for _ in range(500):
-        places = compositor.places(zones)
-        if len(places) == len(zones) and all(place.mask is None or place.mask.done for _, place in places):
-            break
+    until = time.monotonic() + 30       # a computer with much to do needs a while for the first outline
+    while not (len(places := compositor.places(zones)) == len(zones) and all(place.mask is None or place.mask.done for _, place in places)):
+        assert time.monotonic() < until, "the outlines are not ready"
+        time.sleep(0.001)
     for zone, place in places:
         compositor.draw(place, picture, shift=paths.shift(zone, seconds, beats) if zone.travels and moved else paths.RESTS)
     seen = ren.screenshot().astype(float)
