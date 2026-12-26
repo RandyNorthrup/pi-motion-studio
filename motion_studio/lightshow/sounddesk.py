@@ -10,7 +10,7 @@ from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, GREEN, KEY, SOFT, WHITE
 
 KINDS = {"computer": "Computer", "phone": "Bluetooth", "line": "USB", "camera": "Webcam"}
-LEFT, WIDE, FIRST, STEP, ROWS = 58, 566, 156, 52, (8, 10)     # of the columns. The level is below the first one.
+LEFT, WIDE, FIRST, STEP, ROWS = 58, 566, 156, 52, (8, 11)     # of the columns. The level is below the first one.
 SCAN = 3.0                  # seconds that a search is given
 QUIET = 4.0                 # seconds without sound until somebody should know
 NOTHING = ("Nothing that gives sound is connected.", "Plug a recorder, an audio interface or a webcam", "into the Raspberry Pi and switch it on.",
@@ -136,7 +136,16 @@ class SoundDesk:
         at = next((place for place, row in enumerate(rows) if row.press and row.key == self.key[column]), 0)
         most = ROWS[column]
         first = max(0, min(at - most + 2, len(rows) - most))
-        return [(row, FIRST + place * STEP) for place, row in enumerate(rows[first:first + most])]
+        top = FIRST if column == 0 else FIRST - STEP        # the first heading of the right column stands beside the one of the left
+        return [(row, top + place * STEP) for place, row in enumerate(rows[first:first + most])]
+
+    def _place(self, column):
+        """Which part of a long column can be seen, from 0 to 1, or None if that is all of it."""
+        rows, seen = list(self.rows(column)), self._seen(column)
+        if len(seen) == len(rows):
+            return None
+        first = [row.key for row in rows].index(seen[0][0].key)
+        return first / len(rows), (first + len(seen)) / len(rows)
 
     def under(self, x, y):
         """(column, key) at a place, or None."""
@@ -162,15 +171,15 @@ class SoundDesk:
         columns = tuple(tuple((row.key, row.label, row.hint, row.on, bool(row.press), y) for row, y in self._seen(column)) for column in (0, 1))
         chosen = tuple([row for row in self.rows(column) if row.press][self._at([row for row in self.rows(column) if row.press], column)].key for column in (0, 1))
         pads = self.desk.inputs
-        shown = alpha, columns, self.column, chosen, source.input.name if source else "", silent, self.studio.show_sensitivity, bool(pads.pads), pads.playstation
+        shown = alpha, columns, tuple(self._place(column) for column in (0, 1)), self.column, chosen, source.input.name if source else "", silent, self.studio.show_sensitivity, bool(pads.pads), pads.playstation
         self.gfx.keep("sound", shown, lambda: self._paint(*shown))
         self.gfx.rect(LEFT, H - 88, (WIDE - 6) * level, 12, GREEN, alpha)      # it moves all the time, so it is no part of the page
 
-    def _paint(self, alpha, columns, column, chosen, name, silent, sensitivity, pads, playstation):
+    def _paint(self, alpha, columns, places, column, chosen, name, silent, sensitivity, pads, playstation):
         gfx = self.gfx
         gfx.screen(BLACK, 0.92 * alpha)
         gfx.text("Sound", LEFT, 56, 38, WHITE, align=0.0, alpha=alpha)
-        gfx.text("The show listens to", LEFT, 112, 24, SOFT, align=0.0, alpha=alpha)
+        gfx.text("The show listens to", LEFT, 110, 24, SOFT, align=0.0, alpha=alpha)
         for side, rows in enumerate(columns):
             left = LEFT + side * (W / 2 - 12)
             for key, label, hint, on, usable, y in rows:
@@ -182,6 +191,11 @@ class SoundDesk:
                 gfx.draw(gfx.disc, left + 24, y, 14, color=(BLACK if here else GREEN) if on else (SOFT if key != "scan" else KEY), alpha=alpha if on else alpha * 0.35)
                 gfx.text(label, left + 44, y, 26, BLACK if here else WHITE, align=0.0, alpha=alpha, fit=WIDE - 250 if hint else WIDE - 60)
                 gfx.text(hint, left + WIDE - 14, y, 20, BLACK if here else SOFT, align=1.0, alpha=alpha, fit=196)
+        for side, place in enumerate(places):
+            if place:
+                top, high = columns[side][0][-1] - STEP / 2 + 3, len(columns[side]) * STEP - 6
+                for start, end, color in (0, 1, KEY), (*place, SOFT):
+                    gfx.rect(LEFT + side * (W / 2 - 12) + WIDE + 6, top + start * high, 5, (end - start) * high, color, alpha)
         if len(columns[0]) == 2:
             for number, line in enumerate(NOTHING):
                 gfx.text(line, LEFT, FIRST + 2 * STEP + 24 + number * 34, 25, AMBER if not number else SOFT, align=0.0, alpha=alpha, fit=WIDE)

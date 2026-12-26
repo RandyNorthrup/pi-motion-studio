@@ -76,10 +76,6 @@ def step(values, now, by, *, around=False):
     return values[(at + by) % len(values) if around else min(len(values) - 1, max(0, at + by))]
 
 
-def _short(text, count):
-    return text if len(text) <= count else text[:count - 3].rstrip() + "..."
-
-
 class Desk:
     def __init__(self, studio, gfx, lights):
         self.studio, self.gfx, self.lights = studio, gfx, lights
@@ -103,14 +99,14 @@ class Desk:
             Button("Favorite", lambda: "Yes" if self._liked() else "No", lambda: self.do("like"), None, "Remembers this visual. The show can play only favorites, see Play from."),
             Button("Sequence", lambda: ORDERS[studio.show_order], lambda: self._set("show_order", tuple(ORDERS), 1, around=True),
                    lambda by: self._set("show_order", tuple(ORDERS), by, around=True), lambda: ORDERS_ABOUT[studio.show_order], "show_order"),
-            Button("Change every", lambda: _seconds(studio.show_seconds), lambda: self._set("show_seconds", TIMES, 1, around=True),
+            Button("Stays for", lambda: _seconds(studio.show_seconds), lambda: self._set("show_seconds", TIMES, 1, around=True),
                    lambda by: self._set("show_seconds", TIMES, by),
                    lambda: "How long each visual stays." if studio.show_order != "one" else "How long each visual stays. It only counts for Loop and Shuffle, and the sequence is Hold now.", "show_seconds"),
             Button("Play from", lambda: POOLS[studio.show_pool], lambda: self._set("show_pool", tuple(POOLS), 1, around=True),
                    lambda by: self._set("show_pool", tuple(POOLS), by, around=True), "Which visuals Next, Loop and Shuffle use: all of them, the best ones, or your favorites.", "show_pool"),
             Button("Sensitivity", lambda: f"{studio.show_sensitivity} %", lambda: self._set("show_sensitivity", REACTIONS, 1, around=True),
                    lambda by: self._set("show_sensitivity", REACTIONS, by), "How strongly the visuals react to the music. More for quiet music, less for loud music.", "show_sensitivity"),
-            Button("Audio input", lambda: _short(self._input(), 14), lambda: self.do("sound"), self._listen,
+            Button("Sound", self._input, lambda: self.do("sound"), self._listen,
                    "What the show listens to. Press for all inputs, phones and outputs. Up and down: another input.", lambda: studio.choose_input("") or "Automatic"),
             Button("Library", lambda: "Browse", lambda: self.do("list"), None, "All visuals as pictures. Search by name or number, and choose one."),
             Button("Mapping", lambda: "Locked" if studio.live else "Edit", lambda: self.do("map"), None,
@@ -643,9 +639,9 @@ class Desk:
     def _paint_bar(self, alpha, name, about, hint, live, blackout, focus, now, buttons):
         gfx, y = self.gfx, BAR_Y + (1 - alpha) * 24
         gfx.rect(0, y - 110, W, H, PANEL, 0.95 * alpha)
-        gfx.text(_short(name, 90), 22, y - 86, 24, SOFT, align=0.0, alpha=alpha, fit=W - 520)
+        gfx.text(name, 22, y - 86, 24, SOFT, align=0.0, alpha=alpha, fit=W - 520)
         gfx.text(hint, W - (104 if live else 22), y - 86, 20, SOFT, align=1.0, alpha=alpha, fit=420)
-        gfx.text(about, 22, y - 53, 25, WHITE, align=0.0, alpha=alpha, fit=W - 44)
+        gfx.text(gfx.told(about, buttons[focus][1], 25, self.place - 16), 22, y - 53, 25, WHITE, align=0.0, alpha=alpha, fit=W - 44)
         if live:
             gfx.plate(W - 52, y - 86, 64, 28, RED, alpha, 4)
             gfx.text("LIVE", W - 52, y - 86, 20, WHITE, alpha=alpha)
@@ -675,7 +671,7 @@ class Desk:
             gfx.picture(picture, x, y, 320, 180, alpha=alpha)
         else:
             gfx.rect(x - 160, y - 90, 320, 180, KEY, alpha)
-        name = _short(entry["name"], 60) if entry else "No visual has this number" if text else ""
+        name = entry["name"] if entry else "No visual has this number" if text else ""
         gfx.text(name, x, y + 112, 22, WHITE if entry else AMBER, alpha=alpha, fit=360)
         if entry and entry["strobe"]:
             gfx.text("This one strobes", x, y - 112, 22, AMBER, alpha=alpha)
@@ -706,7 +702,7 @@ class Desk:
             if entry["liked"]:
                 gfx.plate(x + CARD[0] / 2 - 46, y - CARD[1] / 2 + 16, 80, 22, BLACK, 0.85 * alpha, 4)
                 gfx.text("Favorite", x + CARD[0] / 2 - 46, y - CARD[1] / 2 + 16, 18, AMBER, alpha=alpha)
-            gfx.text(_short(f"#{entry['id']}  {entry['name']}", 40), x - CARD[0] / 2 + 2, y + CARD[1] / 2 + 13, 18, BLACK if chosen else WHITE, align=0.0, alpha=alpha, fit=CARD[0] - 4)
+            gfx.text(f"#{entry['id']}  {entry['name']}", x - CARD[0] / 2 + 2, y + CARD[1] / 2 + 13, 18, BLACK if chosen else WHITE, align=0.0, alpha=alpha, fit=CARD[0] - 4)
 
     def _draw_help(self, alpha):
         behind = self._behind[0]

@@ -678,6 +678,17 @@ def test_favorites_only(stage):
     assert lights._next() == chosen[0]
 
 
+def test_other_programs_jump_to_a_visual_by_its_number(stage):
+    studio, lights = stage.studio, begin(stage)
+    number, jump = lights.library.ids()[-1], studio.parameters.get("/show/number")
+    studio.show_wish = None
+    for nonsense in 0, 999_999_999:
+        jump.set(nonsense)
+        assert studio.show_wish is None
+    jump.set(number)
+    assert studio.show_wish == number
+
+
 def test_favorites_stay_in_their_places(stage):
     """Somebody learns where they are on a tablet."""
     library, studio = begin(stage).library, stage.studio

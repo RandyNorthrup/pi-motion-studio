@@ -388,7 +388,7 @@ def test_every_button_of_the_editor_works(stage, player, monkeypatch):
         for number, button in enumerate(desk.map.pages[page][1]):
             desk.map.page, desk.map.focus = page, number
             desk.map.press("up")
-            if button.caption not in ("New shape", "Shape", "Editor", "Last change"):
+            if button.caption not in ("New shape", "Shape", "Editor", "Step"):
                 desk.map.press("ok")
             assert desk.open == "map" and isinstance(button.value(), str), "without a zone they do nothing"
     stage.run(0.1)
@@ -680,7 +680,7 @@ def sound(stage, player, monkeypatch):
     monkeypatch.setattr(ears, "test", lambda: done.append(("test",)) or False)
     captions = [button.caption for button in player.desk.buttons]
     player.press("START")
-    player.desk.focus = captions.index("Audio input")
+    player.desk.focus = captions.index("Sound")
     player.press("A")
     assert player.desk.open == "sound" and done == [("look", False)]
     done.clear()

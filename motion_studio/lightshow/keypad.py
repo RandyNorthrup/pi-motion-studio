@@ -108,7 +108,7 @@ class Keypad:
         gfx, top = self.gfx, H - self.high
         wide = 10 * (KEY_W + GAP) + 40 if self.rows is LETTERS else 3 * (KEY_W * 1.5 + GAP) + 40
         left = self.middle - wide / 2
-        gfx.plate(W / 2, top + self.high / 2 + 10, wide + (SIDE if self.preview else 0), self.high + 20, PANEL, 0.97 * alpha, 10)
+        gfx.rect(0, top, W, self.high, PANEL, alpha)
         gfx.text(self.text or self.title, left + 22, top + 28, 30, WHITE if self.text else SOFT, align=0.0, alpha=alpha, fit=wide - 44)
         if pads and self.rows is LETTERS:
             x, y, menu = ("Square", "Triangle", "Options") if playstation else ("X", "Y", "Menu")

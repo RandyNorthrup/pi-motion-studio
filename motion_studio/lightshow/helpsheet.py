@@ -44,7 +44,13 @@ KEYBOARD = (    # what, keyboard, mouse
     ("Tap the tempo, move the beat", "T, and [ or ]", "In the bar"), ("Setting back to its default", "Home, in the bar", ""),
 )
 _HALF = ((0, -76), (58, -80), (112, -100), (166, -92), (200, -40), (222, 40), (236, 112), (212, 150), (176, 138), (128, 72), (58, 60))
-_BODY = np.array((*_HALF, (0, 60), *((-x, y) for x, y in _HALF[:0:-1])), np.float64)
+# The signs of a PlayStation controller, as closed lines around the middle of a button.
+_ROUND = np.linspace(0, 2 * np.pi, 20, endpoint=False)
+_SIGNS = {
+    "y": [((0, -7), (7, 5), (-7, 5))], "x": [((-6, -6), (6, -6), (6, 6), (-6, 6))], "b": [np.stack((np.cos(_ROUND), np.sin(_ROUND)), 1) * 7],
+    "a": [((-6, -6), (6, 6)), ((-6, 6), (6, -6))],
+}
+_BODY = np.array((*_HALF, *((-x, y) for x, y in _HALF[:0:-1])), np.float64)
 
 
 def buttons_of(playstation):
@@ -110,6 +116,9 @@ class HelpSheet:
             gfx.draw(gfx.disc, x + dx, y + dy, 30, color=KEY, alpha=alpha)
             if not playstation:
                 gfx.text(letter, x + dx, y + dy, 20, WHITE, alpha=alpha)
+                continue
+            for sign in _SIGNS[letter.lower()]:
+                self.desk.map.line(np.asarray(sign, np.float64) + (x + dx, y + dy), WHITE, alpha, 2, under=False)
 
     def _paint_table(self, alpha, button, home):
         gfx, lines = self.gfx, KEYBOARD

@@ -305,6 +305,12 @@ function drawPath(now, scale) {
   return parts;
 }
 
+/* As much of a name as has room in the width of a zone. A letter is about half as wide as it is high. */
+function fitting(name, wide, size) {
+  const most = Math.floor(wide / size / 0.5);
+  return name.length <= most ? name : most < 3 ? "" : `${name.slice(0, most - 1).trimEnd()}…`;
+}
+
 function drawZone(each) {
   const shown = each.layers.map(layer).filter((one) => one && one.on), top = plan.mapping.layers.filter((one) => shown.includes(one)).at(-1);
   const color = top ? colorOf(top.id) : "#8a857c", d = area(outlines(each)), [x, y] = middle(each.points), clip = `clip-${each.id}`;
@@ -317,7 +323,7 @@ function drawZone(each) {
       preserveAspectRatio: { cover: "xMidYMid slice", contain: "xMidYMid meet" }[each.fit] || "none" }),
     draw("path", { class: "shape", d, fill: flat, "fill-rule": "evenodd", "fill-opacity": source ? 0.12 : 0.4, stroke: color }),
     formed(each) && draw("polygon", { class: "box", points: line(each.points), stroke: color }),
-    !(each.shape === "text" && each.name === each.text) && draw("text", { x: x * WIDE, y: y * HIGH, "text-anchor": "middle", "font-size": 15 * scaleOf() }, each.name));
+    !(each.shape === "text" && each.name === each.text) && draw("text", { x: x * WIDE, y: y * HIGH, "text-anchor": "middle", "font-size": 15 * scaleOf() }, fitting(each.name, Math.min(WIDE + RIM, Math.max(...xs)) - Math.max(-RIM, Math.min(...xs)), 15 * scaleOf())));
 }
 
 function spotOf(e) {
@@ -505,7 +511,7 @@ function zonePanel(now) {
       el("div", { className: "choice" },
         press(now.shape === "figure" ? `Ready shape: ${forms?.figures[now.figure]?.name || now.figure}` : "Ready shape", () => chooseFigure("Another shape for this zone", (facts) => reform(now, facts)), { "aria-pressed": String(now.shape === "figure"), key: "shape figure" }),
         press(now.shape === "text" ? `Text: ${now.text}` : "Text", () => chooseText("Another text for this zone", now.text, (facts) => reform(now, facts)), { "aria-pressed": String(now.shape === "text"), key: "shape text" })),
-      el("div", { className: "nudge" },
+      el("div", { className: "arrows" },
         el("p", { textContent: stop !== null ? `Point ${stop + 1} of the path.` : corner === null ? "Move the zone in small steps. Tap a corner to move only that one." : `Corner ${corner + 1} of ${now.points.length}. Watch the wall, not this page.` }),
         el("div", { className: "pad" }, [["Up", 0, -1], ["Left", -1, 0], ["Right", 1, 0], ["Down", 0, 1]].map(([label, x, y]) => {
           const button = press(label, () => {}, { className: label.toLowerCase(), key: `nudge ${label}` });
@@ -704,7 +710,7 @@ function chooseContent(each, done = (content) => setLayer(each.id, { content }))
   const now = each.content.color || [255, 255, 255];
   const color = el("input", { type: "color", "aria-label": "Color" });
   color.value = `#${now.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
-  openDialog(`What does ${each.name} show?`, [
+  openDialog(`Choose what “${each.name}” plays`, [
     el("div", { className: "options" },
       option("The show", "What the Show page plays, with its own sequence", () => pick({ kind: "show" })),
       option("One visual", "It stays until you change it", () => pickVisual({ onPick: (visual) => pick({ kind: "visual", key: visual.key, name: visual.name }) })),
@@ -856,7 +862,7 @@ function savedMappings() {
 function openDialog(title, children) {
   const box = $("map-dialog");
   delete box.dataset.finding;
-  box.replaceChildren(el("div", { className: "line" }, el("h2", { textContent: title }), press("Close", closeDialog)), ...children.filter(Boolean));
+  box.replaceChildren(el("div", { className: "line head" }, el("h2", { textContent: title }), press("Close", closeDialog)), ...children.filter(Boolean));
   if (!box.open) box.showModal();
   box.scrollTop = 0;
 }

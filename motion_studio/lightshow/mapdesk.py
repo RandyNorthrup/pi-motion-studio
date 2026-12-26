@@ -110,7 +110,7 @@ class MapDesk:
         self._gesture, self._moved, self._keys, self._sure = 0, 0.0, 0.0, 0.0
         self._tried = {}            # the visuals that somebody has gone through on a layer, by its number
         plans = self.studio.plans
-        undo = Button("Last change", lambda: "Undo", lambda: plans.undo(), None, "Takes back what was changed last. Press it again to go further back.")
+        undo = Button("Step", lambda: "Undo", lambda: plans.undo(), None, "Takes back what was changed last. Press it again to go further back.")
         done = Button("Editor", lambda: "Done", self.desk.close_menu, None, "Closes the editor. Everything stays as it is, and is there again after a restart.")
         zone = Button("Zone", lambda: self.zone.name if self.zone else "None", lambda: self._other_zone(1), self._other_zone,
                       "A zone is one shape in the room that shows a picture. This one is chosen.",
@@ -178,7 +178,7 @@ class MapDesk:
                 Button("With a camera", lambda: "Find shapes", self._find, None, "A webcam looks at the room and finds windows, frames and furniture for you."),
                 Button("Everything", lambda: "Sure?" if self._sure > monotonic() else "Start over", self._start_over, None,
                        "Back to one zone and one layer. Saved mappings stay, and Undo brings this one back. Press it twice."),
-                undo, Button("Last undo", lambda: "Redo", lambda: plans.undo(False), None, "Brings back what Undo has taken away."), done)),
+                undo, Button("Step", lambda: "Redo", lambda: plans.undo(False), None, "Brings back what Undo has taken away."), done)),
             ("Shapes found", (
                 Button("Shape", lambda: f"{self.offer + 1} of {len(self.offers)}", lambda: self._other_offer(1), self._other_offer, "One of the shapes that the camera has seen."),
                 Button("Use it", lambda: "Yes" if self.offer in self.taken else "No", lambda: self.taken.symmetric_difference_update({self.offer}), None, "Whether this shape becomes a zone."),
@@ -896,9 +896,9 @@ class MapDesk:
             for number, (title, _) in enumerate(self.pages[:FOUND]):
                 gfx.text(title, 79 + number * 130, top + 24, 26, AMBER if number == page else SOFT, alpha=alpha)
             moves = "the point" if page == MOVEMENT else "the zone"
-            gfx.text(f"{'Left stick' if pads else 'W A S D'}: move {moves}     {hint}", W - 130, top + 24, 20, SOFT, align=1.0, alpha=alpha, fit=590)
+            gfx.text(f"{'Left stick' if pads else 'W A S D'}: move {moves}     {hint}", W - 146, top + 24, 20, SOFT, align=1.0, alpha=alpha, fit=580)
             gfx.text(load, W - 22, top + 24, 22, AMBER if crowded else WHITE, align=1.0, alpha=alpha)
-        gfx.text(about, 22, top + 57, 24, WHITE, align=0.0, alpha=alpha, fit=W - 44)
+        gfx.text(gfx.told(about, buttons[min(focus, len(buttons) - 1)][1], 25, self.place - 16), 22, top + 57, 24, WHITE, align=0.0, alpha=alpha, fit=W - 44)
         for number, (caption, value) in enumerate(buttons):
             x, here = self._at(number), number == focus
             gfx.plate(x, top + ROW + 4, self.place - 6, 76, AMBER if here else KEY, alpha, 6)

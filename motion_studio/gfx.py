@@ -12,6 +12,7 @@ ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 # The studio is worked in the dark, so everything it draws is black and gray. Amber is what is chosen, red is live.
 BLACK, PANEL, KEY = (13, 12, 11), (23, 22, 20), (46, 43, 38)
 WHITE, SOFT = (242, 239, 233), (163, 157, 146)
+SMALLEST, DOTS = 15, "…"      # size of letters that somebody can still read from a few steps away, and the end of a text that is too long
 AMBER, RED, GREEN = (255, 171, 46), (255, 72, 56), (123, 216, 143)
 
 
@@ -86,12 +87,31 @@ class GfxEngine:
         """How wide ``text`` will be, to size things around it."""
         return self.letters.word(str(text), size).width
 
+    def fitted(self, text, size, fit):
+        """(the text, how much smaller it has to be) to fit into a width. What cannot be read any more when it is so small gets shorter instead."""
+        wide = self.width(text, size)
+        if not fit or wide <= fit:
+            return text, 1.0
+        least = min(1.0, max(0.66, SMALLEST / size))
+        if wide * least <= fit:
+            return text, fit / wide
+        few, many = 0, len(text)        # the most letters that have room
+        while many - few > 1:
+            half = (few + many) // 2
+            few, many = (half, many) if self.width(text[:half].rstrip() + DOTS, size) * least <= fit else (few, half)
+        text = text[:few].rstrip() + DOTS
+        return text, min(1.0, fit / self.width(text, size))
+
+    def told(self, about, value, size, fit):
+        """An explanation, or the whole value in its place if that has no room on its button."""
+        return about if self.fitted(value, size, fit)[0] == value else value
+
     def text(self, text, x, y, size=40, color=WHITE, *, align=0.5, alpha=1.0, fit=None):
         """Draw text around (x, y). ``align`` 0 puts its left edge there, 1 its right edge. ``fit`` is the most it may be wide."""
-        word = self.letters.word(str(text), size)
+        text, scale = self.fitted(str(text), size, fit)
+        word = self.letters.word(text, size)
         if word.face is None:
             return
-        scale = fit / word.width if fit and word.width > fit else 1.0
         self.ren.patches(self.letters.tex, x + (0.5 - align) * word.width * scale, y, word.face, color, alpha, scale)
 
     def screen(self, color, alpha):
