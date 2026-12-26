@@ -649,7 +649,7 @@ class Desk:
             x, chosen = self._bar_x(number), number == focus
             on = caption == "Blackout" and blackout or caption == "Live" and live
             gfx.plate(x, y + 8, self.place - 6, 76, AMBER if chosen else RED if on else KEY, alpha, 6)
-            gfx.text(caption, x, y - 10, 18, BLACK if chosen else WHITE if on else SOFT, alpha=alpha, fit=self.place - 16)
+            gfx.text(caption, x, y - 10, 18, BLACK if chosen else WHITE if on else SOFT, alpha=alpha, fit=self.place - 11)
             gfx.text(value, x, y + 18, 25, BLACK if chosen else WHITE, alpha=alpha, fit=self.place - 16)
             if ticks and now is not None:   # four little lights, one for each beat of the bar
                 for beat in range(4):

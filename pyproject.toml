@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pi-motion-studio"
-version = "4.1.0"
-description = "Visuals for projectors that react to music, on a Raspberry Pi: MilkDrop presets, audio from a cable, a phone or a computer, and controls for phone, game controller, keyboard and mouse"
+version = "4.2.0"
+description = "Turns a Raspberry Pi and a projector into a light show: visuals that move to music, on shapes, letters and walls, led by phone, game controller, keyboard, mouse or tablet"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
 authors = [{ name = "Randy Northrup" }]
-keywords = ["raspberry-pi", "vj", "visuals", "live-performance", "music-visualizer", "milkdrop", "projector", "opengl-es", "bluetooth-audio", "captive-portal"]
+keywords = ["raspberry-pi", "vj", "visuals", "live-performance", "music-visualizer", "milkdrop", "projector", "projection-mapping", "touchosc", "opengl-es", "bluetooth-audio", "captive-portal"]
 dependencies = [
     "numpy>=1.24",
     "pygame>=2.5",

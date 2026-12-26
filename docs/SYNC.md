@@ -93,6 +93,7 @@ Whoever has sent something gets every change back for the next minutes, on the p
 | Send | What it does |
 |---|---|
 | `/show/next`, `/back`, `/random`, `/splash` | Buttons of the show |
+| `/show/number 5852` | The visual with this number, at once. Hears the number of what plays. |
 | `/show/liked 1` | Makes the visual of the show a favorite |
 | `/show/blackout`, `/show/fade` | Dark at once, or within five seconds. 0 brings the light back in the same way. |
 | `/show/brightness`, `/live`, `/seconds`, `/sensitivity` | 0 to 1, a switch, 5 to 600 seconds, 25 to 400 percent |
@@ -101,7 +102,7 @@ Whoever has sent something gets every change back for the next minutes, on the p
 | `/hand/push_x`, `/push_y`, `/turn`, `/zoom`, `/swirl` | −1 to 1 |
 | `/layer/1/opacity`, `/on`, `/blend`, `/next`, `/back`, `/pause`, `/entry` | For layers 1 to 8. `/entry 4` goes to the fourth part of a setlist. |
 | `/layer/1/play 3`, `/setlist 2`, `/show 1` | A favorite, a setlist or the show on this layer |
-| `/zone/1/opacity`, `/on`, `/soft`, `/zone/1/layer/2` | For zones 1 to 16. The last one switches a layer in a zone on or off. |
+| `/zone/1/opacity`, `/on`, `/soft`, `/moves`, `/zone/1/layer/2` | For zones 1 to 16. `/moves` lets a zone travel along its path or rest. The last one switches a layer in a zone on or off. |
 | `/mapping/on`, `/undo`, `/redo`, `/load/1` | The mapping, and its scenes by their place in the alphabet |
 | `/sync/tap`, `/downbeat`, `/half`, `/double`, `/earlier`, `/later`, `/source`, `/offset`, `/tempo` | The beat |
 

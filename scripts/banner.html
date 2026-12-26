@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- The banner and the picture for links. scripts/screenshots.py puts real visuals into the {{places}} and takes the pictures. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: Big; src: url(data:font/ttf;base64,{{font-big}}); }
+  @font-face { font-family: Small; src: url(data:font/ttf;base64,{{font-small}}); }
+  * { box-sizing: border-box; margin: 0; }
+  body { position: relative; width: 100vw; height: 100vh; overflow: hidden; background: #0d0c0b; color: #f2efe9; }
+  .haze { position: absolute; inset: 0; }
+  svg { position: absolute; overflow: visible; }
+  h1 { font: 84px/0.95 Big; letter-spacing: -1.5px; }
+  p { font: 27px/1.3 Small; color: #b9b2a6; }
+  .words { position: absolute; }
+  .mark { position: static; display: block; }
+
+  .banner .haze { background: radial-gradient(60% 90% at 69% 52%, #2a1140 0, #150d1c 45%, transparent 100%); }
+  .banner .stage { left: 476px; top: 38px; width: 776px; height: 324px; }
+  .banner .words { left: 60px; top: 0; width: 440px; height: 100%; display: flex; flex-direction: column; justify-content: center; }
+  .banner .mark { width: 62px; height: 55px; margin-bottom: 14px; }
+  .banner h1 { font-size: 80px; }
+  .banner p { margin-top: 14px; font-size: 25px; }
+
+  .social .haze { background: radial-gradient(62% 62% at 50% 34%, #2f1348 0, #160d1f 50%, transparent 100%); }
+  .social .stage { left: 130px; top: 40px; width: 1020px; height: 426px; }
+  .social .words { left: 0; right: 0; bottom: 44px; text-align: center; }
+  .social h1 { font-size: 88px; }
+  .social p { margin-top: 10px; font-size: 32px; }
+  .social .mark { display: none; }
+</style>
+</head>
+<body class="{{kind}}">
+<div class="haze"></div>
+<svg class="stage" viewBox="0 0 1000 418">
+  <defs>
+    <clipPath id="middle"><path d="M500 28 644 111V277L500 360 356 277V111Z"/></clipPath>
+    <clipPath id="near"><path d="M346 116V272L214 330V58Z"/></clipPath>
+    <clipPath id="far"><path d="M204 62V326L92 284V104Z"/></clipPath>
+    <clipPath id="edge"><path d="M82 108V280L0 194Z"/></clipPath>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="26"/><feColorMatrix type="saturate" values="1.5"/></filter>
+    <filter id="soft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="5"/></filter>
+    <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <mask id="floor" maskUnits="userSpaceOnUse" x="-50" y="340" width="1100" height="140"><rect x="-50" y="352" width="1100" height="70" fill="url(#fade)"/></mask>
+    <g id="wing">
+      <g clip-path="url(#near)"><image href="data:image/jpeg;base64,{{visual-985}}" x="100" y="50" width="520" height="292" preserveAspectRatio="xMidYMid slice"/></g>
+      <g clip-path="url(#far)"><image href="data:image/jpeg;base64,{{visual-3946}}" x="-60" y="50" width="520" height="292" preserveAspectRatio="xMidYMid slice"/></g>
+      <g clip-path="url(#edge)"><image href="data:image/jpeg;base64,{{visual-16320}}" x="-140" y="90" width="370" height="208" preserveAspectRatio="xMidYMid slice"/></g>
+    </g>
+    <g id="panels">
+      <use href="#wing"/><use href="#wing" transform="matrix(-1 0 0 1 1000 0)"/>
+      <g clip-path="url(#middle)"><image href="data:image/jpeg;base64,{{visual-5852}}" x="180" y="14" width="640" height="360" preserveAspectRatio="xMidYMid slice"/></g>
+    </g>
+  </defs>
+  <use href="#panels" filter="url(#glow)" opacity=".75"/>
+  <g mask="url(#floor)"><use href="#panels" transform="matrix(1 0 0 -1 0 722)" filter="url(#soft)"/></g>
+  <use href="#panels"/>
+</svg>
+<div class="words">
+  <svg class="mark" viewBox="6 10 50 44"><path d="M14 28 54 12v40L14 36z" fill="#ffab2e"/><rect x="8" y="26" width="8" height="12" rx="2" fill="#f2efe9"/></svg>
+  <h1>Motion Studio</h1>
+  <p>Visuals that move to your music, on whatever you point a projector at</p>
+</div>
+</body>
+</html>

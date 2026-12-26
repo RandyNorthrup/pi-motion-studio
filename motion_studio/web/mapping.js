@@ -573,11 +573,11 @@ function movementPanel(now, set) {
     choose1(FACING_NAMES, now.facing, (facing) => set({ facing }), "facing"),
     fader("Begins at", now.lead, (lead, gesture) => set({ lead }, gesture), "lead"),
     el("p", { textContent: "Give several zones the same path and another beginning, and they follow each other." }),
-    el("div", { className: "line" },
+    el("div", { className: "steps pairs" },
       press("Add point", () => addStop(stop === null ? path.length : stop + 1), { disabled: path.length >= MOST_STOPS }),
       press("Remove point", removeStop, { disabled: stop === null || path.length < 3 }),
-      press("Remove path", () => { corner = stop = null; set({ path: [] }); })),
-    backToDefaults("zones", now, TRAVEL, set, "movement defaults"),
+      press("Remove path", () => { corner = stop = null; set({ path: [] }); }),
+      backToDefaults("zones", now, TRAVEL, set, "movement defaults")),
     el("h3", { textContent: "Begin again with" }), ready);
 }
 

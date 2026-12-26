@@ -9,6 +9,7 @@ from motion_studio.lightshow.helpsheet import SCREENS
 from motion_studio.lightshow.mapdesk import FOUND, LAYERS, MAPPING, MOVEMENT, ZONES
 from motion_studio.lightshow.mapping import Content, sent, with_form
 from motion_studio.lightshow.sources import Input
+from motion_studio.lightshow.sync.hub import Sync
 
 LONG = "Geiss + Flexi + Martin - Bipolar Disorder Remix (Astral Projection Dub) nz+ textured shifter 3"
 ZONE, LAYER, PLACE, PHONE = "The big window above the bar on the left", "A layer with quite a long name", "Warehouse on the river, upper floor", "The telephone of somebody with a long name"
@@ -29,13 +30,21 @@ class Longest:
         return getattr(self._lights, name)
 
 
+@pytest.fixture
+def studio(studio):
+    """With everything that puts one more button into the bar."""
+    studio.home, studio.sync = True, Sync(studio, network=False)
+    studio.clock = studio.sync.clock
+    yield studio
+    studio.sync.close()
+
+
 @pytest.fixture(params=CONTROLLERS)
 def screen(request, stage, player, monkeypatch):
     """A function that checks what is open now."""
     desk = player.desk
     desk.inputs.pads = {1: SimpleNamespace(name=CONTROLLERS[request.param], get_axis=lambda _axis: 0)} if request.param != "keyboard" else {}
     monkeypatch.setattr(desk, "lights", Longest(desk.lights))
-    stage.studio.home = True
 
     def check(what):
         stage.gfx.ren.clear()

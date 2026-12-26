@@ -902,5 +902,5 @@ class MapDesk:
         for number, (caption, value) in enumerate(buttons):
             x, here = self._at(number), number == focus
             gfx.plate(x, top + ROW + 4, self.place - 6, 76, AMBER if here else KEY, alpha, 6)
-            gfx.text(caption, x, top + ROW - 14, 18, BLACK if here else SOFT, alpha=alpha, fit=self.place - 16)
+            gfx.text(caption, x, top + ROW - 14, 18, BLACK if here else SOFT, alpha=alpha, fit=self.place - 11)
             gfx.text(value, x, top + ROW + 14, 25, BLACK if here else WHITE, alpha=alpha, fit=self.place - 16)
