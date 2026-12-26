@@ -25,6 +25,7 @@ TOUCH = 4               # getting a point of an image from the memory and puttin
 TILE = 64               # rows that its graphics chip works on at once
 REST = 10               # frames that an outline has to stay the same before it is painted in full size
 COARSE = 4, 8           # how many times smaller an outline may be until then
+LARGEST = 2048          # points along a side of an image. The graphics chip of a Raspberry Pi 3 knows no larger ones.
 SOFTER = 16             # a soft edge is painted this many times smaller than it is wide, which nobody can see
 
 # For both, uv.y is the way from the side. A smooth edge ends at 0.5. Where uv.x is 1, the shader turns everything over.
@@ -35,9 +36,10 @@ _WAYS = np.array(((-1, -1), (1, -1), (-1, 1), (1, 1)), np.float64)
 
 
 @cache
-def _steps(count):
-    """The numbers of the next and of the last corner, for each."""
-    return np.roll(np.arange(count), -1), np.roll(np.arange(count), 1)
+def _steps(counts):
+    """The numbers of the next and of the last corner, for each. ``counts`` are the corners of each line."""
+    starts = np.r_[0, np.cumsum(counts)[:-1]]
+    return tuple(np.concatenate([start + np.roll(np.arange(count), by) for start, count in zip(starts, counts, strict=True)]) for by in (-1, 1))
 
 
 def ellipse(corners):
@@ -60,23 +62,31 @@ def _quads(count, places, uv):
     return result
 
 
+def _without_doubles(ring):
+    """A closed line without sides that have no length, because those have no direction."""
+    ring = np.asarray(ring, np.float64)
+    if len(ring) <= 3:
+        return ring
+    long = np.hypot(*(np.roll(ring, -1, 0) - ring).T)
+    return ring[long >= 1e-3] if long.min() < 1e-3 and (long >= 1e-3).sum() >= 3 else ring
+
+
 class Mask:
-    """The outline of a zone. ``image`` is what can be shown now, and ``done`` tells whether that is as good as it gets."""
+    """The outline of a zone. ``image`` is what can be shown now, and ``done`` tells whether that is as good as it gets.
+
+    ``points`` are the corners of one closed line, or a list of several lines. Those around holes have to run the other way.
+    """
 
     def __init__(self, points, box, soft, outside):
-        points = np.asarray(points, np.float64)
-        ahead, behind = _steps(len(points))
+        self._rings = [_without_doubles(ring) for ring in (points if isinstance(points, list) and np.ndim(points[0]) == 2 else [points])]
+        points = np.concatenate(self._rings)
+        ahead, behind = _steps(tuple(map(len, self._rings)))
         along = points[ahead] - points
         long = np.hypot(along[:, 0], along[:, 1])
-        if long.min() < 1e-3 and len(points) > 3:       # a side without a length has no direction
-            points = points[long >= 1e-3]
-            ahead, behind = _steps(len(points))
-            along = points[ahead] - points
-            long = np.hypot(along[:, 0], along[:, 1])
         along /= np.maximum(long, 1e-3)[:, None]
         self.box, self.soft, self.outside = box, soft if soft > 1 else 0.0, outside
         self.size = int(box[2] - box[0]), int(box[3] - box[1])
-        self.fine = min(COARSE[-1], max(1, int(self.soft / SOFTER)))
+        self.fine = min(COARSE[-1], max(1, int(self.soft / SOFTER), math.ceil(max(self.size) / LARGEST)))
         self.image, self.done = None, False
         self._next, self._row, self._rest = None, 0, 0
         self._points, self._ahead = points, points[ahead]
@@ -89,8 +99,13 @@ class Mask:
         self._work = covered + self.size[0] * self.size[1] * (TOUCH + outside)
 
     def _fan(self):
-        """The middle of the fan with the smallest triangles, which way it turns, and how many points it covers."""
-        points, ahead = self._points, self._ahead
+        """The middles of the fans with the smallest triangles, for each corner, which way they turn together, and how many points they cover."""
+        fans = [self._best(ring, np.roll(ring, -1, 0)) for ring in self._rings]
+        return (np.concatenate([np.broadcast_to(middle, ring.shape) for (middle, _, _), ring in zip(fans, self._rings, strict=True)]),
+                sum(turned for _, turned, _ in fans), sum(covered for _, _, covered in fans))
+
+    @staticmethod
+    def _best(points, ahead):
         middle = points.sum(0) / len(points)
         covered = _cross(points - middle, ahead - middle)
         turned, best = covered.sum(), np.abs(covered).sum()

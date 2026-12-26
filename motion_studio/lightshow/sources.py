@@ -60,6 +60,18 @@ def speakers():
     return list({f"sysdefault:CARD={card}": names.get(card, name) for card, name, _, _ in _listing("aplay")}.items())
 
 
+def play_test(device):
+    """Two short notes for somebody who wants to know where the sound comes out. Waits until they are over. Returns whether that worked."""
+    t = np.arange(int(RATE * 0.45)) / RATE
+    notes = np.concatenate([np.sin(2 * np.pi * pitch * t) * np.exp(-t * 7) for pitch in (523.25, 783.99)]) * 0.35
+    sound = np.repeat((notes * 32767).astype("<i2"), 2).tobytes()
+    try:
+        return not subprocess.run(["aplay", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", str(RATE)], input=sound,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6, check=False).returncode
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 class Music:
     """A made-up tune with drums, for demonstrations and for a studio without any input."""
 

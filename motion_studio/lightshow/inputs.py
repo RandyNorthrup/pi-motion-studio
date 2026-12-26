@@ -17,16 +17,20 @@ log = logging.getLogger(__name__)
 BUTTONS = {
     pygame.CONTROLLER_BUTTON_A: "pad a", pygame.CONTROLLER_BUTTON_B: "pad b", pygame.CONTROLLER_BUTTON_X: "pad x", pygame.CONTROLLER_BUTTON_Y: "pad y",
     pygame.CONTROLLER_BUTTON_LEFTSHOULDER: "pad l1", pygame.CONTROLLER_BUTTON_RIGHTSHOULDER: "pad r1",
+    pygame.CONTROLLER_BUTTON_LEFTSTICK: "pad l3", pygame.CONTROLLER_BUTTON_RIGHTSTICK: "pad r3",
     pygame.CONTROLLER_BUTTON_START: "pad menu", pygame.CONTROLLER_BUTTON_BACK: "pad view",
     pygame.CONTROLLER_BUTTON_DPAD_UP: "pad up", pygame.CONTROLLER_BUTTON_DPAD_DOWN: "pad down",
     pygame.CONTROLLER_BUTTON_DPAD_LEFT: "pad left", pygame.CONTROLLER_BUTTON_DPAD_RIGHT: "pad right",
 }
+TRIGGERS = {pygame.CONTROLLER_AXIS_TRIGGERLEFT: "pad l2", pygame.CONTROLLER_AXIS_TRIGGERRIGHT: "pad r2"}
+PULLED, LOOSE = 0.2, 0.06   # from where a trigger counts as pressed, and below which as let go. That is half and a third of its way
 KEYS = {
     pygame.K_KP_ENTER: "return", pygame.K_KP_PLUS: "+", pygame.K_EQUALS: "+", pygame.K_PLUS: "+", pygame.K_KP_MINUS: "-", pygame.K_MINUS: "-",
 }
 MOUSE = {1: "mouse", 2: "mouse middle", 3: "mouse right", 6: "mouse back", 7: "mouse forward"}  # SDL counts the wheel as 4 and 5
 HOLDS = {"up", "down", "left", "right", "pad up", "pad down", "pad left", "pad right", "stick up", "stick down", "stick left", "stick right", "backspace"}
 FIRST, AGAIN = 0.4, 0.11  # seconds until a held button counts again
+TAP = 0.8               # seconds until the button in the middle counts as held. That belongs to Pi Home, and a short press to the help
 REST = 0.16             # how far a stick may be off its middle at rest
 FULL = 32767
 
@@ -54,7 +58,13 @@ class Inputs:
     def handle(self, event):
         kind = event.type
         if kind == pygame.CONTROLLERBUTTONDOWN:
-            self._press(BUTTONS.get(event.button))
+            if event.button == pygame.CONTROLLER_BUTTON_GUIDE:
+                self._down["pad home"] = 0.0
+            else:
+                self._press(BUTTONS.get(event.button))
+        elif kind == pygame.CONTROLLERBUTTONUP and event.button == pygame.CONTROLLER_BUTTON_GUIDE:
+            if self._down.pop("pad home", TAP) < TAP:
+                self.pressed.append("pad home")
         elif kind == pygame.CONTROLLERBUTTONUP:
             self._release(BUTTONS.get(event.button))
         elif kind == pygame.KEYDOWN:
@@ -111,13 +121,19 @@ class Inputs:
 
     # -- for each frame ----------------------------------------------------------------
     def update(self, dt):
-        """Repeat what is held down, and let the left stick press directions."""
+        """Repeat what is held down, and let the left stick press directions and the triggers be buttons."""
         self.moved += dt
         x, y = self.stick(pygame.CONTROLLER_AXIS_LEFTX), self.stick(pygame.CONTROLLER_AXIS_LEFTY)
         for name, much in (("stick left", -x), ("stick right", x), ("stick up", -y), ("stick down", y)):
             if much > 0.5 and name not in self._held:
                 self._press(name)
             elif much < 0.25:
+                self._release(name)
+        for axis, name in TRIGGERS.items():
+            much = self.stick(axis)
+            if much > PULLED and name not in self._down:
+                self._press(name)
+            elif much < LOOSE:
                 self._release(name)
         for name in self._down:
             self._down[name] += dt
@@ -150,6 +166,12 @@ class Inputs:
         """Whether the newest controller has crosses and circles instead of letters."""
         name = next(reversed(self.pads.values())).name.lower() if self.pads else ""
         return any(word in name for word in ("ps3", "ps4", "ps5", "playstation", "dualshock", "dualsense", "sony"))
+
+    @property
+    def home(self):
+        """What the button in the middle is called. Pi Home listens to it as well, and takes over if it is held."""
+        name = next(reversed(self.pads.values())).name.lower() if self.pads else ""
+        return "PS button" if self.playstation else "Steam button" if "steam" in name or "valve" in name else "Xbox button" if "xbox" in name else "Home button"
 
     def close(self):
         self.pads.clear()

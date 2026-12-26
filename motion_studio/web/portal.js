@@ -14,25 +14,28 @@ const NOTHING = {
   hidden: "No visual is hidden.",
 };
 const KEYS = [  // what, and how: controller, keyboard, mouse
-  ["Next visual", "A / Cross", "Space or →", "Wheel button"],
-  ["Previous visual", "B / Circle", "Backspace or ←", "Side button"],
+  ["Next visual", "RT or A / R2 or Cross", "Space or →", "Wheel button"],
+  ["Previous visual", "LT or B / L2 or Circle", "Backspace or ←", "Side button"],
+  ["Go to a number", "In the bar: Visual", "Type the number", "In the bar: Visual"],
   ["Blackout", "View / Create", ". or 0", ""],
   ["Splash", "X / Square", "B", "Click"],
   ["Favorite", "Y / Triangle", "F", ""],
   ["Sensitivity", "LB RB / L1 R1", "↑ ↓", ""],
   ["Push the picture", "Left stick", "W A S D", "Drag"],
   ["Turn and zoom", "Right stick", "Q E and + −", "Wheel"],
-  ["Swirl", "LT RT / L2 R2", "Z X", ""],
+  ["Swirl", "Press a stick", "Z X", ""],
   ["Bar with everything", "Menu / Options", "Enter", "Right click"],
   ["The same while live", "Hold Menu", "Hold Enter", "Hold right button"],
   ["Library", "In the bar", "L, then type", "In the bar"],
   ["Mapping", "In the bar", "M", "In the bar"],
+  ["Sound", "In the bar", "F3", "In the bar"],
   ["Tap the tempo", "In the bar", "T", "In the bar"],
   ["Move the beat", "", "[ and ]", ""],
-  ["All controls", "In the bar", "H", "In the bar"],
+  ["Help", "Xbox or PS button", "H or F1", "In the bar"],
+  ["Back to a default", "Press the right stick, in a menu", "Home, in a menu", ""],
 ];
+const TO_HOME = ["Home screen", "Hold the Xbox, PS or Steam button", "", ""];     // only if there is one
 const KINDS = { line: "Cable", camera: "Webcam", phone: "Bluetooth", computer: "Network" };
-const HOME = "Back to the home screen";
 const POLL = 330;         // milliseconds between two looks at the state while the show page is open. Otherwise every third.
 
 let csrf = "";
@@ -164,7 +167,7 @@ function picture(image, number) {
 function show() {
   const now = status.show || {};
   picture($("now-picture"), now.id);
-  text("now-name", now.name || "Loading visuals…");
+  text("now-name", now.name ? `#${now.id}  ${now.name}` : "Loading visuals…");
   for (const id of ["back", "next", "like", "hide"]) $(id).disabled = !now.id;
   $("like").setAttribute("aria-pressed", String(Boolean(now.liked)));
   $("blackout").setAttribute("aria-pressed", String(Boolean(status.blackout)));
@@ -180,7 +183,7 @@ function show() {
   all("[data-live]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.live === String(status.live))));
   $("problem").hidden = !status.problem;
   text("problem", status.problem || "");
-  $("home").hidden = !status.home;
+  if ($("home").hidden === Boolean(status.home)) { $("home").hidden = !status.home; showKeys(showKeys.device); }
 
   for (const box of all("[data-setting]")) {
     const value = status[box.dataset.setting];
@@ -188,6 +191,7 @@ function show() {
     if (box.type === "checkbox") box.checked = value;
     else if (box.type === "range") { box.value = value; showOutput(box); }
     else all("button", box).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === value)));
+    showDefault(box, value);
   }
 
   all(".visual[data-visual]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.visual) === now.id)));
@@ -204,9 +208,33 @@ function show() {
   notes = count;
 }
 
+const withUnit = (value, unit) => (unit === " s" && value >= 60 ? `${Math.floor(value / 60)} min${value % 60 ? ` ${value % 60} s` : ""}` : `${value}${unit}`);
 function showOutput(input) {
-  const value = Number(input.value);
-  input.parentElement.querySelector("output").textContent = input.dataset.unit === " s" && value >= 60 ? `${Math.floor(value / 60)} min${value % 60 ? ` ${value % 60} s` : ""}` : `${value}${input.dataset.unit}`;
+  input.parentElement.querySelector("output").textContent = withUnit(Number(input.value), input.dataset.unit);
+}
+
+/* Under a setting that has been changed, a button that brings back its default. A switch needs none. */
+function showDefault(box, value) {
+  const name = box.dataset.setting, first = status.defaults?.[name];
+  if (first === undefined || box.type === "checkbox") return;
+  if (!box.back) {
+    const says = box.type === "range" ? withUnit(first, box.dataset.unit) : all("button", box).find((b) => b.dataset.value === first).textContent;
+    box.back = Object.assign(document.createElement("button"), { type: "button", className: "default", textContent: `Back to default: ${says}`, onclick: () => { held.delete(name); change({ [name]: first }); } });
+    (box.closest("label") || box).after(box.back);
+  }
+  box.back.hidden = value === first;
+}
+
+/* A button that has to be tapped twice. */
+function twice(button, question, action) {
+  const label = button.textContent;
+  let until = 0;
+  button.onclick = () => {
+    if (Date.now() < until) { until = 0; button.textContent = label; action(); return; }
+    until = Date.now() + 4000;
+    button.textContent = question;
+    setTimeout(() => { if (Date.now() >= until) button.textContent = label; }, 4050);
+  };
 }
 
 /* A list of buttons that is only built again when something has come or gone. */
@@ -234,6 +262,9 @@ function showAudio({ now, wanted = "", inputs = [], bluetooth, visible, phones =
     text("stranger-name", `${stranger.name} can send its sound.`);
     $("stranger-use").onclick = () => audio({ action: "input", id: stranger.id });
   }
+
+  $("inputs-none").hidden = inputs.length > 0;
+  $("speaker-test").hidden = !speakers.length || speaker === "off";
 
   text("bluetooth-help", !bluetooth ? "No Bluetooth found on this Raspberry Pi."
     : visible ? `Open the Bluetooth settings of the phone and choose Motion Studio. ${visible} seconds left.`
@@ -286,8 +317,9 @@ function showFacts() {
 }
 
 function showKeys(device) {
+  showKeys.device = device;
   all("[data-device]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.device === device)));
-  rows("keys", KEYS.filter((line) => line[device]).map((line) => [line[0], line[device]]));
+  rows("keys", [...KEYS, ...(status.home ? [TO_HOME] : [])].filter((line) => line[device]).map((line) => [line[0], line[device]]));
 }
 
 /* ---------- the library ---------- */
@@ -306,14 +338,14 @@ async function loadVisuals(fresh) {
     button.append(
       Object.assign(document.createElement("img"), { alt: "", loading: "lazy", src: `/light/${visual.id}.jpg` }),
       Object.assign(document.createElement("span"), { textContent: visual.name }),
-      Object.assign(document.createElement("small"), { textContent: [visual.liked && "Favorite", visual.strobe && "Strobe"].filter(Boolean).join(", ") }),
+      Object.assign(document.createElement("small"), { textContent: [`#${visual.id}`, visual.liked && "Favorite", visual.strobe && "Strobe"].filter(Boolean).join("  ") }),
     );
     return button;
   }));
   list.shown += found.pictures.length;
   list.page += 1;
   const count = found.count.toLocaleString("en-US"), one = found.count === 1;
-  text("found", !found.count ? ($("search").value.trim() ? "No visual has this name." : NOTHING[list.pool])
+  text("found", !found.count ? ($("search").value.trim() ? "No visual has this name or number." : NOTHING[list.pool])
     : list.pool === "hidden" ? `${count} hidden. Tap one to bring it back.` : `${count} ${one ? "visual" : "visuals"}. Tap one to play it.`);
   $("more").hidden = list.shown >= found.count;
 }
@@ -363,6 +395,11 @@ $("search").oninput = () => {
   clearTimeout(list.timer);
   list.timer = setTimeout(() => loadVisuals(true), 250);
 };
+// A number and Enter play this visual at once.
+$("search").onkeydown = async (e) => {
+  const number = e.key === "Enter" && e.target.value.trim().match(/^#?\s*(\d{1,9})$/);
+  if (number && await lights({ action: "show", id: Number(number[1]) })) { toast(`Number ${number[1]} is coming up`); e.target.blur(); }
+};
 all("[data-pool]").forEach((b) => {
   b.onclick = () => {
     list.pool = b.dataset.pool;
@@ -370,21 +407,22 @@ all("[data-pool]").forEach((b) => {
     loadVisuals(true);
   };
 });
+$("scan").onclick = async () => { toast("Searching…"); await audio({ action: "scan" }); };
+$("speaker-test").onclick = () => audio({ action: "test" });
 $("collection-start").onclick = () => lights({ action: "download" });
-let leaving = 0;          // until when a second tap ends the show
-$("home").onclick = async () => {
-  if (Date.now() > leaving) {
-    leaving = Date.now() + 4000;
-    text("home", "Tap again to end the show");
-    setTimeout(() => text("home", HOME), 4000);
-    return;
-  }
+twice($("reset"), "Tap again to reset everything", async () => {
+  const { error } = await post("/api/reset");
+  held.clear();
+  toast(error || "All settings are back to their defaults");
+  await refresh();
+});
+twice($("home"), "Tap again to end the show", async () => {
   if ((await post("/api/home")).error) return;
   toast("The home screen opens. This page follows.");
   // The home screen has a page of its own at the same address.
   const follow = () => fetch("/api/me", { cache: "no-store" }).then((answer) => { if (answer.ok) throw answer; location.replace("/"); }).catch(() => setTimeout(follow, 1500));
   setTimeout(follow, 3000);
-};
+});
 $("sign-out").onclick = async () => { await post("/api/logout"); signedOut(); };
 $("sign-in").onsubmit = async (e) => {
   e.preventDefault();

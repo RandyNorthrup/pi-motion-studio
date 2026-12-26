@@ -13,7 +13,7 @@ import time
 
 from .bluetooth import Bluetooth
 from .link import Link
-from .sources import Computer, Music, Phone, Recorder, sound_inputs, speakers
+from .sources import Computer, Music, Phone, Recorder, play_test, sound_inputs, speakers
 
 log = logging.getLogger(__name__)
 
@@ -86,9 +86,20 @@ class Ears:
             self._asked.wait(LOOK)
             self._asked.clear()
 
-    def look(self):
-        """Search again without waiting."""
+    def look(self, *, again=False):
+        """Search without waiting. With ``again`` nothing counts as known: cards are listed anew, and what has failed gets another chance."""
+        if again:
+            self._cards, self._failed = None, {}
         self._asked.set()
+
+    def failed(self, number):
+        """Whether an input has not worked, and is left alone for a while."""
+        return self._failed.get(number, 0) > time.monotonic()
+
+    def test(self):
+        """Play two notes where the music of a phone comes out. Returns whether that worked."""
+        speaker = self._speaker()
+        return bool(speaker) and play_test(speaker)
 
     @property
     def problem(self):

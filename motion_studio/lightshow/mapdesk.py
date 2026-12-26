@@ -1,13 +1,13 @@
 """Works on the mapping at the projection itself, with a controller, a keyboard or a mouse.
 
 The zones get lines and handles, right on the walls where they belong. A strip
-at the lower edge has everything that can be set, on three pages. All of it goes
+at the lower edge has everything that can be set, on four pages. All of it goes
 away with one button, by itself after a while, and always when the show is live.
 """
 
-from collections import namedtuple
 from dataclasses import replace
 import math
+import random
 from time import monotonic
 
 import numpy as np
@@ -15,38 +15,65 @@ import pygame
 
 from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, KEY, PANEL, SOFT, WHITE
-from . import finder, shapes
-from .mapping import BLENDS, FAR, FITS, MOST_LAYERS, MOST_ZONES, SHAPES, Content, Layer, Mistake, Zone, fresh_id
+from . import finder, forms, paths, shapes
+from .helpsheet import Button
+from .mapping import BLENDS, FAR, FITS, MOST_LAYERS, MOST_ZONES, Content, Layer, Mistake, Zone, at_first, dressed, fresh_id, reformed, sent, with_form
 
 KEYS = {
     **{f"{device}{way}": way for device in ("", "pad ") for way in ("up", "down", "left", "right")},
     "pad a": "ok", "return": "ok", "space": "ok", "pad b": "close", "escape": "close", "m": "close", "mouse right": "close",
     "pad l1": "page back", "page up": "page back", "pad r1": "page on", "page down": "page on", "tab": "page on",
+    "pad l2": "visual back", "pad r2": "visual next", ",": "visual back", "/": "visual next",
     "pad x": "corner", "c": "corner", "pad y": "zone", "v": "zone", "backspace": "undo", "z": "undo", "y": "redo", "n": "new", "delete": "delete",
     "pad view": "blackout", ".": "blackout", "0": "blackout", "f1": "help", "h": "help", "mouse": "touch", "pad menu": "close",
+    "pad home": "help", "pad r3": "default", "home": "default",
 }
+ZONES, MOVEMENT, LAYERS, MAPPING, FOUND = range(5)      # the pages. The last one is only there while somebody chooses from shapes that were found
 PATIENCE = 120.0        # seconds until the editor closes by itself
 SPEED, SPIN, GROW = 340.0, 60.0, 0.9    # points, degrees and the power of e for each second that a stick is held
 SLOW, SOON = 0.18, 0.5  # how fast keys begin, and the seconds until they are at full speed
 GESTURE = 0.8           # seconds of rest that end what one undo takes back
-STRIP, ROW = 154, 86    # the height of the strip, and where the middle of its buttons is
+STRIP, ROW = 182, 116    # the height of the strip, and where the middle of its buttons is
 REACH = 30              # points around a corner that belong to it
 STEP = 0.05
 SHAPE_NAMES = {"rectangle": "Rectangle", "ellipse": "Ellipse", "polygon": "Polygon"}
+PLAIN = tuple(SHAPE_NAMES)
+CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 FIT_NAMES = {"window": "Window", "cover": "Fill", "contain": "Whole", "stretch": "Stretch"}
+FITS_ABOUT = {
+    "window": "Window: the zone is a hole through which the big picture of the whole wall can be seen.", "cover": "Fill: the whole zone is full of its own picture. Some of its edge is cut off.",
+    "contain": "Whole: all of the picture fits into the zone. There may be dark edges.", "stretch": "Stretch: the picture is pulled into the shape of the zone.",
+}
+BLENDS_ABOUT = {
+    "normal": "Normal: this layer lies over the ones below and covers them.", "add": "Add: the light of this layer comes on top of the ones below.",
+    "screen": "Screen: like Add, but bright places do not become too bright.", "multiply": "Multiply: only what is bright here lets the layers below through.",
+}
+WAYS_ABOUT = {
+    "loop": "Loop: from the last point it goes on to the first, round and round.", "back": "Back, forth: at the last point it turns around.",
+    "again": "One way: at the last point it jumps to the first and begins again.",
+}
+FACINGS_ABOUT = {"still": "Upright: the shape never turns.", "along": "Along path: the shape turns with the path, like a car on a road.", "spin": "Spins: the shape turns around once for each time around the path."}
+WAY_NAMES = {"loop": "Loop", "back": "Back, forth", "again": "One way"}
+FACING_NAMES = {"still": "Upright", "along": "Along path", "spin": "Spins"}
+LAPS = {"seconds": (0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600), "bars": (0.25, 0.5, 1, 2, 4, 8, 16, 32, 64)}
 COLORS = ((98, 176, 240), (240, 127, 168), (142, 219, 138), (199, 162, 255), (245, 208, 96), (85, 211, 200), (255, 148, 102), (170, 185, 255),
           (217, 224, 122), (247, 154, 224), (159, 211, 232), (216, 180, 140))   # of layers, the same as on the page
 
-Button = namedtuple("Button", "caption value press change", defaults=(None,))
 
-
-def outline(zone):
-    """The border of a zone in points of the display."""
+def outlines(zone):
+    """The closed lines around what is lit in a zone, in points of the display."""
     points = shapes.pixels(zone.points)
+    if zone.shape in ("figure", "text"):
+        return forms.placed(zone)
     if zone.shape != "ellipse":
-        return points
+        return [points]
     turn = np.linspace(0, 2 * math.pi, 48, endpoint=False)
-    return shapes.through(shapes.perspective(points), np.stack((0.5 + np.cos(turn) / 2, 0.5 + np.sin(turn) / 2), 1))
+    return [shapes.through(shapes.perspective(points), np.stack((0.5 + np.cos(turn) / 2, 0.5 + np.sin(turn) / 2), 1))]
+
+
+def hit(zone, x, y):
+    """Whether somebody means this zone. Letters and ready shapes can be taken anywhere between their corners, because they have holes and thin parts."""
+    return inside(shapes.pixels(zone.points) if zone.shape in ("figure", "text") else outlines(zone)[0], x, y)
 
 
 def inside(points, x, y):
@@ -76,46 +103,87 @@ class MapDesk:
         self.desk, self.studio, self.gfx = desk, desk.studio, desk.gfx
         self.page, self.focus = 0, 0
         self.number, self.corner, self.layer = "", None, ""     # what is chosen: a zone, one of its corners, a layer
+        self.stop, self._ready = None, -1                       # a point of the path, and which of the ready paths was the last
         self.top = H - STRIP        # the upper edge of the strip. It gets out of the way.
         self.held = False                                       # whether the mouse drags something
         self.offers, self.taken, self.offer, self._found = [], set(), 0, None
         self._gesture, self._moved, self._keys, self._sure = 0, 0.0, 0.0, 0.0
+        self._tried = {}            # the visuals that somebody has gone through on a layer, by its number
         plans = self.studio.plans
-        undo = Button("Step", lambda: "Undo", lambda: plans.undo())
-        done = Button("Editor", lambda: "Done", self.desk.close_menu)
+        undo = Button("Last change", lambda: "Undo", lambda: plans.undo(), None, "Takes back what was changed last. Press it again to go further back.")
+        done = Button("Editor", lambda: "Done", self.desk.close_menu, None, "Closes the editor. Everything stays as it is, and is there again after a restart.")
+        zone = Button("Zone", lambda: self.zone.name if self.zone else "None", lambda: self._other_zone(1), self._other_zone,
+                      "A zone is one shape in the room that shows a picture. This one is chosen.",
+                      lambda: self._first("fit", "turn", "flip", "soft", "opacity", "outside", "on") or "its picture, edge and area")
         self.pages = (("Zones", (
-            Button("Zone", lambda: self.zone.name if self.zone else "None", lambda: self._other_zone(1), self._other_zone),
-            Button("Corner", self._corner_name, lambda: self._other_corner(1), self._other_corner),
-            Button("Shape", lambda: SHAPE_NAMES[self.zone.shape] if self.zone else "", lambda: self._reshape(1), self._reshape),
-            Button("Shows", self._shown_names, lambda: self._other_layers(1), self._other_layers),
-            Button("Picture", lambda: FIT_NAMES[self.zone.fit] if self.zone else "", lambda: self._cycle("fit", FITS, 1), lambda by: self._cycle("fit", FITS, by)),
-            Button("Turn", lambda: f"{self.zone.turn * 90} deg" if self.zone else "", lambda: self._cycle("turn", range(4), 1), lambda by: self._cycle("turn", range(4), by)),
-            Button("Soft edge", lambda: self._percent(self.zone, "soft"), lambda: self._slide(self.zone, "soft", 4), lambda by: self._slide(self.zone, "soft", by)),
-            Button("Opacity", lambda: self._percent(self.zone, "opacity"), lambda: self._slide(self.zone, "opacity", -4), lambda by: self._slide(self.zone, "opacity", by)),
-            Button("Area", lambda: "" if not self.zone else "Outside" if self.zone.outside else "Inside", self._turn_out),
-            Button("New zone", lambda: "Add", self.new),
-            Button("This zone", lambda: "Sure?" if self._sure > monotonic() else "Delete", self.delete), undo, done)),
+            zone,
+            Button("Corner", self._corner_name, lambda: self._other_corner(1), self._other_corner, "What the left stick moves: one corner, or all of the zone. A click on a corner chooses it too.", self._straighten),
+            Button("Shape", self._shape_name, self._pick_shape, self._reshape, "What the zone looks like. Press for all shapes, letters and numbers. Up and down: the next one."),
+            Button("Visual", lambda: "Choose" if self.zone else "", self._dress, lambda by: self._turn_visual("next" if by > 0 else "back"),
+                   "Gives this zone a visual of its own. Press to choose one. Up and down: another one."),
+            Button("Shows", self._shown_names, lambda: self._other_layers(1), self._other_layers,
+                   "Which layers can be seen in this zone. A layer is a picture, and zones with the same layer share it.", self._first_layer),
+            Button("Picture", lambda: FIT_NAMES[self.zone.fit] if self.zone else "", lambda: self._cycle("fit", FITS, 1), lambda by: self._cycle("fit", FITS, by),
+                   lambda: FITS_ABOUT[self.zone.fit] if self.zone else "", lambda: self._first("fit")),
+            Button("Turn", lambda: f"{self.zone.turn * 90} deg" if self.zone else "", lambda: self._cycle("turn", range(4), 1), lambda by: self._cycle("turn", range(4), by),
+                   "Turns the picture in the zone, and not the zone itself. The right stick turns the zone.", lambda: self._first("turn")),
+            Button("Soft edge", lambda: self._percent(self.zone, "soft"), lambda: self._slide(self.zone, "soft", 4), lambda by: self._slide(self.zone, "soft", by),
+                   "How far the light fades out toward the edge. 0 % is a sharp edge.", lambda: self._first("soft")),
+            Button("Opacity", lambda: self._percent(self.zone, "opacity"), lambda: self._slide(self.zone, "opacity", -4), lambda by: self._slide(self.zone, "opacity", by),
+                   "How bright the zone is. 0 % cannot be seen.", lambda: self._first("opacity")),
+            Button("Area", lambda: "" if not self.zone else "Outside" if self.zone.outside else "Inside", self._turn_out, None,
+                   "Inside: the light is in the shape. Outside: it is everywhere but there, to leave out a window for example.", lambda: self._first("outside")),
+            Button("New shape", lambda: "Add", self.add, None, "Adds a ready shape, a letter, a number or a word."),
+            Button("This zone", lambda: "Sure?" if self._sure > monotonic() else "Delete", self.delete, None, "Removes this zone. Press it twice."), undo, done)),
+            ("Movement", (
+                zone,
+                Button("Path", lambda: f"{len(self.path)} points" if self.path else "None", lambda: self._other_path(1), self._other_path,
+                       "The way that this zone travels. Up and down: a line, a circle, a square, an eight, a wave, or none.", lambda: self._stay()),
+                Button("Point", lambda: "" if not self.path else "All" if self.stop is None else f"{self.stop + 1} of {len(self.path)}", lambda: self._other_stop(1), self._other_stop,
+                       "What the left stick moves: one point of the path, or all of it with the zone."),
+                Button("New point", lambda: "Add" if self.path else "", self.add_stop, None, "Adds a point after the chosen one. Drag it, or move it with the left stick."),
+                Button("This point", lambda: "Remove" if self.path and self.stop is not None else "", self._remove_stop, None, "Takes the chosen point out of the path."),
+                Button("At the end", lambda: WAY_NAMES[self.zone.way] if self.path else "", lambda: self._path_cycle("way", paths.WAYS, 1), lambda by: self._path_cycle("way", paths.WAYS, by),
+                       lambda: WAYS_ABOUT[self.zone.way] if self.zone else "", lambda: self._first("way")),
+                Button("Once around", self._lap_name, self._other_unit, self._other_lap,
+                       "How long the whole path takes. Up is quicker. Press to change between seconds and bars of the music.", lambda: self._first("lap", "lap_unit")),
+                Button("Lines", lambda: "" if not self.path else "Curves" if self.zone.curved else "Straight", lambda: self._path_cycle("curved", (True, False), 1), None,
+                       "Whether the path is round at its points, or has corners.", lambda: self._first("curved")),
+                Button("Facing", lambda: FACING_NAMES[self.zone.facing] if self.path else "", lambda: self._path_cycle("facing", paths.FACINGS, 1), lambda by: self._path_cycle("facing", paths.FACINGS, by),
+                       lambda: FACINGS_ABOUT[self.zone.facing] if self.zone else "", lambda: self._first("facing")),
+                Button("Begins at", lambda: self._percent(self.zone, "lead") if self.path else "", lambda: self._lead(1), self._lead,
+                       "Where on the path it begins. With different numbers, zones on the same path follow one another.", lambda: self._first("lead")),
+                Button("State", lambda: "" if not self.path else "Moves" if self.zone.moves else "Rests", lambda: self._path_cycle("moves", (True, False), 1), None,
+                       "Rests: the zone waits at the first point, and the path stays for later.", lambda: self._first("moves")), undo, done)),
             ("Layers", (
-                Button("Layer", lambda: self.level.name if self.level else "None", lambda: self._other_layer(1), self._other_layer),
-                Button("State", lambda: "" if not self.level else "On" if self.level.on else "Off", self._switch_layer),
-                Button("Opacity", lambda: self._percent(self.level, "opacity"), lambda: self._slide(self.level, "opacity", -4), lambda by: self._slide(self.level, "opacity", by)),
-                Button("Mix", lambda: self.level.blend.capitalize() if self.level else "", lambda: self._blend(1), self._blend),
-                Button("Plays", self._content_name, lambda: self._content(1), self._content),
-                Button("One visual", lambda: "Choose", self._choose_visual),
-                Button("Visual", lambda: "Back", lambda: self._wish("back")),
-                Button("Visual", lambda: "Next", lambda: self._wish("next")),
-                Button("New layer", lambda: "Add", self._new_layer),
-                Button("This layer", lambda: "Sure?" if self._sure > monotonic() else "Delete", self.delete), undo, done)),
+                Button("Layer", lambda: self.level.name if self.level else "None", lambda: self._other_layer(1), self._other_layer,
+                       "A layer is a picture for one zone or many. Later layers lie over earlier ones.", lambda: self._first_of_layer("on", "opacity", "blend", "content") or "all of it"),
+                Button("State", lambda: "" if not self.level else "On" if self.level.on else "Off", self._switch_layer, None, "Shows or hides this layer in all of its zones.", lambda: self._first_of_layer("on")),
+                Button("Opacity", lambda: self._percent(self.level, "opacity"), lambda: self._slide(self.level, "opacity", -4), lambda by: self._slide(self.level, "opacity", by),
+                       "How much of this layer can be seen.", lambda: self._first_of_layer("opacity")),
+                Button("Mix", lambda: self.level.blend.capitalize() if self.level else "", lambda: self._blend(1), self._blend,
+                       lambda: BLENDS_ABOUT[self.level.blend] if self.level else "", lambda: self._first_of_layer("blend")),
+                Button("Plays", self._content_name, lambda: self._content(1), self._content,
+                       "Show: what the whole show plays. Or one of your setlists, white light, or a mask that makes dark.", lambda: self._first_of_layer("content")),
+                Button("One visual", lambda: "Choose", self._choose_visual, None, "Gives this layer one visual that stays."),
+                Button("Visual", lambda: "Back", lambda: self._wish("back"), None, "The visual before, on this layer only."),
+                Button("Visual", lambda: "Next", lambda: self._wish("next"), None, "The next visual, on this layer only."),
+                Button("New layer", lambda: "Add", self._new_layer, None, "One more picture, over the others. The chosen zone shows it at once."),
+                Button("This layer", lambda: "Sure?" if self._sure > monotonic() else "Delete", self.delete, None, "Removes this layer from all zones. Press it twice."), undo, done)),
             ("Mapping", (
-                Button("Projection", lambda: "Zones" if plans.on else "Whole", lambda: plans.switch(not plans.on)),
-                Button("Saved", lambda: plans.name or "None", lambda: self._load(1), self._load),
-                Button("Save", self._save_name, self._save),
-                Button("With a camera", lambda: "Find shapes", self._find),
-                undo, Button("Step", lambda: "Redo", lambda: plans.undo(False)), done)),
+                Button("The show fills", lambda: "The zones" if plans.on else "Everything", lambda: plans.switch(not plans.on), None,
+                       "The zones: light only where your shapes are. Everything: the show as one big picture. The zones stay for later."),
+                Button("Saved", lambda: plans.name or "None", lambda: self._load(1), self._load, "Loads a mapping that you have saved, for example of another room. Up and down: the next one."),
+                Button("Save as", self._save_name, self._save, None, "Keeps this mapping under a name. The page on a phone can give it another one."),
+                Button("With a camera", lambda: "Find shapes", self._find, None, "A webcam looks at the room and finds windows, frames and furniture for you."),
+                Button("Everything", lambda: "Sure?" if self._sure > monotonic() else "Start over", self._start_over, None,
+                       "Back to one zone and one layer. Saved mappings stay, and Undo brings this one back. Press it twice."),
+                undo, Button("Last undo", lambda: "Redo", lambda: plans.undo(False), None, "Brings back what Undo has taken away."), done)),
             ("Shapes found", (
-                Button("Shape", lambda: f"{self.offer + 1} of {len(self.offers)}", lambda: self._other_offer(1), self._other_offer),
-                Button("Use it", lambda: "Yes" if self.offer in self.taken else "No", lambda: self.taken.symmetric_difference_update({self.offer})),
-                Button("Add", lambda: "1 zone" if len(self.taken) == 1 else f"{len(self.taken)} zones", self._take), Button("All", lambda: "Discard", self._discard))))
+                Button("Shape", lambda: f"{self.offer + 1} of {len(self.offers)}", lambda: self._other_offer(1), self._other_offer, "One of the shapes that the camera has seen."),
+                Button("Use it", lambda: "Yes" if self.offer in self.taken else "No", lambda: self.taken.symmetric_difference_update({self.offer}), None, "Whether this shape becomes a zone."),
+                Button("Add", lambda: "1 zone" if len(self.taken) == 1 else f"{len(self.taken)} zones", self._take, None, "Makes zones of the shapes that you want."),
+                Button("All", lambda: "Discard", self._discard, None, "Forgets what the camera has seen."))))
 
     # -- what is chosen ------------------------------------------------------------------------------
     @property
@@ -126,6 +194,15 @@ class MapDesk:
     def zone(self):
         zones = self.mapping.zones
         return self.mapping.zone(self.number) or (zones[0] if zones else None)
+
+    @property
+    def path(self):
+        return self.zone.path if self.zone else ()
+
+    @property
+    def resting(self):
+        """The zone that is being adjusted. It waits at the start of its path, so that its corners can be brought into place."""
+        return self.zone.id if self.page == ZONES and self.zone else ""
 
     @property
     def level(self):
@@ -146,6 +223,10 @@ class MapDesk:
     @staticmethod
     def _percent(thing, name):
         return f"{getattr(thing, name) * 100:.0f} %" if thing else ""
+
+    def _shape_name(self):
+        zone = self.zone
+        return "" if zone is None else zone.text if zone.shape == "text" else SHAPE_NAMES.get(zone.shape) or forms.FIGURES[zone.figure]
 
     def _corner_name(self):
         zone = self.zone
@@ -209,7 +290,7 @@ class MapDesk:
     def _other_zone(self, by):
         zones = self.mapping.zones
         if zones:
-            self.number, self.corner = zones[(zones.index(self.zone) + by) % len(zones)].id, None
+            self.number, self.corner, self.stop, self._ready = zones[(zones.index(self.zone) + by) % len(zones)].id, None, None, -1
 
     def _other_corner(self, by):
         if self.zone:
@@ -218,15 +299,243 @@ class MapDesk:
             self.corner = None if at % count == 0 else at % count - 1
 
     def _reshape(self, by):
+        """The next plain shape, ready shape or letter, whatever this is now."""
         zone = self.zone
         if zone is None:
             return
-        shape, points = SHAPES[(SHAPES.index(zone.shape) + by) % len(SHAPES)], zone.points
-        if shape != "polygon" and (len(points) != 4 or not shapes.convex(points)):
-            (left, top), (right, bottom) = np.min(points, 0).tolist(), np.max(points, 0).tolist()
-            points = shapes.rectangle(left, top, right, bottom)
+        if zone.shape == "figure":
+            keys = tuple(forms.FIGURES)
+            self._form({"shape": "figure", "figure": keys[(keys.index(zone.figure) + by) % len(keys)]})
+        elif zone.shape == "text":
+            at = CHARACTERS.find(zone.text.upper())
+            if at >= 0:     # words are typed
+                self._form({"shape": "text", "text": CHARACTERS[(at + by) % len(CHARACTERS)]})
+        else:
+            self._form({"shape": PLAIN[(PLAIN.index(zone.shape) + by) % len(PLAIN)]})
+
+    def _form(self, facts):
+        """Give the chosen zone another shape, at the place where it is."""
+        if self.zone:
+            self.corner = None
+            self._try(lambda: reformed(self.mapping, self.zone.id, facts))
+
+    def _try(self, make):
+        """Go on with the mapping that ``make`` returns, or tell why it cannot be made."""
+        try:
+            return self._put(make())
+        except Mistake as error:
+            said = str(error)
+            self.studio.set_toast(said[:1].upper() + said[1:], "bad", 4.0)
+            return False
+
+    def _pick_shape(self):
+        if self.zone:
+            self._wall("Another shape for this zone", self._form)
+        else:
+            self.add()
+
+    def _wall(self, title, done):
+        self.desk.open = "shapes"
+        self.desk.shapes.begin(title, done, page=1 if self.zone and self.zone.shape == "text" else 0)
+
+    def add(self):
+        """One more zone, with a shape, a letter or a word from the wall."""
+        def chosen(facts):
+            known = {zone.id for zone in self.mapping.zones}
+            if self._try(lambda: with_form(self.mapping, facts, self.zone.id if self.zone else None)[0]):
+                self.number, self.corner, self.page = next((zone.id for zone in reversed(self.mapping.zones) if zone.id not in known), self.mapping.zones[-1].id), None, 0
+        self._wall("Add a shape, a letter or a number", chosen)
+
+    # -- as it was at first ----------------------------------------------------------------------------------
+    def _first(self, *names):
+        """Put settings of the zone back to their defaults."""
+        if self.zone:
+            self._set_zone(**at_first(self.zone, *names))
+
+    def _first_of_layer(self, *names):
+        if self.level:
+            self._set_layer(**at_first(self.level, *names))
+
+    def _first_layer(self):
+        self._set_zone(layers=tuple(layer.id for layer in self.mapping.layers[:1]))
+
+    def _straighten(self):
+        """Corners that have been pulled or turned become an upright rectangle again, of about the same size and around the same middle."""
+        zone = self.zone
+        if zone is None or zone.shape == "polygon":
+            return False
+        places = shapes.pixels(zone.points)
+        sides = np.hypot(*(np.roll(places, -1, 0) - places).T)
+        half = np.array(((sides[0] + sides[2]) / 4, (sides[1] + sides[3]) / 4))
+        (left, top), (right, bottom) = (np.array((places.mean(0) - half, places.mean(0) + half)) / shapes.STAGE).round(5).tolist()
         self.corner = None
-        self._set_zone(shape=shape, points=points, frame=None)
+        self._set_zone(points=shapes.rectangle(left, top, right, bottom), frame=None)
+        return "straight again"
+
+    def _stay(self):
+        """No path."""
+        self.stop, self._ready = None, -1
+        self._try(lambda: sent(self.mapping, self.zone.id, "")) if self.zone else None
+
+    def _start_over(self):
+        """The whole mapping as in the beginning. It has to be asked for twice."""
+        if self._sure < monotonic():
+            self._sure = monotonic() + 3
+            return
+        self._sure, self.corner, self.stop = 0.0, None, None
+        self.studio.plans.start_over()
+        self.studio.set_toast("The mapping starts over. Undo brings the old one back.", "good", 5.0)
+
+    # -- movement ------------------------------------------------------------------------------------------
+    def _other_path(self, by):
+        """No path, or one of the ready ones."""
+        if self.zone is None:
+            return
+        kinds = tuple(paths.READY)
+        self._ready = (self._ready + 1 + by) % (len(kinds) + 1) - 1
+        kind = kinds[self._ready] if self._ready >= 0 else ""
+        self.stop = None
+        if self._try(lambda: sent(self.mapping, self.zone.id, kind)):
+            self.studio.set_toast(f"Path: {paths.READY[kind]}" if kind else "No path")
+
+    def _other_stop(self, by):
+        if self.path:
+            count = len(self.path) + 1      # one more for all of them together
+            at = (0 if self.stop is None else self.stop + 1) + by
+            self.stop = None if at % count == 0 else at % count - 1
+
+    def _path_cycle(self, name, values, by):
+        if self.path:
+            self._cycle(name, values, by)
+
+    def _lead(self, by):
+        if self.path:
+            self._set_zone(self._stroke(), lead=round((self.zone.lead + by * STEP) % 1, 3))
+
+    def _lap_name(self):
+        if not self.path:
+            return ""
+        lap = self.zone.lap
+        return f"{lap:g} s" if self.zone.lap_unit == "seconds" else f"{lap:g} bars" if lap > 1 else f"{lap:g} bar"
+
+    def _other_lap(self, by):
+        """A higher number is slower, so up makes it quicker."""
+        if self.path:
+            values = LAPS[self.zone.lap_unit]
+            at = min(range(len(values)), key=lambda place: abs(values[place] - self.zone.lap))
+            self._set_zone(self._stroke(), lap=float(values[min(len(values) - 1, max(0, at - by))]))
+
+    def _other_unit(self):
+        """Seconds, or bars of the music. It stays about as quick as it is."""
+        if self.path:
+            bar = 240 / (self.studio.clock and self.studio.clock.tempo or 120)
+            bars = self.zone.lap_unit == "seconds"
+            long = self.zone.lap / bar if bars else self.zone.lap * bar
+            unit = "bars" if bars else "seconds"
+            self._set_zone(lap_unit=unit, lap=float(min(LAPS[unit], key=lambda value: abs(value - long))))
+
+    def add_stop(self, place=None):
+        """One more point, at a place of the display, or between the chosen one and the next."""
+        path = self.path
+        if not path:
+            self._other_path(1)
+            return
+        if len(path) >= paths.MOST_STOPS:
+            self.studio.set_toast(f"There is room for {paths.MOST_STOPS} points", "bad")
+            return
+        at = len(path) if self.stop is None or place is not None else self.stop + 1
+        if place is not None:
+            fresh = tuple(value / size for value, size in zip(place, (W, H), strict=True))
+        else:
+            before, after = path[at - 1], path[at % len(path)] if at < len(path) or self.zone.way == "loop" else None
+            if after is None:       # it goes on from the end
+                after = tuple(min(0.95, max(0.05, end + (end - last))) for end, last in zip(before, path[at - 2], strict=True))
+            fresh = tuple((a + b) / 2 for a, b in zip(before, after, strict=True))
+        self._set_zone(path=(*path[:at], tuple(round(value, 5) for value in fresh), *path[at:]))
+        self.stop = at
+
+    def _remove_stop(self):
+        path = self.path
+        if self.stop is None or not path:
+            return
+        if len(path) < 3:
+            self.studio.set_toast("A path needs two points", "bad")
+            return
+        rest, zone = tuple(point for place, point in enumerate(path) if place != self.stop), self.zone
+        by = np.subtract(rest[0], path[0])      # the zone stands where its path begins
+
+        def moved(points):
+            return tuple(map(tuple, (np.asarray(points) + by).tolist()))
+        self._set_zone(path=rest, points=moved(zone.points), frame=moved(zone.frame) if zone.frame else None)
+        self.stop = None
+
+    def _bend(self, x, y, turn=0.0, grow=0.0):
+        """Move the chosen point of the path, or the zone with all of it. Turn and scale the path around its start."""
+        zone = self.zone
+        if zone is None or not (x or y or turn or grow):
+            return
+        if self.stop is None and not (turn or grow) or not zone.path:
+            self.corner = None
+            self._move(x, y, turn, grow)
+            return
+        stop = self.stop if self.stop is not None and self.stop < len(zone.path) else None
+        places = shapes.pixels(zone.path)
+        if turn or grow:
+            places = (places - places[0]) @ self._turned(turn, grow) + places[0]
+        changes = {}
+        if stop is not None and stop > 0:
+            places[stop] += (x, y)
+        elif x or y:        # its first point takes the zone along
+            places[slice(None) if stop is None else 0] += (x, y)
+            changes = {name: tuple(map(tuple, ((shapes.pixels(points) + (x, y)) / shapes.STAGE).tolist())) for name, points in (("points", zone.points), ("frame", zone.frame)) if points}
+        places = places / shapes.STAGE
+        every = np.concatenate((places, *(changes.values())))
+        if every.min() >= -FAR and every.max() <= 1 + FAR:
+            self._set_zone(self._stroke(), path=tuple(map(tuple, places.tolist())), **changes)
+
+    @staticmethod
+    def _turned(turn, grow):
+        """The matrix that turns rows of places by degrees and makes them larger."""
+        size = math.exp(grow)
+        cos, sin = math.cos(math.radians(turn)) * size, math.sin(math.radians(turn)) * size
+        return np.array(((cos, sin), (-sin, cos)))
+
+    # -- visuals of a zone ------------------------------------------------------------------------------
+    def _dress(self):
+        """Choose a visual for this zone alone."""
+        zone = self.zone
+        if zone:
+            self.desk.choose(lambda entry: self._try(lambda: dressed(self.mapping, zone.id, Content("visual", entry["key"], entry["name"][:120]))))
+
+    def _turn_visual(self, what):
+        """The next or the last visual for the chosen zone, or for the layer on the page of the layers."""
+        shown = [layer for layer in self.mapping.layers if self.page == LAYERS or self.zone and layer.id in self.zone.layers]
+        layer = self.level if self.page == LAYERS else shown[-1] if shown else None
+        if layer is None:
+            return
+        if layer.content.kind in ("show", "setlist"):
+            self.studio.layer_wishes.append((layer.id, what))
+            return
+        tried, lights, desk = self._tried.setdefault(layer.id, []), self.desk.lights, self.desk
+        now = layer.content
+        if what == "back":
+            if tried:
+                self._set_layer_of(layer.id, tried.pop())
+            return
+
+        def look():
+            numbers = lights.list or lights.library.ids(self.studio.show_pool, self.studio.show_calm)
+            return lights.library.search(f"#{random.choice(numbers)}", "all", 0, 1)[0] if numbers else []
+
+        def show(entries):
+            if entries and self.mapping.layer(layer.id):
+                del tried[:-100]
+                tried.append(now)
+                self._set_layer_of(layer.id, Content("visual", entries[0]["key"], entries[0]["name"][:120]))
+        desk.later(look, show)
+
+    def _set_layer_of(self, number, content):
+        self._put(self.mapping.with_layer(number, content=content), f"visuals of {number}")
 
     def _other_layers(self, by):
         """Nothing, each layer on its own, or all of them."""
@@ -287,21 +596,21 @@ class MapDesk:
         if len(zones) >= MOST_ZONES:
             self.studio.set_toast(f"There is room for {MOST_ZONES} zones", "bad")
             return
-        number, shape = fresh_id("z", {zone.id for zone in zones}), self.zone.shape if self.zone else "rectangle"
+        number, shape = fresh_id("z", {zone.id for zone in zones}), self.zone.shape if self.zone and self.zone.shape in PLAIN else "rectangle"
         shown = self.zone.layers if self.zone else tuple(layer.id for layer in self.mapping.layers[:1])
         self._put(replace(self.mapping, zones=(*zones, Zone(number, f"Zone {number[1:]}", shape, shapes.rectangle(0.35, 0.3, 0.65, 0.6), layers=shown))))
         self.number, self.corner, self.page = number, None, 0
 
     def delete(self):
         """Delete the zone or the layer of this page. It has to be asked for twice."""
-        thing = self.level if self.page == 1 else self.zone
-        if thing is None or self.page > 1:
+        thing = self.level if self.page == LAYERS else self.zone
+        if thing is None or self.page in (MAPPING, FOUND):
             return
         if self._sure < monotonic():
             self._sure = monotonic() + 3
             return
         self._sure, self.corner = 0.0, None
-        if self.page == 0:
+        if self.page == ZONES:
             self._put(replace(self.mapping, zones=tuple(zone for zone in self.mapping.zones if zone.id != thing.id)))
         else:
             self._put(replace(self.mapping, layers=tuple(layer for layer in self.mapping.layers if layer.id != thing.id),
@@ -345,7 +654,7 @@ class MapDesk:
         before, self._found = self._found, None
         if looking.revision != before and looking.proposals:
             self.offers = [Zone.read({"id": "offer", **proposal}) for proposal in looking.proposals]
-            self.taken, self.offer, self.page, self.focus = set(range(len(self.offers))), 0, 3, 0
+            self.taken, self.offer, self.page, self.focus = set(range(len(self.offers))), 0, FOUND, 0
         else:
             self.studio.set_toast(looking.problem or "No shapes found", "bad", 6.0)
 
@@ -378,9 +687,8 @@ class MapDesk:
         def moved(points):
             places = shapes.pixels(points)
             if turn or grow:
-                middle, size = shapes.pixels(zone.points).mean(0), math.exp(grow)
-                cos, sin = math.cos(math.radians(turn)) * size, math.sin(math.radians(turn)) * size
-                places = (places - middle) @ np.array(((cos, sin), (-sin, cos))) + middle
+                middle = shapes.pixels(zone.points).mean(0)
+                places = (places - middle) @ self._turned(turn, grow) + middle
             return places
 
         points = moved(zone.points)
@@ -389,16 +697,18 @@ class MapDesk:
         good = shapes.convex(points) if zone.shape != "polygon" else not shapes.crossing(points) and abs(shapes.area(points)) > 1e-4
         if not good or points.min() < -FAR or points.max() > 1 + FAR:
             return
-        frame = zone.frame
+        frame, path = zone.frame, zone.path
         if frame and corner is None:
             frame = tuple(map(tuple, ((moved(frame) + (x, y)) / shapes.STAGE).tolist()))
-        self._set_zone(self._stroke(), points=tuple(map(tuple, points.tolist())), frame=frame)
+        if path and corner is None and (x or y):
+            path = tuple(map(tuple, np.clip(np.asarray(path) + np.array((x, y)) / shapes.STAGE, -FAR, 1 + FAR).tolist()))
+        self._set_zone(self._stroke(), points=tuple(map(tuple, points.tolist())), frame=frame, path=path)
 
     def steer(self, dt, drags):
         """Sticks, keys and the mouse move the zone."""
         self._look()
         inputs = self.desk.inputs
-        if self.page == 3:
+        if self.page == FOUND:
             return
         x, y = inputs.held("a", "d"), inputs.held("w", "s")
         turn, grow = inputs.held("q", "e"), inputs.held("-", "+")
@@ -409,7 +719,7 @@ class MapDesk:
         x, y = x + inputs.stick(pygame.CONTROLLER_AXIS_LEFTX), y + inputs.stick(pygame.CONTROLLER_AXIS_LEFTY)
         turn, grow = turn + inputs.stick(pygame.CONTROLLER_AXIS_RIGHTX), grow - inputs.stick(pygame.CONTROLLER_AXIS_RIGHTY)
         dragged = np.sum([drag[2:] for drag in drags], 0) if drags and self.held else (0.0, 0.0)
-        self._move(x * SPEED * dt + float(dragged[0]), y * SPEED * dt + float(dragged[1]), turn * SPIN * dt, grow * GROW * dt)
+        (self._bend if self.page == MOVEMENT else self._move)(x * SPEED * dt + float(dragged[0]), y * SPEED * dt + float(dragged[1]), turn * SPIN * dt, grow * GROW * dt)
 
     # -- pressing ------------------------------------------------------------------------------------------------
     def press(self, what):
@@ -421,18 +731,23 @@ class MapDesk:
         elif what in ("up", "down"):
             if button.change:
                 button.change(1 if what == "up" else -1)
-        elif self.page == 3:
+        elif what == "default":
+            self.desk.to_default(button)
+        elif self.page == FOUND:
             return
         elif what in ("page on", "page back"):
-            self.page, self.focus = (self.page + (1 if what == "page on" else -1)) % 3, 0
+            self.page, self.focus = (self.page + (1 if what == "page on" else -1)) % FOUND, 0
         elif what == "corner":
-            self._other_corner(1)
+            (self._other_stop if self.page == MOVEMENT else self._other_corner)(1)
         elif what == "zone":
             self._other_zone(1)
         elif what in ("undo", "redo"):
             self.studio.plans.undo(what == "undo")
+        elif what in ("visual back", "visual next"):
+            self._turn_visual(what[7:])
         elif what in ("new", "delete"):
-            getattr(self, what)()
+            movement = {"new": self.add_stop, "delete": self._remove_stop} if self.page == MOVEMENT else {}
+            movement.get(what, getattr(self, what))()
 
     def under(self, x, y):
         """The number of the button at a place, or None."""
@@ -448,36 +763,54 @@ class MapDesk:
             self.press("ok")
         elif 0 <= y - self.top <= STRIP:
             tab = int((x - 14) // 130)
-            if self.page < 3 and 0 <= tab < 3 and y < self.top + 40:
+            if self.page != FOUND and 0 <= tab < FOUND and y < self.top + 44:
                 self.page, self.focus = tab, 0
-        elif self.page == 3:
-            hit = [place for place, zone in enumerate(self.offers) if inside(outline(zone), x, y)]
-            if hit:
-                self.offer = hit[-1]
+        elif self.page == FOUND:
+            found = [place for place, zone in enumerate(self.offers) if hit(zone, x, y)]
+            if found:
+                self.offer = found[-1]
                 self.taken.symmetric_difference_update({self.offer})
         else:
             self._grab(x, y)
 
     def _grab(self, x, y):
         zone = self.zone
-        if zone is not None:
+        if self.page == MOVEMENT and self.path:
+            far = np.hypot(*(shapes.pixels(self.path) - (x, y)).T)
+            if far.min() < REACH:
+                self.stop, self.held = int(far.argmin()), True
+            elif not any(hit(other, x, y) for other in self.mapping.zones):
+                self.add_stop((x, y))
+                self.held = True
+            else:
+                self.stop = None
+            if self.held:
+                return
+        if zone is not None and self.page != MOVEMENT:
             far = np.hypot(*(shapes.pixels(zone.points) - (x, y)).T)
             if far.min() < REACH:
                 self.corner, self.held = int(far.argmin()), True
                 return
-        hit = [zone.id for zone in self.mapping.zones if inside(outline(zone), x, y)]
-        self.corner = None
-        if hit:
+        found = [zone.id for zone in self.mapping.zones if hit(zone, x, y)]
+        self.corner = self.stop = None
+        if found:
             # Of several zones the chosen one stays. A double click cannot be told from a drag that begins.
-            self.number, self.held = self.zone.id if self.zone.id in hit else hit[-1], True
+            self.number, self.held = self.zone.id if self.zone.id in found else found[-1], True
 
     # -- drawing ---------------------------------------------------------------------------------------------------
-    def line(self, points, color, alpha=1.0, width=3):
-        """A closed line that can be seen on every picture."""
+    def lines(self, zone, color, alpha=1.0, width=3):
+        """The outline of a zone, and a thin box around letters and ready shapes, which shows what their corners belong to."""
+        for ring in outlines(zone):
+            self.line(ring, color, alpha, width)
+        if zone.shape in ("figure", "text"):
+            self.line(shapes.pixels(zone.points), color, alpha * 0.5, 1)
+
+    def line(self, points, color, alpha=1.0, width=3, *, under=True, open_end=False):
+        """A closed line that can be seen on every picture, because a wider black one lies under it."""
         gfx = self.gfx
         left, top, right, bottom = gfx.white.uv
-        for wide, tint in ((width + 4, BLACK), (width, color)):
-            quads = lines(np.asarray(points, np.float64), wide)
+        for wide, tint in ((width + 4, BLACK), (width, color))[not under:]:
+            quads = lines(np.asarray(points, np.float64), wide)[:-1 if open_end else None]
             quads[:, :, 2:] = (left + right) / 2, (top + bottom) / 2
             gfx.ren.patches(gfx.white, 0, 0, quads, tint, alpha * (0.6 if tint is BLACK else 1.0))
 
@@ -491,7 +824,7 @@ class MapDesk:
         """Show which zone somebody means who works on the page."""
         zone = self.mapping.zone(number)
         if zone is not None:
-            self.line(outline(zone), AMBER, alpha, 5)
+            self.lines(zone, AMBER, alpha, 5)
             if corner is not None and corner < len(zone.points):
                 self._handle(*shapes.pixels(zone.points)[corner], AMBER, alpha, 30)
 
@@ -500,54 +833,72 @@ class MapDesk:
         self.gfx.draw(self.gfx.disc, x, y, size, color=color, alpha=alpha)
 
     def draw(self, alpha):
-        offered = (tuple(self.offers), frozenset(self.taken), self.offer) if self.page == 3 else None
-        self.gfx.keep("zones", (alpha, self.mapping, self.zone, self.corner, offered), lambda: self._draw_zones(alpha))
+        offered = (tuple(self.offers), frozenset(self.taken), self.offer) if self.page == FOUND else None
+        self.gfx.keep("zones", (alpha, self.mapping, self.zone, self.corner, offered, self.page, self.stop), lambda: self._draw_zones(alpha))
         self._dodge()
         report, pads = self.studio.stage_report, self.desk.inputs
         load = f"Load {report['load'] * 100:.0f} %" if report else ""
         buttons = [(button.caption, button.value()) for button in self.buttons]
-        shown = alpha, self.top, self.page, self.focus, load, bool(report and report["crowded"]), bool(pads.pads), pads.playstation, buttons
+        about = self.buttons[min(self.focus, len(self.buttons) - 1)].about
+        shown = alpha, self.top, self.page, self.focus, load, bool(report and report["crowded"]), about() if callable(about) else about, self.desk.hint(), bool(pads.pads), buttons
         self.gfx.keep("strip", shown, lambda: self._draw_strip(*shown))
 
     def _draw_zones(self, alpha):
         chosen = self.zone
-        if self.page == 3:
+        if self.page == FOUND:
             for place, zone in enumerate(self.offers):
-                self.line(outline(zone), AMBER if place in self.taken else SOFT, alpha, 6 if place == self.offer else 3)
+                self.lines(zone, AMBER if place in self.taken else SOFT, alpha, 6 if place == self.offer else 3)
         else:
             for zone in self.mapping.zones:
                 if zone is not chosen:
-                    self.line(outline(zone), self._color(zone), alpha * (0.9 if zone.on else 0.4), 2)
+                    self.lines(zone, self._color(zone), alpha * (0.9 if zone.on else 0.4), 2)
             if chosen is not None:
-                self.line(outline(chosen), self._color(chosen), alpha, 5)
+                self.lines(chosen, self._color(chosen), alpha, 5)
+                if self.page == MOVEMENT:
+                    self._draw_path(chosen, alpha)
+                    return
                 for place, (x, y) in enumerate(shapes.pixels(chosen.points)):
                     near = place == self.corner
                     self._handle(min(W - 8, max(8, x)), min(H - 8, max(8, y)), AMBER if near else WHITE, alpha, 30 if near else 20)
 
+    def _draw_path(self, zone, alpha):
+        """The path and its points. The first one is where the zone rests."""
+        if not zone.path:
+            return
+        line = np.array(paths.track(zone.path, zone.way == "loop", zone.curved)[0])
+        self.line(line, AMBER, alpha, 3, open_end=True)
+        for place, (x, y) in enumerate(shapes.pixels(zone.path)):
+            x, y, near = min(W - 14, max(14, x)), min(H - 14, max(14, y)), place == self.stop
+            self._handle(x, y, AMBER if near else WHITE, alpha, 34 if near else 26)
+            self.gfx.text(str(place + 1), x, y, 20, BLACK, alpha=alpha)
+
     def _dodge(self):
         """Put the strip where it does not cover what somebody works on."""
-        zone = self.offers[self.offer] if self.page == 3 else self.zone
+        zone = self.offers[self.offer] if self.page == FOUND else self.zone
         if zone is None or self.held:
             return
         heights = shapes.pixels(zone.points)[:, 1]
-        y = heights[self.corner] if self.page != 3 and self.corner is not None and self.corner < len(heights) else (heights.min() + heights.max()) / 2
+        if self.page == MOVEMENT and zone.path:
+            heights = shapes.pixels(zone.path)[:, 1]
+            heights = heights[self.stop:self.stop + 1] if self.stop is not None and self.stop < len(heights) else heights
+        y = heights[self.corner] if self.page != MOVEMENT and self.page != FOUND and self.corner is not None and self.corner < len(heights) else (heights.min() + heights.max()) / 2
         if y > H - STRIP - 60:
             self.top = 0
         elif y < STRIP + 60 or self.top == 0 and y < H / 2 - 40:
             self.top = H - STRIP
 
-    def _draw_strip(self, alpha, top, page, focus, load, crowded, pads, playstation, buttons):
+    def _draw_strip(self, alpha, top, page, focus, load, crowded, about, hint, pads, buttons):
         gfx = self.gfx
         gfx.rect(0, top, W, STRIP, PANEL, 0.95 * alpha)
-        if page == 3:
-            gfx.text("Choose the shapes that you want to use", 22, top + 22, 26, WHITE, align=0.0, alpha=alpha)
+        if page == FOUND:
+            gfx.text("Choose the shapes that you want to use", 22, top + 24, 26, WHITE, align=0.0, alpha=alpha)
         else:
-            for number, (title, _) in enumerate(self.pages[:3]):
-                gfx.text(title, 79 + number * 130, top + 22, 26, AMBER if number == page else SOFT, alpha=alpha)
-            left, right = ("L1", "R1") if playstation else ("LB", "RB")
-            hint = f"Left stick moves, right stick turns and scales. {left} {right}: other page" if pads else "W A S D moves, Q E turns, + - scales. C: next corner. Tab: other page"
-            gfx.text(hint, W / 2 + 120, top + 22, 20, SOFT, alpha=alpha, fit=620)
-            gfx.text(load, W - 22, top + 22, 24, AMBER if crowded else WHITE, align=1.0, alpha=alpha)
+            for number, (title, _) in enumerate(self.pages[:FOUND]):
+                gfx.text(title, 79 + number * 130, top + 24, 26, AMBER if number == page else SOFT, alpha=alpha)
+            moves = "the point" if page == MOVEMENT else "the zone"
+            gfx.text(f"{'Left stick' if pads else 'W A S D'}: move {moves}     {hint}", W - 130, top + 24, 20, SOFT, align=1.0, alpha=alpha, fit=590)
+            gfx.text(load, W - 22, top + 24, 22, AMBER if crowded else WHITE, align=1.0, alpha=alpha)
+        gfx.text(about, 22, top + 57, 24, WHITE, align=0.0, alpha=alpha, fit=W - 44)
         for number, (caption, value) in enumerate(buttons):
             x, here = self._at(number), number == focus
             gfx.plate(x, top + ROW + 4, self.place - 6, 76, AMBER if here else KEY, alpha, 6)

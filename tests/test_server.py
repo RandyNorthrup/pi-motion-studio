@@ -13,6 +13,7 @@ import pytest
 from motion_studio.auth import AuthManager
 from motion_studio.lightshow import finder, media
 from motion_studio.lightshow.library import Library
+from motion_studio.lightshow.mapping import Mapping
 from motion_studio.lightshow.native import engine
 from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.sync.hub import Sync
@@ -190,6 +191,18 @@ def test_settings(artist, studio):
     assert status["show"]["name"] == "Aurora Tunnel" and status["blackout"] and status["audio"]["now"] is None
 
 
+def test_all_settings_go_back_to_their_defaults(artist, studio):
+    artist.post("/api/config", {"show_sensitivity": 250, "show_order": "loop", "osc": "open", "live": True})
+    studio.choose_input("line", "TASCAM")
+    studio.choose_speaker("off")
+    status = artist.get("/api/status").json
+    assert status["defaults"]["show_sensitivity"] == 100 and status["show_sensitivity"] == 250
+    assert artist.post("/api/reset").code == 200
+    status = artist.get("/api/status").json
+    assert {name: status[name] for name in status["defaults"]} == {**status["defaults"], "live": True}, "the audience may be there"
+    assert (studio.input, studio.speaker) == ("", "")
+
+
 def test_the_ways_to_connect(artist):
     assert artist.get("/api/wifi").json == {"ssid": "TestNet", "password": "example-password", "address": "http://192.168.4.1", "hotspot": True, "wifi": "", "other": None}
     for code in ("wifi", "address"):
@@ -255,6 +268,16 @@ def test_choosing_an_input_and_a_speaker(artist, studio):
     assert artist.post("/api/audio", {"action": "input", "id": "computer:1"}).code == 200 and studio.computers == {"computer:1": "Laptop"}
     for number, code, after in (("jack", 200, "jack"), ("off", 200, "off"), ("moon", 400, "off"), ("", 200, "")):
         assert artist.post("/api/audio", {"action": "speaker", "id": number}).code == code and studio.speaker == after
+
+
+def test_searching_for_inputs_and_playing_a_test_sound(artist, studio, monkeypatch):
+    asked = []
+    monkeypatch.setattr(studio.ears, "look", lambda *, again=False: asked.append(again))
+    assert artist.post("/api/audio", {"action": "scan"}).code == 200 and asked == [True]
+    answer = artist.post("/api/audio", {"action": "test"})
+    assert answer.code == 409 and "output" in answer.json["error"], "there is none"
+    monkeypatch.setattr(studio.ears, "test", lambda: True)
+    assert artist.post("/api/audio", {"action": "test"}).code == 200
 
 
 def test_phones_connect_and_are_forgotten(artist, studio):
@@ -346,6 +369,31 @@ def test_working_on_a_mapping(artist, studio, files):
     assert list(studio.layer_wishes) == [("l1", "next"), ("l1", "pause"), ("l1", "go on")] and studio.pointing[:2] == ("z1", 2)
     status = artist.get("/api/status").json["mapping"]
     assert status["on"] and status["revision"] == studio.plans.revision
+
+
+def test_shapes_and_letters_over_the_network(artist, studio, files):
+    forms = artist.get("/api/forms").json
+    assert {"star", "heart"} <= set(forms["figures"]) and {"A", "z", "7"} <= set(forms["letters"]) and forms["figures"]["star"]["lines"][0]
+    word = artist.get("/api/word?text=DJ%20Bo").json
+    assert word["wide"] > 1.5 and len(word["lines"]) > 4
+    assert artist.get("/api/word?text=").code == 404 and artist.get("/api/word?text=" + "A" * 99).code == 404 and artist.get("/api/word?text=%E6%97%A5").code == 404
+    made = act(artist, "form", shape="text", text="D")
+    zone = next(zone for zone in made["mapping"]["zones"] if zone["id"] == made["made"])
+    assert (zone["shape"], zone["text"], zone["fit"], zone["name"]) == ("text", "D", "cover", "D")
+    after = act(artist, "form", shape="text", text="J", beside=zone["id"])["mapping"]["zones"]
+    assert min(x for x, _ in after[-1]["points"]) > max(x for x, _ in zone["points"]), "the next letter stands beside it"
+    changed = act(artist, "reform", zone=zone["id"], shape="figure", figure="star")["mapping"]["zones"][0]
+    assert (changed["figure"], changed["text"]) == ("star", "")
+    content = {"kind": "color", "key": "", "name": "", "color": [255, 0, 0]}
+    dressed = act(artist, "dress", zone=zone["id"], content=content)["mapping"]
+    assert dressed["zones"][0]["layers"] != dressed["zones"][1]["layers"] and dressed["layers"][-1]["content"]["color"] == [255, 0, 0]
+    assert len(act(artist, "travel", zone=zone["id"], kind="circle")["mapping"]["zones"][0]["path"]) > 3
+    assert act(artist, "travel", zone=zone["id"], kind="")["mapping"]["zones"][0]["path"] == []
+    for action, facts in (("form", {"shape": "figure", "figure": "sofa"}), ("form", {"shape": "text", "text": ""}), ("reform", {"zone": "z99", "shape": "ellipse"}),
+                          ("dress", {"zone": "z99", "content": content}), ("travel", {"zone": zone["id"], "kind": "sofa"})):
+        act(artist, action, 409, **facts)
+    act(artist, "start over")
+    assert studio.plans.mapping == Mapping() and len(act(artist, "undo")["mapping"]["zones"]) == 2
 
 
 def test_setlists_over_the_network(artist, studio, files):

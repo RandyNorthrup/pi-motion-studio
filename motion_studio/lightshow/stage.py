@@ -13,7 +13,7 @@ import statistics
 from time import monotonic, perf_counter
 
 from ..engine.render import Texture
-from . import media
+from . import media, paths
 from .compose import Compositor
 from .player import SIZES, scaled
 from .setlist import Metronome, SetPlayer
@@ -334,6 +334,12 @@ class Stage:
         calm = [stream for stream in due if stream.calm]
         return calm[self.number // SELDOM % len(calm)] if calm and self.number % SELDOM < 2 else None
 
+    def _resting(self):
+        """The zones that somebody is adjusting. They wait at the start of their path, unless the audience is there."""
+        studio = self.studio
+        pointing = studio.pointing
+        return set() if studio.live else {studio.resting, pointing[0] if pointing and pointing[2] > monotonic() else ""}
+
     def _compose(self, mapping, shown):
         """Put the streams on the zones, layer by layer."""
         compositor, images = self.compositor, {number: stream.image() for number, stream in shown.items()}
@@ -342,13 +348,15 @@ class Stage:
         if measured:
             self.ren.finish()
             began = self.timer()
+        resting, time, beats = self._resting(), self.lights.house.time, self.clock.place
+        shifts = {zone.id: paths.shift(zone, time, beats) for zone, _ in zones if zone.travels and zone.id not in resting}
         for layer in mapping.layers:
             image = images.get(layer.id)
             if image is None or not layer.on:
                 continue
             for zone, place in zones:
                 if layer.id in zone.layers:
-                    compositor.draw(place, image, layer.opacity * zone.opacity, layer.blend)
+                    compositor.draw(place, image, layer.opacity * zone.opacity, layer.blend, shifts.get(zone.id, paths.RESTS))
         if measured:
             self._note(self.output, 0, began)
 

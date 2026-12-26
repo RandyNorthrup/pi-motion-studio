@@ -28,6 +28,7 @@ button:active { filter: brightness(1.35); }
 button:disabled { opacity: .45; }
 button[aria-pressed=true] { background: var(--amber); color: var(--black); }
 .main { background: var(--bone); color: var(--black); }
+.default { justify-self: end; min-height: 44px; padding: 2px 14px; font-size: .95rem; color: var(--soft); }
 .main:active { filter: brightness(.85); }
 :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 .choice { display: flex; gap: 2px; background: var(--key); border-radius: 6px; }

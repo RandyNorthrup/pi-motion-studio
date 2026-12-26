@@ -86,7 +86,7 @@
 
     <section data-page="library" class="stack">
       <div class="find">
-        <input id="search" type="search" placeholder="Search visuals" aria-label="Search visuals" autocomplete="off">
+        <input id="search" type="search" enterkeyhint="go" placeholder="Name or number" aria-label="Search visuals" autocomplete="off">
         <div id="pool" class="choice">
           <button data-pool="all" aria-pressed="true">All</button><button data-pool="liked" aria-pressed="false">Favorites</button><button data-pool="hidden" aria-pressed="false">Hidden</button>
         </div>
@@ -108,6 +108,7 @@
       <div class="map-stage">
         <svg id="map-canvas" tabindex="0" role="application" aria-label="Zones on the projection. Arrow keys move the chosen zone or corner."></svg>
         <div class="map-tools">
+          <button id="map-figure" aria-label="Add a ready shape">+ Shape</button><button id="map-text" aria-label="Add letters or a number">+ Text</button>
           <button data-add-zone="rectangle" aria-label="Add a rectangle">+ Rectangle</button><button data-add-zone="ellipse" aria-label="Add an ellipse">+ Ellipse</button><button data-add-zone="polygon" aria-label="Add a polygon">+ Polygon</button>
           <button id="map-snap" aria-pressed="true">Snap</button><button id="map-room" aria-pressed="true" hidden>Room</button>
         </div>
@@ -131,6 +132,8 @@
       <div class="panel stack">
         <h3>Audio input</h3>
         <div id="inputs" class="choice tall"></div>
+        <p id="inputs-none" hidden>Nothing that gives sound is connected. Plug a recorder, an audio interface or a webcam into the Raspberry Pi and switch it on. It appears here by itself.</p>
+        <button id="scan">Scan again</button>
         <p>For a cable from a mixer, plug a USB audio interface with a line input into the Raspberry Pi. Its round jack only plays sound.</p>
       </div>
       <div class="panel stack">
@@ -141,6 +144,7 @@
         <div id="speaker-box" class="stack">
           <p>The phone itself is silent then. Its music comes out here:</p>
           <div id="speakers" class="choice tall"></div>
+          <button id="speaker-test">Play a test sound</button>
         </div>
       </div>
       <div class="panel stack">
@@ -189,6 +193,11 @@
         </div>
         <p id="other-way" hidden></p>
         <label class="switch">Show these codes on the projection <input type="checkbox" data-setting="show_qr_overlay"></label>
+      </div>
+      <div class="panel stack">
+        <h3>Defaults</h3>
+        <p>Puts all settings back to how they were at first. Favorites, mappings, setlists, the password, phones and computers stay.</p>
+        <button id="reset">Reset all settings</button>
       </div>
       <form id="change-password" class="panel stack">
         <h3>Password</h3>

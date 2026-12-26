@@ -6,6 +6,12 @@ const SVG = "http://www.w3.org/2000/svg";
 const WIDE = 1280, HIGH = 720, RIM = 44;     // of the projection, and what the canvas shows around it
 const COLORS = ["#62b0f0", "#f07fa8", "#8edb8a", "#c7a2ff", "#f5d060", "#55d3c8", "#ff9466", "#aab9ff", "#d9e07a", "#f79ae0", "#9fd3e8", "#d8b48c"];
 const SHAPE_NAMES = { rectangle: "Rectangle", ellipse: "Ellipse", polygon: "Polygon" };
+const PATH_NAMES = { line: "Line", circle: "Circle", square: "Square", eight: "Figure 8", wave: "Wave" };
+const WAY_NAMES = { loop: "Loop", back: "Back and forth", again: "One way" };
+const WAY_HELP = { loop: "Around and around. The last point leads to the first.", back: "To the end of the path, and back.", again: "To the end of the path, then from the start again." };
+const FACING_NAMES = { still: "Upright", along: "Along the path", spin: "Spin" };
+const LAPS = { seconds: [0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600], bars: [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64] };
+const MOST_STOPS = 24;
 const FIT_NAMES = { window: "Window", cover: "Fill", contain: "Whole", stretch: "Stretch" };
 const FIT_HELP = {
   window: "The zone is a window. Several zones show parts of one large picture.",
@@ -22,10 +28,12 @@ const CONTENT_NAMES = { show: "Show", visual: "Visual", setlist: "Setlist", pict
 
 let plan = null;            // the last answer of /api/mapping, with the changes of this page
 let live = {};              // what the stage reports: load, crowded, layers
-let zoneId = "", corner = null, part = "zones", openLayer = "";
+let zoneId = "", corner = null, stop = null, part = "zones", openLayer = "";
 let snapping = true, room = true, drag = null, holding = false, gestures = 0, sent = 0;
 let offers = null;          // proposed zones: { revision, zones, taken }
 const batches = [];         // edits that the studio does not know yet
+let forms = null;           // the ready shapes: { figures, letters, most }
+const words = new Map();    // the outlines of texts, as far as they are known
 
 /* ---------- small helpers ---------- */
 function el(tag, attributes = {}, ...children) {
@@ -84,12 +92,13 @@ function fill(box, known, make) {
 
 /* ---------- the studio ---------- */
 async function loadMapping() {
+  if (!forms) get("/api/forms").then((answer) => { forms = answer; drawMapping(); }).catch(() => { /* the next look tries again */ });
   try { take(await get("/api/mapping")); } catch { /* the next look tries again */ }
 }
 
 function take(report) {
   plan = { ...plan, ...report };
-  if (zoneId && !zone(zoneId)) { zoneId = ""; corner = null; }
+  if (zoneId && !zone(zoneId)) { zoneId = ""; corner = stop = null; }
   const found = plan.finder;
   if (found.revision && found.revision !== offers?.revision) {
     const fresh = offers !== null;
@@ -142,14 +151,29 @@ function apply(mapping, { part: list, id, do: what = "set", value = {}, to }) {
 }
 const defaults = {
   layers: { name: "Layer", content: { kind: "show", key: "", name: "", color: [255, 255, 255] }, on: true, opacity: 1, blend: "normal" },
-  zones: { name: "Zone", shape: "rectangle", points: [], frame: null, layers: [], fit: "window", turn: 0, flip: false, soft: 0, outside: false, on: true, opacity: 1 },
+  zones: { name: "Zone", shape: "rectangle", points: [], frame: null, layers: [], fit: "window", turn: 0, flip: false, soft: 0, outside: false, on: true, opacity: 1,
+    figure: "", text: "", path: [], way: "loop", curved: true, facing: "still", lap: 8, lap_unit: "seconds", lead: 0, moves: true },
 };
+
+const PICTURE = ["fit", "turn", "flip", "soft", "opacity", "outside", "on"], TRAVEL = ["way", "curved", "facing", "lap", "lap_unit", "lead", "moves"];
+
+/* A button that brings back the defaults of these settings. */
+function backToDefaults(kind, each, names, set, key) {
+  const first = Object.fromEntries(names.map((name) => [name, name === "fit" && formed(each) ? "cover" : defaults[kind][name]]));
+  return press("Back to defaults", () => set(first), { disabled: names.every((name) => each[name] === first[name]), key });
+}
 
 async function act(action, data = {}) {
   const result = await post("/api/mapping", { action, ...data });
   if (result.error) explain(result.error);
   else if (result.mapping) take(result);
-  return !result.error;
+  return result.error ? null : result;
+}
+
+/* The same after everything that is still on its way to the studio. */
+async function actThen(action, data) {
+  while (pump.busy || batches.length) await new Promise((done) => { setTimeout(done, 40); });
+  return act(action, data);
 }
 
 /* Short things pass by, long ones have to be read. */
@@ -195,16 +219,47 @@ const good = (shape, points) => (shape === "polygon" ? !crossing(points) : conve
 const middle = (points) => [0, 1].map((i) => points.reduce((sum, p) => sum + p[i], 0) / points.length);
 const clamp = (value) => Math.min(1.5, Math.max(-0.5, value));
 
-/* The ellipse in a square that is seen from the side. */
-function outline({ shape, points }) {
-  if (shape !== "ellipse") return points;
+/* Where a place in the unit square comes to lie between four corners. */
+function perspective(points) {
   const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = points;
   const [dx1, dx2, dx3, dy1, dy2, dy3] = [x1 - x2, x3 - x2, x0 - x1 + x2 - x3, y1 - y2, y3 - y2, y0 - y1 + y2 - y3];
   const all4 = dx1 * dy2 - dx2 * dy1, g = (dx3 * dy2 - dx2 * dy3) / all4, h = (dx1 * dy3 - dx3 * dy1) / all4;
-  return Array.from({ length: 48 }, (_, i) => {
-    const u = 0.5 + Math.cos(i * Math.PI / 24) / 2, v = 0.5 + Math.sin(i * Math.PI / 24) / 2, w = g * u + h * v + 1;
+  return ([u, v]) => {
+    const w = g * u + h * v + 1;
     return [((x1 - x0 + g * x1) * u + (x3 - x0 + h * x3) * v + x0) / w, ((y1 - y0 + g * y1) * u + (y3 - y0 + h * y3) * v + y0) / w];
-  });
+  };
+}
+const ROUND = Array.from({ length: 48 }, (_, i) => [0.5 + Math.cos(i * Math.PI / 24) / 2, 0.5 + Math.sin(i * Math.PI / 24) / 2]);
+const formed = ({ shape }) => shape === "figure" || shape === "text";
+
+/* The outline of a ready shape or a text in the unit square. A new text comes from the studio, and until then it is a box. */
+function formOf({ shape, figure, text: letters }) {
+  if (shape === "figure") return forms?.figures[figure]?.lines;
+  if (!words.has(letters)) {
+    words.set(letters, null);
+    get(`/api/word?text=${encodeURIComponent(letters)}`).then((answer) => { words.set(letters, answer.lines); drawMapping(); }).catch(() => words.delete(letters));
+  }
+  return words.get(letters);
+}
+
+/* The closed lines around what is lit in a zone. */
+function outlines(each) {
+  if (each.shape === "polygon" || each.shape === "rectangle") return [each.points];
+  const rings = each.shape === "ellipse" ? [ROUND] : formOf(each);
+  return rings ? rings.map((ring) => ring.map(perspective(each.points))) : [each.points];
+}
+const spot = ([x, y]) => `${(x * WIDE).toFixed(1)} ${(y * HIGH).toFixed(1)}`;
+const area = (rings) => rings.map((ring) => `M${ring.map(spot).join("L")}Z`).join("");
+
+/* The path of a zone. Curves are those of the studio, see paths.py. */
+function route({ path, way, curved }) {
+  const n = path.length, closed = way === "loop", at = (i) => (closed ? path[(i + n) % n] : path[Math.min(n - 1, Math.max(0, i))]);
+  let d = `M${spot(path[0])}`;
+  for (let i = 0; i < (closed ? n : n - 1); i += 1) {
+    const [before, from, to, after] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    d += curved && n > 2 ? `C${spot(from.map((v, axis) => v + (to[axis] - before[axis]) / 6))} ${spot(to.map((v, axis) => v - (after[axis] - from[axis]) / 6))} ${spot(to)}` : `L${spot(to)}`;
+  }
+  return d;
 }
 const line = (points) => points.map(([x, y]) => `${(x * WIDE).toFixed(1)},${(y * HIGH).toFixed(1)}`).join(" ");
 
@@ -219,9 +274,10 @@ function drawCanvas() {
   else for (let i = 1; i < 16; i += 1) parts.push(draw("path", { class: i === 8 ? "grid middle" : "grid", d: `M${i * WIDE / 16} 0V${HIGH}${i < 9 ? `M0 ${i * HIGH / 9}H${WIDE}` : ""}` }));
   if (!offers?.zones.length) parts.push(...plan.mapping.zones.map(drawZone));
   if (offers) offers.zones.forEach((offer, i) => parts.push(draw("polygon", {
-    class: "offer", points: line(outline(offer)), "aria-pressed": String(offers.taken.has(i)), onclick: () => toggleOffer(i) })));
+    class: "offer", points: line(outlines(offer)[0]), "aria-pressed": String(offers.taken.has(i)), onclick: () => toggleOffer(i) })));
   const now = zone(zoneId);
   if (now && !offers?.zones.length) {
+    if (now.path.length) parts.push(...drawPath(now, scale));
     now.points.forEach((point, i) => {
       const at = point.map((value, axis) => value * [WIDE, HIGH][axis]), next = now.points[(i + 1) % now.points.length];
       if (now.shape === "polygon") parts.push(draw("circle", { class: "add", cx: (at[0] + next[0] * WIDE) / 2, cy: (at[1] + next[1] * HIGH) / 2, r: 7 * scale, "data-add": i + 1 }));
@@ -233,18 +289,35 @@ function drawCanvas() {
   canvas.replaceChildren(...parts);
 }
 
+/* The path of the chosen zone, its points, and a light that shows how fast it goes. */
+function drawPath(now, scale) {
+  const { path, way } = now, d = route(now), parts = [draw("path", { class: "path under", d }), draw("path", { class: "path", d })];
+  if (now.moves && now.lap_unit === "seconds") {
+    parts.push(draw("circle", { class: "runner", r: 6 * scale }, draw("animateMotion", { path: d, dur: `${now.lap}s`, begin: `${-now.lead * now.lap}s`, repeatCount: "indefinite", calcMode: "linear",
+      ...(way === "back" ? { keyPoints: "0;1;0", keyTimes: "0;0.5;1" } : { keyPoints: "0;1", keyTimes: "0;1" }) })));
+  }
+  path.forEach(([x, y], i) => {
+    const next = path[i + 1] || (way === "loop" ? path[0] : null), at = { cx: x * WIDE, cy: y * HIGH };
+    if (next && path.length < MOST_STOPS) parts.push(draw("circle", { class: "add", cx: (x + next[0]) / 2 * WIDE, cy: (y + next[1]) / 2 * HIGH, r: 7 * scale, "data-add-stop": i + 1 }));
+    parts.push(draw("circle", { class: "reach", ...at, r: 22 * scale, "data-stop": i }), draw("circle", { class: `stop${i === stop ? " chosen" : ""}`, ...at, r: 10 * scale }),
+      draw("text", { class: "stop-name", x: at.cx, y: at.cy + 4.5 * scale, "text-anchor": "middle", "font-size": 13 * scale }, String(i + 1)));
+  });
+  return parts;
+}
+
 function drawZone(each) {
   const shown = each.layers.map(layer).filter((one) => one && one.on), top = plan.mapping.layers.filter((one) => shown.includes(one)).at(-1);
-  const color = top ? colorOf(top.id) : "#8a857c", points = line(outline(each)), [x, y] = middle(each.points), clip = `clip-${each.id}`;
+  const color = top ? colorOf(top.id) : "#8a857c", d = area(outlines(each)), [x, y] = middle(each.points), clip = `clip-${each.id}`;
   const source = top && each.on ? thumbOf(top.content, top.id) : "", xs = each.points.map((p) => p[0] * WIDE), ys = each.points.map((p) => p[1] * HIGH);
-  const spot = each.fit === "window" ? [0, 0, WIDE, HIGH] : [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+  const seen = each.fit === "window" ? [0, 0, WIDE, HIGH] : [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
   const flat = top?.content.kind === "color" ? cssColor(top.content.color) : top?.content.kind === "black" ? "#000" : color;
   return draw("g", { class: `zone${each.id === zoneId ? " chosen" : ""}${each.on ? "" : " off"}`, "data-zone": each.id },
-    draw("clipPath", { id: clip }, draw("polygon", { points })),
-    source && draw("image", { href: source, x: spot[0], y: spot[1], width: spot[2], height: spot[3], "clip-path": `url(#${clip})`, opacity: room && plan.finder.revision ? 0.55 : 0.6,
+    draw("clipPath", { id: clip }, draw("path", { d, "clip-rule": "evenodd" })),
+    source && draw("image", { href: source, x: seen[0], y: seen[1], width: seen[2], height: seen[3], "clip-path": `url(#${clip})`, opacity: room && plan.finder.revision ? 0.55 : 0.6,
       preserveAspectRatio: { cover: "xMidYMid slice", contain: "xMidYMid meet" }[each.fit] || "none" }),
-    draw("polygon", { points, fill: flat, "fill-opacity": source ? 0.12 : 0.4, stroke: color }),
-    draw("text", { x: x * WIDE, y: y * HIGH, "text-anchor": "middle", "font-size": 15 * scaleOf() }, each.name));
+    draw("path", { class: "shape", d, fill: flat, "fill-rule": "evenodd", "fill-opacity": source ? 0.12 : 0.4, stroke: color }),
+    formed(each) && draw("polygon", { class: "box", points: line(each.points), stroke: color }),
+    !(each.shape === "text" && each.name === each.text) && draw("text", { x: x * WIDE, y: y * HIGH, "text-anchor": "middle", "font-size": 15 * scaleOf() }, each.name));
 }
 
 function spotOf(e) {
@@ -274,7 +347,9 @@ function snap(points, by, free) {
 function pointerDown(e) {
   if (e.button || offers?.zones.length) return;
   const { target } = e, holder = target.closest("[data-zone]");
-  if (target.dataset.corner !== undefined) corner = Number(target.dataset.corner);
+  if (target.dataset.corner !== undefined) { corner = Number(target.dataset.corner); stop = null; }
+  else if (target.dataset.stop !== undefined) { stop = Number(target.dataset.stop); corner = null; }
+  else if (target.dataset.addStop !== undefined) addStop(Number(target.dataset.addStop));
   else if (target.dataset.add !== undefined) {
     const now = zone(zoneId), at = Number(target.dataset.add), points = copy(now.points);
     if (points.length >= 32) return;
@@ -282,38 +357,61 @@ function pointerDown(e) {
     corner = at;
     setZone(zoneId, { points });
   } else {
-    corner = null;
+    corner = stop = null;
     const id = holder?.dataset.zone || "";
     if (id !== zoneId) part = "zones";
     zoneId = id;
   }
   $("map-canvas").focus({ preventScroll: true });
   if (zoneId) {
-    drag = { corner, from: spotOf(e), points: copy(zone(zoneId).points), frame: copy(zone(zoneId).frame), gesture: `drag ${gestures += 1}`, guides: [], moved: false };
+    drag = { corner, stop, from: spotOf(e), ...placeOf(zone(zoneId)), gesture: `drag ${gestures += 1}`, guides: [], moved: false };
     try { $("map-canvas").setPointerCapture(e.pointerId); } catch { /* the pointer is gone already */ }
-    act("point", { zone: zoneId, corner });
+    if (stop === null) act("point", { zone: zoneId, corner });
   }
   drawMapping();
 }
 
 function pointerMove(e) {
   if (!drag) return;
-  const at = spotOf(e), whole = drag.corner === null, moving = whole ? drag.points : [drag.points[drag.corner]];
+  const at = spotOf(e), moving = drag.stop !== null ? [drag.path[drag.stop]] : drag.corner !== null ? [drag.points[drag.corner]] : drag.points;
   let by = [at[0] - drag.from[0], at[1] - drag.from[1]];
   if (!drag.moved && Math.hypot(by[0] * WIDE, by[1] * HIGH) < 5) return;
   drag.moved = true;
   [by, drag.guides] = snap(moving, by, e.altKey);
-  movePoints(drag.points, drag.corner, by, drag.gesture, drag.frame);
+  movePoints(drag, by, drag.gesture);
 }
 
-/* Moves a corner, or everything if there is none. Shapes that no projector can show are left out. */
-function movePoints(points, which, by, gesture, frame) {
-  const now = zone(zoneId);
-  const moved = points.map((point, i) => (which === null || which === i ? point.map((value, axis) => Math.round(clamp(value + by[axis]) * 1e5) / 1e5) : point));
-  if (!good(now.shape, moved)) return;
-  const value = { points: moved };
-  if (which === null && frame) value.frame = frame.map((point) => point.map((v, axis) => clamp(v + by[axis])));
-  setZone(zoneId, value, gesture);
+const placeOf = ({ points, frame, path }) => copy({ points, frame, path });
+
+/* Moves the chosen corner, the chosen point of the path, or everything. The path begins where the zone is, so its first point takes the zone along. */
+function movePoints({ points, frame, path }, by, gesture) {
+  const go = (point) => point.map((value, axis) => Math.round(clamp(value + by[axis]) * 1e5) / 1e5), only = (list, which) => list.map((point, i) => (i === which ? go(point) : point));
+  if (corner !== null) putPoints({ points: only(points, corner) }, gesture);
+  else if (stop) setZone(zoneId, { path: only(path, stop) }, gesture);
+  else putPoints({ points: points.map(go), frame: frame && frame.map(go), path: stop === 0 ? only(path, 0) : path.map(go) }, gesture);
+}
+
+/* Shapes that no projector can show are left out. */
+function putPoints(value, gesture) {
+  if (good(zone(zoneId).shape, value.points)) setZone(zoneId, value, gesture);
+}
+
+/* Turns the zone by degrees around its middle, and makes it larger or smaller. */
+function turnZone(degrees, grow) {
+  const { points, frame } = zone(zoneId), [x, y] = middle(points), cos = Math.cos(degrees * Math.PI / 180) * grow, sin = Math.sin(degrees * Math.PI / 180) * grow;
+  const go = (point) => {
+    const across = (point[0] - x) * WIDE, down = (point[1] - y) * HIGH;
+    return [x + (cos * across - sin * down) / WIDE, y + (sin * across + cos * down) / HIGH].map((value) => Math.round(value * 1e5) / 1e5);
+  };
+  const value = { points: points.map(go), frame: frame && frame.map(go) };
+  if (value.points.flat().every((place) => place >= -0.5 && place <= 1.5)) putPoints(value, soon("turn"));
+}
+
+/* The name of a gesture that lasts until a short rest, so that one undo takes back all of it. */
+function soon(what) {
+  if (soon.of !== `${what} ${zoneId} ${corner} ${stop}` || Date.now() - soon.at > 1500) soon.gesture = `${what} ${gestures += 1}`;
+  Object.assign(soon, { of: `${what} ${zoneId} ${corner} ${stop}`, at: Date.now() });
+  return soon.gesture;
 }
 
 function pointerUp() {
@@ -324,11 +422,8 @@ function pointerUp() {
 
 function nudge(x, y, step = 1) {
   if (!zoneId) return;
-  const now = zone(zoneId);
-  if (nudge.of !== `${zoneId} ${corner}` || Date.now() - nudge.at > 1500) nudge.gesture = `nudge ${gestures += 1}`;
-  Object.assign(nudge, { of: `${zoneId} ${corner}`, at: Date.now() });
-  movePoints(now.points, corner, [x * step / WIDE, y * step / HIGH], nudge.gesture, now.frame);
-  if (Date.now() - (nudge.told || 0) > 700) { nudge.told = Date.now(); act("point", { zone: zoneId, corner }); }
+  movePoints(placeOf(zone(zoneId)), [x * step / WIDE, y * step / HIGH], soon("nudge"));
+  if (stop === null && Date.now() - (nudge.told || 0) > 700) { nudge.told = Date.now(); act("point", { zone: zoneId, corner }); }
 }
 
 function canvasKey(e) {
@@ -338,7 +433,9 @@ function canvasKey(e) {
   else if (!zoneId) return;
   else if (way) nudge(...way, e.shiftKey ? 10 : 1);
   else if (e.key === "Delete" || e.key === "Backspace") removeCornerOrZone();
-  else if (e.key === "Escape") { if (corner !== null) corner = null; else zoneId = ""; drawMapping(); }
+  else if (e.key === "+" || e.key === "-") turnZone(0, e.key === "+" ? 1.03 : 1 / 1.03);
+  else if (e.key === "q" || e.key === "e") turnZone(e.key === "q" ? -2 : 2, 1);
+  else if (e.key === "Escape") { if (corner !== null || stop !== null) corner = stop = null; else zoneId = ""; drawMapping(); }
   else return;
   e.preventDefault();
 }
@@ -350,16 +447,17 @@ function addZone(shape, points) {
     : [[0.3, 0.25], [0.7, 0.25], [0.7, 0.75], [0.3, 0.75]].map(([x, y]) => [x + n, y + n]);
   const layers = zone(zoneId)?.layers.length ? [...zone(zoneId).layers] : plan.mapping.layers.slice(0, 1).map((each) => each.id);
   zoneId = id;
-  corner = null;
+  corner = stop = null;
   part = "zones";
   return { part: "zones", do: "add", id, value: { ...defaults.zones, name: `${SHAPE_NAMES[shape]} ${id.slice(1)}`, shape, points, layers } };
 }
 
 function removeCornerOrZone() {
   const now = zone(zoneId);
-  if (corner !== null && now.shape === "polygon" && now.points.length > 3) {
+  if (stop !== null) removeStop();
+  else if (corner !== null && now.shape === "polygon" && now.points.length > 3) {
     const points = now.points.filter((_, i) => i !== corner);
-    if (good("polygon", points)) { corner = null; setZone(zoneId, { points }); }
+    if (good("polygon", points)) { corner = stop = null; setZone(zoneId, { points }); }
   } else if (corner === null) {
     const id = zoneId;
     zoneId = "";
@@ -367,14 +465,25 @@ function removeCornerOrZone() {
   } else toast("This shape needs all of its corners. Press Escape first to delete the whole zone.");
 }
 
+/* One more zone from the ready shapes and letters. The studio finds its place, and puts a letter next to the last one. */
+async function addForm(facts) {
+  const answer = await actThen("form", { ...facts, beside: zoneId || null });
+  if (!answer) return;
+  zoneId = answer.made;
+  corner = stop = null;
+  part = "zones";
+  drawMapping();
+}
+
 function reshape(now, shape) {
+  if (formed(now)) { corner = stop = null; actThen("reform", { zone: now.id, shape }); return; }
   let { points } = now;
   if (shape !== "polygon" && points.length !== 4 || !good(shape, points)) {
     const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
     const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
     points = [[left, top], [right, top], [right, bottom], [left, bottom]];
   }
-  corner = null;
+  corner = stop = null;
   setZone(now.id, { shape, points, frame: null });
 }
 
@@ -382,27 +491,37 @@ function zonePanel(now) {
   const set = (value, gesture) => setZone(now.id, value, gesture);
   const layers = [...plan.mapping.layers].reverse();
   return [
-    el("div", { className: "line" }, named(now.name, (name) => set({ name }), "zone name"), press("All zones", () => { zoneId = ""; corner = null; drawMapping(); })),
+    el("div", { className: "line" }, named(now.name, (name) => set({ name }), "zone name"), press("All zones", () => { zoneId = ""; corner = stop = null; drawMapping(); })),
     el("div", { className: "panel stack" },
       el("h3", { textContent: "Shows" }),
       el("div", { className: "chips" }, layers.map((each) => press(each.name, () => {
         set({ layers: now.layers.includes(each.id) ? now.layers.filter((id) => id !== each.id) : [...now.layers, each.id] });
       }, { "aria-pressed": String(now.layers.includes(each.id)), style: { "--mark": colorOf(each.id) }, key: `shows ${each.id}` }))),
-      now.layers.length ? null : el("p", { textContent: "This zone stays dark until you choose a layer." })),
+      now.layers.length ? null : el("p", { textContent: "This zone stays dark until you choose a layer." }),
+      press("Choose something only for this zone", () => chooseContent({ name: now.name, content: layers.find((each) => now.layers.includes(each.id))?.content || {} }, (content) => actThen("dress", { zone: now.id, content })), { key: "dress" })),
     el("div", { className: "panel stack" },
       el("h3", { textContent: "Shape" }),
       choose1(SHAPE_NAMES, now.shape, (shape) => reshape(now, shape), "shape"),
+      el("div", { className: "choice" },
+        press(now.shape === "figure" ? `Ready shape: ${forms?.figures[now.figure]?.name || now.figure}` : "Ready shape", () => chooseFigure("Another shape for this zone", (facts) => reform(now, facts)), { "aria-pressed": String(now.shape === "figure"), key: "shape figure" }),
+        press(now.shape === "text" ? `Text: ${now.text}` : "Text", () => chooseText("Another text for this zone", now.text, (facts) => reform(now, facts)), { "aria-pressed": String(now.shape === "text"), key: "shape text" })),
       el("div", { className: "nudge" },
-        el("p", { textContent: corner === null ? "Move the zone in small steps. Tap a corner to move only that one." : `Corner ${corner + 1} of ${now.points.length}. Watch the wall, not this page.` }),
+        el("p", { textContent: stop !== null ? `Point ${stop + 1} of the path.` : corner === null ? "Move the zone in small steps. Tap a corner to move only that one." : `Corner ${corner + 1} of ${now.points.length}. Watch the wall, not this page.` }),
         el("div", { className: "pad" }, [["Up", 0, -1], ["Left", -1, 0], ["Right", 1, 0], ["Down", 0, 1]].map(([label, x, y]) => {
           const button = press(label, () => {}, { className: label.toLowerCase(), key: `nudge ${label}` });
           repeat(button, () => nudge(x, y));
           return button;
         }))),
+      el("div", { className: "steps pairs" }, [["Smaller", 0, 1 / 1.03], ["Larger", 0, 1.03], ["Turn left", -2, 1], ["Turn right", 2, 1]].map(([label, degrees, grow]) => {
+        const button = press(label, () => {}, { key: `turn ${label}` });
+        repeat(button, () => turnZone(degrees, grow));
+        return button;
+      })),
       el("div", { className: "line" },
-        press("Whole projection", () => { corner = null; set({ shape: now.shape === "polygon" ? "rectangle" : now.shape, points: [[0, 0], [1, 0], [1, 1], [0, 1]], frame: null }); }),
+        press("Whole projection", () => { corner = stop = null; set({ shape: now.shape === "polygon" ? "rectangle" : now.shape, points: [[0, 0], [1, 0], [1, 1], [0, 1]], frame: null }); }),
         corner !== null && now.shape === "polygon" && now.points.length > 3 && press("Remove corner", removeCornerOrZone)),
       now.shape === "polygon" ? el("p", { textContent: "Drag a small dot between two corners to add another one." }) : null),
+    movementPanel(now, set),
     el("div", { className: "panel stack" },
       el("h3", { textContent: "Picture in the zone" }),
       choose1(FIT_NAMES, now.fit, (fit) => set({ fit }), "fit"),
@@ -413,14 +532,88 @@ function zonePanel(now) {
       fader("Soft edge", now.soft, (soft, gesture) => set({ soft }, gesture), "soft"),
       fader("Opacity", now.opacity, (opacity, gesture) => set({ opacity }, gesture), "zone opacity"),
       tick("Everything around it instead", now.outside, (outside) => set({ outside }), "outside"),
-      tick("On", now.on, (on) => set({ on }), "zone on")),
+      tick("On", now.on, (on) => set({ on }), "zone on"),
+      backToDefaults("zones", now, PICTURE, set, "picture defaults")),
     el("div", { className: "line" },
       press("Duplicate", () => {
-        const fresh = addZone(now.shape, now.points.map(([x, y]) => [clamp(x + 0.03), clamp(y + 0.05)]));
-        edit([{ ...fresh, value: { ...copy(now), id: undefined, name: `${now.name} copy`.slice(0, 40), points: fresh.value.points, frame: null } }]);
+        const aside = ([x, y]) => [clamp(x + 0.03), clamp(y + 0.05)], fresh = addZone(now.shape, now.points.map(aside));
+        edit([{ ...fresh, value: { ...copy(now), id: undefined, name: `${now.name} copy`.slice(0, 40), points: fresh.value.points, frame: null, path: now.path.map(aside) } }]);
       }),
-      press("Delete zone", () => { corner = null; removeCornerOrZone(); })),
+      press("Delete zone", () => { corner = stop = null; removeCornerOrZone(); })),
   ];
+}
+
+function reform(now, facts) {
+  corner = stop = null;
+  actThen("reform", { zone: now.id, ...facts });
+}
+
+/* ---------- movement ---------- */
+function movementPanel(now, set) {
+  const { path } = now, unit = now.lap_unit, say = (value) => (unit === "bars" ? `${value} ${value > 1 ? "bars" : "bar"}` : value < 60 ? `${value} s` : clock(value));
+  const ready = el("div", { className: "steps" }, Object.entries(PATH_NAMES).map(([kind, label]) => press(label, () => { corner = stop = null; actThen("travel", { zone: now.id, kind }); }, { key: `path ${kind}` })));
+  if (!path.length) return el("div", { className: "panel stack" }, el("h3", { textContent: "Movement" }), el("p", { textContent: "Let this zone travel along a path. Choose one to begin with, then drag its points." }), ready);
+  const other = unit === "bars" ? "seconds" : "bars", gap = (lap) => Math.abs(secondsOf(lap, other) - secondsOf(now.lap, unit));
+  return el("div", { className: "panel stack" },
+    el("h3", { textContent: "Movement" }),
+    tick("Move", now.moves, (moves) => set({ moves }), "moves"),
+    el("p", { textContent: "Drag the numbered points on the picture. A small dot between two of them adds one." }),
+    choose1(WAY_NAMES, now.way, (way) => set({ way }), "way"),
+    el("p", { textContent: WAY_HELP[now.way] }),
+    stepper("Once around takes", now.lap, LAPS[unit], say, (lap) => set({ lap }), "lap"),
+    choose1({ seconds: "Time", bars: "Bars of the music" }, unit, (fresh) => { if (fresh !== unit) set({ lap_unit: other, lap: LAPS[other].reduce((best, lap) => (gap(lap) < gap(best) ? lap : best)) }); }, "lap unit"),
+    unit === "bars" ? el("p", { textContent: live.tempo ? `The zone follows the music: ${Math.round(live.tempo)} beats per minute.` : "Nobody tells the tempo now. Bars count at 120 beats per minute." }) : null,
+    choose1({ true: "Curves", false: "Straight lines" }, String(now.curved), (curved) => set({ curved: curved === "true" }), "curved"),
+    choose1(FACING_NAMES, now.facing, (facing) => set({ facing }), "facing"),
+    fader("Begins at", now.lead, (lead, gesture) => set({ lead }, gesture), "lead"),
+    el("p", { textContent: "Give several zones the same path and another beginning, and they follow each other." }),
+    el("div", { className: "line" },
+      press("Add point", () => addStop(stop === null ? path.length : stop + 1), { disabled: path.length >= MOST_STOPS }),
+      press("Remove point", removeStop, { disabled: stop === null || path.length < 3 }),
+      press("Remove path", () => { corner = stop = null; set({ path: [] }); })),
+    backToDefaults("zones", now, TRAVEL, set, "movement defaults"),
+    el("h3", { textContent: "Begin again with" }), ready);
+}
+
+/* A point between two others, or after the last one. */
+function addStop(at) {
+  const { path, way } = zone(zoneId), before = path[at - 1], next = path[at] || (way === "loop" ? path[0] : null), last = path[at - 2] || path[0];
+  if (path.length >= MOST_STOPS) return;
+  const place = next ? middle([before, next]) : before.map((value, axis) => Math.min(0.95, Math.max(0.05, value + (value - last[axis]) / 2)));
+  stop = at;
+  corner = null;
+  setZone(zoneId, { path: [...path.slice(0, at), place, ...path.slice(at)] });
+}
+
+/* The path begins where the zone is, so the zone moves to the next point if the first one goes. */
+function removeStop() {
+  const now = zone(zoneId), { path } = now;
+  if (stop === null || path.length < 3) { if (stop !== null) toast("A path needs two points. Remove path takes away all of it."); return; }
+  const by = stop ? [0, 0] : [0, 1].map((axis) => path[1][axis] - path[0][axis]), go = (point) => point.map((value, axis) => clamp(value + by[axis]));
+  const value = { path: path.filter((_, i) => i !== stop), points: now.points.map(go), frame: now.frame && now.frame.map(go) };
+  stop = null;
+  setZone(zoneId, value);
+}
+
+/* ---------- ready shapes and letters ---------- */
+const sample = ({ lines, wide }) => draw("svg", { viewBox: `-4 -4 ${100 * Math.max(1, wide) + 8} ${100 * Math.max(1, 1 / wide) + 8}`, "aria-hidden": "true" },
+  draw("path", { d: lines.map((ring) => `M${ring.map(([x, y]) => `${(x * 100 * Math.max(1, wide)).toFixed(1)} ${(y * 100 * Math.max(1, 1 / wide)).toFixed(1)}`).join("L")}Z`).join(""), "fill-rule": "evenodd" }));
+
+function chooseFigure(title, onPick) {
+  if (!forms) { toast("The shapes are still loading"); return; }
+  openDialog(title, [el("div", { className: "wall" }, Object.entries(forms.figures).map(([key, figure]) => el("button", { type: "button", onClick: () => { closeDialog(); onPick({ shape: "figure", figure: key }); } },
+    sample(figure), el("span", { textContent: figure.name }))))]);
+}
+
+function chooseText(title, now, onPick) {
+  const input = el("input", { type: "text", maxLength: forms?.most || 24, value: now, placeholder: "A word, a name or a number", "aria-label": "Text", autocomplete: "off" });
+  const use = (letters) => { if (letters.trim()) { closeDialog(); onPick({ shape: "text", text: letters.trim() }); } };
+  input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); use(input.value); } };     // or it would press the button that gets the focus back
+  openDialog(title, [
+    el("div", { className: "line save" }, input, press("Use it", () => use(input.value), { className: "main" })),
+    el("p", { textContent: "Or one letter or number. Each is a zone of its own, so it can show and do something of its own." }),
+    el("div", { className: "wall letters" }, [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789&!?#+-.*/@$%"].map((letter) => press(letter, () => use(letter)))),
+  ]);
 }
 
 function zoneList() {
@@ -428,7 +621,7 @@ function zoneList() {
   if (offers?.zones.length) return offerPanel();
   return [
     el("p", { textContent: zones.length ? "A zone is a place on your stage: a wall, a screen, a box. Tap one to change it." : "There is no zone yet. Add one, or let the studio find the surfaces in your room." }),
-    el("div", { className: "list" }, zones.map((each) => el("button", { type: "button", onClick: () => { zoneId = each.id; corner = null; act("point", { zone: each.id }); drawMapping(); }, data: { key: each.id } },
+    el("div", { className: "list" }, zones.map((each) => el("button", { type: "button", onClick: () => { zoneId = each.id; corner = stop = null; act("point", { zone: each.id }); drawMapping(); }, data: { key: each.id } },
       el("span", { textContent: each.name }),
       el("small", { textContent: each.on ? each.layers.map((id) => layer(id)?.name).filter(Boolean).join(", ") || "Shows nothing" : "Off" })))),
   ];
@@ -473,6 +666,7 @@ function layerCard(each, at, count) {
       choose1(BLEND_NAMES, each.blend, (blend) => set({ blend }), `blend ${each.id}`),
       el("p", { textContent: BLEND_HELP[each.blend] }),
       el("p", { data: { cost: "" } }),
+      backToDefaults("layers", each, ["on", "opacity", "blend"], set, `defaults ${each.id}`),
       el("div", { className: "line" },
         press("Move up", () => edit([{ part: "layers", do: "move", id: each.id, to: at + 1 }]), { disabled: at === count - 1, key: `up ${each.id}` }),
         press("Move down", () => edit([{ part: "layers", do: "move", id: each.id, to: at - 1 }]), { disabled: at === 0, key: `down ${each.id}` }),
@@ -643,6 +837,8 @@ function finding() {
 
 /* ---------- saved mappings ---------- */
 function savedMappings() {
+  const again = press("Start over", () => {});
+  twice(again, "Tap again to start over", async () => { if (await act("start over")) { closeDialog(); zoneId = openLayer = ""; corner = stop = null; drawMapping(); } });
   const name = el("input", { type: "text", maxLength: 40, value: plan.name, placeholder: "Name, such as the venue", "aria-label": "Name" });
   openDialog("Mappings", [
     el("div", { className: "line save" }, name, press("Save", async () => { if (await act("save", { name: name.value })) { closeDialog(); toast(`Saved as ${plan.name}`); } }, { className: "main" })),
@@ -652,6 +848,7 @@ function savedMappings() {
           if (e.target.dataset.sure) { if (await act("delete", { name: each })) savedMappings(); } else { e.target.dataset.sure = "1"; e.target.textContent = "Tap again"; }
         })))),
     plan.saved.length ? null : el("p", { textContent: "Save the zones and layers for each place where you play." }),
+    el("div", { className: "stack row" }, el("p", { textContent: "One zone and one layer, as at first. Saved mappings stay, and Undo brings back what is there now." }), again),
   ]);
 }
 
@@ -680,7 +877,7 @@ function drawMapping() {
   all("[data-part]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.part === part)));
   for (const name of ["zones", "layers", "setlists"]) $(`map-${name}`).hidden = part !== name;
   const now = zone(zoneId), { layers, zones } = plan.mapping;
-  if (part === "zones") fill($("map-zones"), JSON.stringify([now && { ...now, points: now.points.length }, corner, layers.map((each) => [each.id, each.name]), now ? 0 : zones.map((each) => [each.name, each.on, each.layers]),
+  if (part === "zones") fill($("map-zones"), JSON.stringify([now && { ...now, points: now.points.length, path: now.path.length }, corner, stop, Boolean(forms), layers.map((each) => [each.id, each.name]), now ? 0 : zones.map((each) => [each.name, each.on, each.layers]),
     offers?.zones.length, [...offers?.taken || []]]), () => (now ? zonePanel(now) : zoneList()));
   if (part === "layers") fill($("map-layers"), JSON.stringify([layers, openLayer, zones.map((each) => each.layers), plan.setlists]), layersPanel);
   if (part === "setlists") drawSetlists();
@@ -735,6 +932,9 @@ canvas.onkeydown = canvasKey;
 all("[data-on]").forEach((b) => { b.onclick = () => act("switch", { on: b.dataset.on === "true" }); });
 all("[data-part]").forEach((b) => { b.onclick = () => { part = b.dataset.part; drawMapping(); }; });
 all("[data-add-zone]").forEach((b) => { b.onclick = () => { if (plan.mapping.zones.length >= 32) toast("There is room for 32 zones"); else edit([addZone(b.dataset.addZone)]); }; });
+const roomFor = (go) => { if (plan.mapping.zones.length >= 32) toast("There is room for 32 zones"); else go(); };
+$("map-figure").onclick = () => roomFor(() => chooseFigure("Add a shape", addForm));
+$("map-text").onclick = () => roomFor(() => chooseText("Add letters or a number", "", addForm));
 $("map-undo").onclick = () => act("undo");
 $("map-redo").onclick = () => act("redo");
 $("map-saved").onclick = savedMappings;
