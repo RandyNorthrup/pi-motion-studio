@@ -9,10 +9,10 @@ import pygame
 import pytest
 
 from motion_studio.engine.render import Texture
-from motion_studio.lightshow import finder, keypad, shapepicker, shapes
+from motion_studio.lightshow import finder, keypad, mapdesk, shapepicker, shapes
 from motion_studio.lightshow.desk import Desk
 from motion_studio.lightshow.mapdesk import FOUND, LAYERS, MAPPING, MOVEMENT, ROW, STRIP, ZONES
-from motion_studio.lightshow.mapping import Mapping
+from motion_studio.lightshow.mapping import Mapping, Zone
 from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.sync.hub import Sync
 from stagehand import Pad
@@ -427,6 +427,35 @@ def test_the_audience_never_sees_the_editor(stage, player):
     studio.apply({"live": False})
     stage.run(0.1)
     assert drawn[0][:2] == ("z1", 0)
+
+
+@pytest.fixture()
+def drawn(stage, monkeypatch):
+    """The outlines that had to be worked out, and the zones and strips that were painted."""
+    seen, lines, strip = [], mapdesk.outlines, mapdesk.MapDesk._draw_strip
+    monkeypatch.setattr(mapdesk, "outlines", lambda zone: (seen.append(zone.text or zone.figure or zone.shape), lines(zone))[1])
+    monkeypatch.setattr(mapdesk.MapDesk, "_draw_strip", lambda *facts: (seen.append("strip"), strip(*facts)))
+    mapdesk.strokes.cache_clear()
+    stage.gfx._kept.clear()
+    return seen
+
+
+def test_only_the_outline_that_changes_is_worked_out_again(stage, player, drawn):
+    plans, editor = stage.studio.plans, player.desk.map
+    plans.change(Mapping(zones=tuple(Zone(f"z{number}", letter, "text", shapes.rectangle(0.1 * number, 0.2, 0.1 * number + 0.08, 0.4), layers=("l1",), text=letter) for number, letter in enumerate("ABCDEF", 1))))
+    plans.switch(True)
+    player.desk.do("map")
+    stage.run(0.3)
+    assert sorted(word for word in drawn if word != "strip") == list("ABCDEF") and drawn.count("strip") <= 2, "not again for each step of the way in"
+    drawn.clear()
+    for step in range(1, 10):
+        plans.change(plans.mapping.with_zone("z1", points=tuple((x + 0.004 * step, y + 0.01) for x, y in plans.mapping.zone("z1").points)))
+        stage.run(1 / 60)
+    assert drawn == [], "one that only moves keeps its lines"
+    (x, y), *others = plans.mapping.zone("z1").points
+    plans.change(plans.mapping.with_zone("z1", points=((x - 0.02, y), *others)))
+    stage.run(1 / 60)
+    assert editor.zone.id == "z1" and drawn == ["A"], "a corner alone changes the lines of its own zone"
 
 
 def test_the_strip_gets_out_of_the_way(stage, player):

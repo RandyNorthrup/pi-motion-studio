@@ -629,15 +629,15 @@ class Desk:
         buttons = [(button.caption() if callable(button.caption) else button.caption, button.value(), button.caption == self._beat_from) for button in self.buttons]
         beat = int(studio.clock.bar_position) if studio.clock and studio.clock.tempo else None
         about = self.buttons[self.focus].about
-        shown = alpha, f"#{picture.id}  {picture.name}" if picture else "", about() if callable(about) else about, self.hint(), studio.live, studio.blackout, self.focus, beat, buttons
-        self.gfx.keep("bar", shown, lambda: self._paint_bar(*shown))
+        shown = 1.0, f"#{picture.id}  {picture.name}" if picture else "", about() if callable(about) else about, self.hint(), studio.live, studio.blackout, self.focus, beat, buttons
+        self.gfx.keep("bar", shown, lambda: self._paint_bar(*shown), alpha, (1 - alpha) * 24)
 
     def hint(self):
         """The two buttons that help everywhere."""
         return f"{self.inputs.home}: help     Press right stick: default" if self.inputs.pads else "F1: help     Home: default"
 
     def _paint_bar(self, alpha, name, about, hint, live, blackout, focus, now, buttons):
-        gfx, y = self.gfx, BAR_Y + (1 - alpha) * 24
+        gfx, y = self.gfx, BAR_Y
         gfx.rect(0, y - 110, W, H, PANEL, 0.95 * alpha)
         gfx.text(name, 22, y - 86, 24, SOFT, align=0.0, alpha=alpha, fit=W - 520)
         gfx.text(hint, W - (104 if live else 22), y - 86, 20, SOFT, align=1.0, alpha=alpha, fit=420)
@@ -681,7 +681,7 @@ class Desk:
         cards = [(entry["id"], entry["name"], entry["liked"], entry["hidden"], pictures.get(entry["id"])) for entry in self.entries]
         waiting = self._coming is not None or self._wanted is not None
         hint = ("Type a name or a number" if not self.inputs.pads else "L2: search or number" if self.inputs.playstation else "LT: search or number") if not self.text else ""
-        self.gfx.keep("list", (alpha, self.text, hint, self.pool, self.count, self.page, self.pages, self.spot, waiting, cards), lambda: self._paint_list(alpha, pictures, hint))
+        self.gfx.keep("list", (self.text, hint, self.pool, self.count, self.page, self.pages, self.spot, waiting, cards), lambda: self._paint_list(1.0, pictures, hint), alpha)
 
     def _paint_list(self, alpha, pictures, hint):
         gfx = self.gfx

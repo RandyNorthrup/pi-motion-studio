@@ -242,6 +242,7 @@ class Renderer:
         self._quads = bytearray(MAX_QUADS * _QUAD.size)
         self._quad_floats = np.frombuffer(self._quads, np.float32).reshape(MAX_QUADS, 4, 5)
         self._quad_colors = np.frombuffer(self._quads, np.uint32).reshape(MAX_QUADS, 4, 5)[:, :, 4]
+        self._quad_lights = np.frombuffer(self._quads, np.uint8).reshape(MAX_QUADS, 4, 20)[:, :, 16:]
         self._used = 0                         # quads of this frame
         self._last = None                      # the command that the next draw may extend
         self._unit = 0
@@ -409,22 +410,37 @@ class Renderer:
         self._quad_floats[first:first + n, :, :4] = shape + np.array((x, y, 0, 0), np.float32)
         self._quad_colors[first:first + n] = self.tint(color, alpha)
 
-    def record(self, paint):
-        """Draw with ``paint``, which may only use ``quad`` and ``patches``, and return what ``repeat`` needs to draw the same again."""
+    def record(self, paint, alpha=1.0, down=0.0):
+        """Draw with ``paint``, which may only use ``quad`` and ``patches``, and return what ``repeat`` needs to draw the same again.
+
+        Only what is drawn now is faded and moved, not what is returned.
+        """
         first, commands, self._last = self._used, self._waiting[-1][2], None
         before = len(commands)
         paint()
         self._last = None
-        return bytes(self._quads[first * _QUAD.size:self._used * _QUAD.size]), [(command[1], command[3]) for command in commands[before:]]
+        recorded = bytes(self._quads[first * _QUAD.size:self._used * _QUAD.size]), [(command[1], command[3]) for command in commands[before:]]
+        self._fade(first, alpha, down)
+        return recorded
 
-    def repeat(self, recorded):
-        """Draw what was recorded. The images have to be there still."""
+    def repeat(self, recorded, alpha=1.0, down=0.0):
+        """Draw what was recorded, with less opacity or so many points further down. The images have to be there still."""
         quads, draws = recorded
-        start = self._used * _QUAD.size
+        first = self._used
+        start = first * _QUAD.size
         if start + len(quads) <= len(self._quads):
             self._quads[start:start + len(quads)] = quads
             for name, count in draws:
                 self._reserve(name, count)
+            self._fade(first, alpha, down)
+
+    def _fade(self, first, alpha, down):
+        """Change all quads from the ``first`` on. Their colors are premultiplied, so this is all that opacity does to them."""
+        if alpha < 1:
+            lights = self._quad_lights[first:self._used]
+            lights[...] = lights * max(0.0, alpha)
+        if down:
+            self._quad_floats[first:self._used, :, 1] += down
 
     def lend(self, most):
         """Memory for quads that other code writes: the address of the first, and for how many there is room.

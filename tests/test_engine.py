@@ -168,6 +168,30 @@ def test_a_menu_is_painted_once_and_then_repeated(gfx, quarters):
     assert len(painted) == 2
 
 
+def test_a_menu_that_fades_in_is_painted_only_once(gfx):
+    painted = []
+
+    def paint(alpha=1.0, down=0):
+        painted.append(alpha)
+        gfx.screen((90, 90, 90), 0.5 * alpha)
+        gfx.plate(300, 300 + down, 200, 80, (200, 40, 40), 0.8 * alpha)
+        gfx.text("Zones", 300, 300 + down, 40, alpha=alpha)
+
+    def frame(draw):
+        gfx.ren.clear((0, 60, 0, 255))
+        gfx.rect(300, 280, 300, 40, (0, 0, 255))        # what lies below shines through
+        draw()
+        gfx.rect(0, 0, 50, 50, (0, 255, 0))             # and what comes later is left alone
+        return gfx.ren.screenshot().astype(int)
+
+    frames = [frame(lambda alpha=alpha: gfx.keep("fading", "a", paint, alpha, 8 * (1 - alpha))) for alpha in (0.25, 0.5, 1.0, 0.5)]
+    assert painted == [1.0]
+    np.testing.assert_array_equal(frames[1], frames[3], "fading leaves nothing behind")
+    for alpha, seen in zip((0.25, 0.5, 1.0), frames, strict=False):
+        by_hand = frame(lambda alpha=alpha: paint(alpha, 8 * (1 - alpha)))[60:]
+        assert np.abs(seen[60:] - by_hand).max() <= 4, "as if everything in it had less opacity"
+
+
 def test_text_can_be_limited_and_aligned(gfx):
     def extent(**options):
         gfx.ren.clear()

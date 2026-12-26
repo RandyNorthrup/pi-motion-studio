@@ -171,8 +171,8 @@ class SoundDesk:
         columns = tuple(tuple((row.key, row.label, row.hint, row.on, bool(row.press), y) for row, y in self._seen(column)) for column in (0, 1))
         chosen = tuple([row for row in self.rows(column) if row.press][self._at([row for row in self.rows(column) if row.press], column)].key for column in (0, 1))
         pads = self.desk.inputs
-        shown = alpha, columns, tuple(self._place(column) for column in (0, 1)), self.column, chosen, source.input.name if source else "", silent, self.studio.show_sensitivity, bool(pads.pads), pads.playstation
-        self.gfx.keep("sound", shown, lambda: self._paint(*shown))
+        shown = 1.0, columns, tuple(self._place(column) for column in (0, 1)), self.column, chosen, source.input.name if source else "", silent, self.studio.show_sensitivity, bool(pads.pads), pads.playstation
+        self.gfx.keep("sound", shown, lambda: self._paint(*shown), alpha)
         self.gfx.rect(LEFT, H - 88, (WIDE - 6) * level, 12, GREEN, alpha)      # it moves all the time, so it is no part of the page
 
     def _paint(self, alpha, columns, places, column, chosen, name, silent, sensitivity, pads, playstation):

@@ -458,6 +458,45 @@ def test_a_corner_that_is_dragged(gfx, work):
     assert masks.REST < frames < masks.REST + 15 and mask.image.tex.width == mask.size[0]
 
 
+@pytest.mark.parametrize("facts", [{"shape": "ellipse"}, {"shape": "figure", "figure": "star", "soft": 0.3}, {"shape": "text", "text": "8"},
+                                   {"shape": "ellipse", "path": ((0.3, 0.3), (0.6, 0.3))}])
+def test_a_shape_that_is_moved_takes_its_image_along_and_gets_a_new_one_when_it_rests(gfx, work, facts):
+    def zone(step):
+        return Zone("z1", "", points=shapes.rectangle(*(round(at + step * by, 5) for at, by in zip((0.2, 0.3, 0.3, 0.5), (0.00123, 0.00077) * 2, strict=True))), fit="cover", **facts)
+
+    def look(compositor, zone):
+        gfx.ren.clear()
+        for _, place in compositor.places([zone]):
+            compositor.draw(place, (255, 255, 255))
+        seen = gfx.ren.screenshot().astype(int)[:, :, 0]
+        gfx.ren.present()
+        return seen
+
+    _, (mask,) = work([zone(0)])
+    for step in range(1, 40):
+        assert work([zone(step)]) == (0, [mask]), "nothing is painted while it moves"
+    compositor = Compositor(gfx.ren)
+    settled(compositor, [zone(0)])
+    for step in 7, 23, 39:
+        assert np.abs(look(compositor, zone(step)) - look(Compositor(gfx.ren), zone(step))).mean() < 0.12, "it is where it belongs"
+    for _ in range(masks.REST + 3):
+        look(compositor, zone(39))
+    np.testing.assert_array_equal(look(compositor, zone(39)), look(Compositor(gfx.ren), zone(39)), "as if it had always been there")
+    assert not compositor._places["z1"].lent
+
+
+def test_a_shape_that_comes_from_outside_of_the_display_gets_the_rest_of_its_outline(work):
+    def zone(left, **facts):
+        return Zone("z1", "", "ellipse", shapes.rectangle(left, 0.3, left + 0.1, 0.5), **facts)
+    _, (mask,) = work([zone(-0.05)])
+    assert work([zone(0.05)])[1] != [mask], "half of it was missing"
+    _, (mask,) = work([zone(0.05, outside=True)])
+    assert work([zone(0.06, outside=True)])[1] != [mask], "all around it is lit, up to the edges"
+    _, (mask,) = work([zone(0.06)])
+    turned = replace(zone(0.06), points=((0.06, 0.3), (0.16, 0.31), (0.16, 0.5), (0.06, 0.5)))
+    assert work([turned])[1] != [mask], "one corner alone is another outline"
+
+
 def test_a_fader_does_not_paint_the_outline_again(work):
     zone = polygon(1, star(size=(100, 100)))
     _, (mask,) = work([zone])

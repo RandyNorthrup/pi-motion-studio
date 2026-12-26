@@ -70,8 +70,8 @@ class HelpSheet:
 
     def draw(self, alpha, screen):
         inputs, studio = self.desk.inputs, self.desk.studio
-        shown = alpha, screen, self.table, inputs.playstation, inputs.home, studio.home, bool(inputs.pads)
-        self.gfx.keep("help", shown, lambda: self._paint(*shown))
+        shown = 1.0, screen, self.table, inputs.playstation, inputs.home, studio.home, bool(inputs.pads)
+        self.gfx.keep("help", shown, lambda: self._paint(*shown), alpha)
 
     def _paint(self, alpha, screen, table, playstation, button, home, pads):
         gfx = self.gfx
