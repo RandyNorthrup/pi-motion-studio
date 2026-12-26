@@ -17,9 +17,12 @@ for. Gray: something that happens once.
 """
 
 from dataclasses import dataclass, field
+from functools import lru_cache
+import threading
 import uuid
 import zlib
 
+from ..pace import easy
 from .board import FAVORITES, LAYERS, SCENES, SETLISTS, ZONES
 from .osc import ALIVE, ASK, HELLO
 from .sync.clock import KINDS
@@ -113,22 +116,37 @@ USUAL = {
 STILL = {"grabFocus": False, "interactive": False}      # a touch goes to what lies below
 
 
-def _node(control, place):
-    properties = USUAL | control.more | {"frame": tuple(map(float, control.frame))}
+@lru_cache(maxsize=512, typed=True)
+def _look(names, *values):
+    """The properties before the frame and those behind it, as the app sorts them. Hundreds of controls look the same."""
+    properties = USUAL | dict(zip(names, values, strict=True))
+    return tuple("".join(_property(name, properties[name]) for name in sorted(properties) if (name < "frame") == before) for before in (True, False))
+
+
+def _pieces(control, place=""):
+    """The text of a control and of all that is inside of it, one after another."""
+    before, behind = _look(tuple(control.more), *control.more.values())
     # The number of a control only depends on its place, so that the same table gives the same file.
-    parts = [f"<node ID='{uuid.uuid5(uuid.NAMESPACE_OID, 'motionstudio' + place)}' type='{control.kind}'><properties>"]
-    parts += [_property(name, properties[name]) for name in sorted(properties)]
+    parts = [f"<node ID='{uuid.uuid5(uuid.NAMESPACE_OID, 'motionstudio' + place)}' type='{control.kind}'><properties>",
+             before, _property("frame", tuple(map(float, control.frame))), behind]
     values = control.values | {"touch": (False, 0)}
     parts += ["</properties><values>", *(_value(name, *value) for name, value in values.items()), "</values>"]
     if control.osc:
         parts += ["<messages>", *map(_message, control.osc), "</messages>"]
-    if control.children:
-        parts += ["<children>", *(_node(child, f"{place}/{number}") for number, child in enumerate(control.children)), "</children>"]
-    return "".join(parts) + "</node>"
+    yield "".join(parts) + "<children>" * bool(control.children)
+    for number, child in enumerate(control.children):
+        yield from _pieces(child, f"{place}/{number}")
+    yield "</children>" * bool(control.children) + "</node>"
 
 
-def pack(root):
-    return zlib.compress(f"<?xml version='1.0' encoding='UTF-8'?><lexml version='5'>{_node(root, '')}</lexml>".encode(), 9)
+def pack(root, rest=lambda: None):
+    """The file. ``rest`` is called after each control."""
+    zipped = zlib.compressobj(9)
+    parts = [zipped.compress(b"<?xml version='1.0' encoding='UTF-8'?><lexml version='5'>")]
+    for piece in _pieces(root):
+        parts.append(zipped.compress(piece.encode()))
+        rest()
+    return b"".join((*parts, zipped.compress(b"</lexml>"), zipped.flush()))
 
 
 # -- controls --------------------------------------------------------------------------------------
@@ -314,8 +332,8 @@ def tell(kind, number=0):
 class Layout:
     """Puts controls on pages. ``table`` has the parameters by their path."""
 
-    def __init__(self, table, *, phone=False):
-        self.table, self.phone = {parameter.path: parameter for parameter in table}, phone
+    def __init__(self, table, *, phone=False, rest=lambda: None):
+        self.table, self.phone, self.rest = {parameter.path: parameter for parameter in table}, phone, rest
         self.wide, self.high = SIZES["phone" if phone else "tablet"]
         self.bar, self.tabs, self.inner = (108, 60, 46) if phone else (76, 60, 48)     # how high the bar and the rows of tabs are
         self.small, self.usual, self.large = (16, 18, 22) if phone else (18, 20, 26)
@@ -324,6 +342,7 @@ class Layout:
     # -- one control with what is written on it -------------------------------------------------------------
     def add(self, *controls):
         self.controls += controls
+        self.rest()
 
     def within(self, frame, fill, **more):
         """A group whose controls ``fill`` puts at places inside of it."""
@@ -717,6 +736,18 @@ class Layout:
         return Control("GROUP", (0, 0, self.wide, self.high), STILL | {"name": "Motion Studio", "script": SCRIPT}, children=self.controls)
 
 
-def layout(table, *, phone=False):
-    """The file for a table of parameters."""
-    return pack(Layout(table, phone=phone).build())
+def layout(table, *, phone=False, rest=lambda: None):
+    """The file for a table of parameters. ``rest`` is called after each step."""
+    return pack(Layout(table, phone=phone, rest=rest).build(), rest)
+
+
+_made, _making = {}, threading.Lock()       # {for a phone: (what the table was like, the file)}
+
+
+def kept(table, *, phone=False):
+    """The same for a running show: made slowly enough for the picture, and only again when the table has changed."""
+    like = [(parameter.path, parameter.kind, parameter.label, parameter.low, parameter.high, parameter.choices, parameter.unit) for parameter in table]
+    with _making:       # several phones may want it at the same time
+        if _made.get(phone, (None,))[0] != like:
+            _made[phone] = like, layout(table, phone=phone, rest=easy())
+        return _made[phone][1]
