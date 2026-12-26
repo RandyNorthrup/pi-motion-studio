@@ -138,6 +138,7 @@ FIGURES = {
     "moon": ("Moon", [moon()]),
     "ring": ("Ring", [arc(0, 0, 1, 0, 360, 97)[:-1], arc(0, 0, 0.62, 0, 360, 73)[:-1]]),
     "frame": ("Frame", [[(0, 0), (1.6, 0), (1.6, 0.9), (0, 0.9)], [(0.14, 0.14), (1.46, 0.14), (1.46, 0.76), (0.14, 0.76)]]),
+    "square": ("Square frame", [[(0, 0), (1, 0), (1, 1), (0, 1)], [(0.13, 0.13), (0.87, 0.13), (0.87, 0.87), (0.13, 0.87)]]),
     "half": ("Half circle", [arc(0, 0, 1, 180, 360, 60)]),
     "drop": ("Drop", [[(0, -1.7), *arc(0, 0, 1, -36, 216, 80)]]),
     "shield": ("Shield", [[(0, 0), (1, 0), *arc(0, 0.45, 1, 0, 60, 24), *[(1 - x, y) for x, y in arc(0, 0.45, 1, 60, 0, 24)]]]),
@@ -159,6 +160,16 @@ def united(rings, close=2.5):
         count += part.astype(np.int8) * (1 if area(ring) > 0 else -1)
     found, _ = cv2.findContours((count > 0).astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
     return [((cv2.approxPolyDP(ring, close, True).reshape(-1, 2) - 4) / scale + low).tolist() for ring in found if cv2.contourArea(ring) > 60]
+
+
+def hanging(rings, deep):
+    """The same on a string, as over the bed of a baby. ``deep`` is how far the string goes into it."""
+    every = np.concatenate([np.asarray(ring, float) for ring in rings])
+    low, high = every.min(0), np.ptp(every, 0)[1]
+    rings = [((np.asarray(ring, float) - low) / high).tolist() for ring in rings]
+    middle = float(np.ptp(every, 0)[0] / high / 2)
+    top = min(y for ring in rings for x, y in ring if abs(x - middle) < 0.1)      # a heart has a dent there
+    return united([*rings, [(middle - 0.022, -2), (middle + 0.022, -2), (middle + 0.022, top + deep), (middle - 0.022, top + deep)]])
 
 
 def figure(rings):
@@ -190,6 +201,7 @@ def main():
                for key, (name, rings) in FIGURES.items()}
     figures |= {key: [name, [[value for point in ring for value in point] for ring in figure(outlined(draw(letters["\u05e9"][1]) if key == "dreidel" else draw()))]]
                 for key, (name, draw) in DRAWINGS.items()}
+    figures |= {f"hanging {key}": [f"Hanging {key}", [[value for point in ring for value in point] for ring in figure(hanging(FIGURES[key][1], deep))]] for key, deep in (("moon", 0.04), ("star", 0.2), ("cloud", 0.1), ("heart", 0.2))}
 
     def lines(table):
         return ",\n".join(f"  {json.dumps(key, ensure_ascii=False)}: {json.dumps(value, separators=(',', ':'))}" for key, value in table.items())

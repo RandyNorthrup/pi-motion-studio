@@ -223,6 +223,17 @@ def web():
     return parts
 
 
+def firework():
+    """Sparks that fly apart, in two rounds, each with a tail."""
+    parts = [("+", circle(0, 0, 3.4))]
+    for i in range(12):
+        near, far, last, thick = (13, 37, 46, 1.9) if i % 2 == 0 else (18, 28, 35, 1.5)
+        parts += [("+", turned(np.array(((-0.5, -near), (0.5, -near), (thick, -far), (-thick, -far))), 30 * i)), ("+", turned(circle(0, -last, thick * 1.5), 30 * i))]
+    for i in range(12):
+        parts.append(("+", turned(circle(0, -24 if i % 2 else -51, 1.3), 30 * i + 15)))
+    return parts
+
+
 # -- holidays with letters --------------------------------------------------------------------------------------
 def dreidel(letter):
     """A spinning top with a Hebrew letter on it, which comes as its closed lines."""
@@ -330,7 +341,7 @@ def piano():
 DRAWINGS = {
     "cake": ("Cake", cake), "candle": ("Candle", candle), "balloon": ("Balloon", balloon), "glasses": ("Champagne", glasses), "rings": ("Rings", rings), "crown": ("Crown", crown), "tiara": ("Tiara", tiara),
     "butterfly": ("Butterfly", butterfly), "flower": ("Flower", flower), "cap": ("Graduation", cap), "david": ("Star of David", david), "menorah": ("Menorah", menorah), "flames": ("Nine flames", flames),
-    "dreidel": ("Dreidel", dreidel), "tree": ("Fir tree", tree), "snowflake": ("Snowflake", snowflake), "pumpkin": ("Pumpkin", pumpkin), "bat": ("Bat", bat), "web": ("Web", web), "sun": ("Sun", sun), "palm": ("Palm tree", palm),
+    "dreidel": ("Dreidel", dreidel), "tree": ("Fir tree", tree), "snowflake": ("Snowflake", snowflake), "pumpkin": ("Pumpkin", pumpkin), "bat": ("Bat", bat), "web": ("Web", web), "firework": ("Firework", firework), "sun": ("Sun", sun), "palm": ("Palm tree", palm),
     "garland": ("Garland", garland), "disco": ("Disco ball", disco), "record": ("Record", record), "boombox": ("Boombox", boombox), "guitar": ("Guitar", guitar), "saw": ("Saw blade", saw), "maraca": ("Maraca", maraca),
     "sax": ("Saxophone", sax), "piano": ("Piano keys", piano), "cocktail": ("Cocktail", cocktail),
 }

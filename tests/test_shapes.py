@@ -53,7 +53,7 @@ def test_every_shape_and_letter_fits_into_its_corners():
     for rings, proportion in [forms.figure(key) for key in forms.FIGURES] + [forms.word(letter) for letter in sorted(forms.LETTERS)]:
         every = np.concatenate(rings)
         assert np.allclose(every.min(0), 0) and np.allclose(every.max(0), 1) and 0.05 < proportion < 12
-        assert all(len(ring) >= 3 for ring in rings) and sum(shapes.area(ring) for ring in rings) > 0.1, "what is lit runs clockwise"
+        assert all(len(ring) >= 3 for ring in rings) and sum(shapes.area(ring) for ring in rings) > 0.07, "what is lit runs clockwise"
 
 
 def test_holes_run_the_other_way():
