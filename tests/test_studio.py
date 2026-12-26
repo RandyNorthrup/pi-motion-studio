@@ -8,7 +8,7 @@ import pytest
 
 from motion_studio import app, auth, config
 from motion_studio.lightshow import library, native
-from motion_studio.studio import MOST_COMPUTERS, SETTINGS, Studio
+from motion_studio.studio import DEFAULTS, MOST_COMPUTERS, SETTINGS, Studio
 
 
 def test_values_are_checked_and_limited(studio):
@@ -36,6 +36,20 @@ def test_settings_survive_a_restart(studio):
     assert (after.show_seconds, after.live, after.show_key, after.input, after.speaker) == (45, True, "abc", "plughw:CARD=C920,DEV=0", "off")
     assert after.show_change == "cut" and not after.blackout and not after.fade, "nobody wants to look for the picture after a restart"
     assert after.identity == studio.identity and len(after.identity) == 16
+
+
+def test_one_setting_or_all_go_back_to_their_defaults(studio):
+    studio.apply({"show_order": "loop", "show_seconds": 60, "live": True, "blackout": True})
+    studio.choose_input("line", "Line in")
+    studio.choose_input("computer:1", "Laptop")
+    studio.plans.save_as("Barn")
+    studio.reset("show_order")
+    assert studio.show_order == "one" and studio.show_seconds == 60 and studio.input
+    studio.reset()
+    assert {name: getattr(studio, name) for name in DEFAULTS} == {**DEFAULTS, "live": True} and not studio.input
+    assert "Barn" in studio.plans.saved and studio.computers == {"computer:1": "Laptop"}, "what somebody has made or allowed stays"
+    studio.save()
+    assert Studio().show_seconds == DEFAULTS["show_seconds"]
 
 
 def test_computers_that_were_chosen_are_known_again(studio):

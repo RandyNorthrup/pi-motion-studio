@@ -37,6 +37,8 @@ LEFT_OUT = {
     r"/layer/\d/blend": "one button goes through the kinds with /layer/n/blend/next",
     r"/layer/\d/entry": "going to any entry needs the names of the entries, which the controls show",
     r"/zone/\d+/soft": "edges are set up before the show",
+    r"/zone/\d+/moves": "paths are set up before the show, and a zone without one has nothing to stop",
+    r"/show/number": "a fader through all numbers would be no use. Other programs type them",
     r"/mapping/redo": "Undo is for a wrong touch during the show. The rest belongs to setting up.",
 }
 

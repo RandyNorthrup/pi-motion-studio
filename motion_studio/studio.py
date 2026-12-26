@@ -68,6 +68,7 @@ SETTINGS = {
     "sync_offset": Number(0, -500, 500),        # milliseconds by which the show is ahead of the music
     "osc": Choice("off", ("off", "paired", "open")),        # who may move the show over OSC: nobody, devices that have been let in, or everybody
 }
+DEFAULTS = {name: setting.default for name, setting in SETTINGS.items()}
 MOST_COMPUTERS = 20
 TOAST_COLORS = {"info": SOFT, "good": GREEN, "bad": AMBER}
 
@@ -111,6 +112,7 @@ class Studio:
         self.plans, self.stage_report, self.layer_wishes = Plans(), {}, deque(maxlen=50)
         self.finder = Finder()
         self.refusal = lambda _mapping: ""  # why a mapping with one more layer does not fit. The stage knows.
+        self.resting = ""                   # the zone that somebody is adjusting at the projection. It does not travel meanwhile.
         self.pointing = None                # what the projection should mark while somebody edits: (zone, corner or None, until when)
         self.hand, self.desk_wishes = dict.fromkeys(("push_x", "push_y", "turn", "zoom", "swirl"), 0.0), deque(maxlen=20)  # faders that move the picture
         self.board = Board(self)            # what control surfaces show
@@ -141,6 +143,17 @@ class Studio:
                     setattr(self, name, value)
                     self._dirty = self._dirty or setting.keep
         return refused
+
+    def reset(self, *names):
+        """Put these settings back to how they were in the beginning, or all of them with the audio input and output.
+
+        What somebody has made or allowed stays: favorites, mappings, setlists, the password, phones and computers. So does
+        ``live``, because the audience may be there.
+        """
+        self.apply({name: DEFAULTS[name] for name in names or DEFAULTS if names or name != "live"})
+        if not names:
+            self.choose_input("")
+            self.choose_speaker("")
 
     def remember_visual(self, key):
         with self.lock:
@@ -200,7 +213,7 @@ class Studio:
     def status(self):
         with self.lock:
             return {
-                **{name: getattr(self, name) for name in SETTINGS}, "show": self.show, "audio": self.ears.status() if self.ears else {}, "download": self.download.report(),
+                **{name: getattr(self, name) for name in SETTINGS}, "defaults": DEFAULTS, "show": self.show, "audio": self.ears.status() if self.ears else {}, "download": self.download.report(),
                 "problem": self.problem, "note": [self.notes, self.toast[0]], "fps": round(self.fps, 1), "temperature": self.temperature,
                 "power_ok": self.power_ok, "home": self.home, "sync": self.sync.status() if self.sync else None,
                 "mapping": {"revision": self.plans.revision, "on": self.plans.on, **self.stage_report},

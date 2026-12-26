@@ -28,6 +28,7 @@ button:active { filter: brightness(1.35); }
 button:disabled { opacity: .45; }
 button[aria-pressed=true] { background: var(--amber); color: var(--black); }
 .main { background: var(--bone); color: var(--black); }
+.default { justify-self: end; min-height: 44px; margin: -8px 0; padding: 2px 0; background: none; font-size: .95rem; font-weight: 500; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; }
 .main:active { filter: brightness(.85); }
 :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 .choice { display: flex; gap: 2px; background: var(--key); border-radius: 6px; }
@@ -65,7 +66,7 @@ label { display: block; }
   position: fixed; z-index: 2; inset: auto 0 0; display: flex; gap: 2px; background: var(--panel); border-top: 1px solid var(--line);
   padding: 6px max(12px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
 }
-#tabs button { flex: 1; background: none; color: var(--soft); }
+#tabs button { flex: 1 1 auto; min-width: 0; padding: 6px 4px; background: none; color: var(--soft); }
 #tabs [aria-current=true] { color: var(--bone); background: var(--key); }
 [data-page] { display: none; }
 [data-tab=show] [data-page=show], [data-tab=library] [data-page=library] { display: grid; }
@@ -123,8 +124,9 @@ dt:first-of-type, dd:first-of-type { border-top: 0; }
 }
 .toast.show { translate: -50% 0; }
 
-@media (min-width: 1000px) {
-  body { padding: 0 24px 24px; }
+/* A large screen, or a phone that lies on its side. */
+@media (min-width: 1000px), (min-width: 660px) and (max-height: 500px) {
+  body { padding: 0 max(24px, env(safe-area-inset-right)) 24px max(24px, env(safe-area-inset-left)); }
   .top { padding: 14px 0; }
   .top h1 { margin-right: auto; }
   #tabs { position: static; border: 0; padding: 0; background: none; }
@@ -136,5 +138,12 @@ dt:first-of-type, dd:first-of-type { border-top: 0; }
   .find { grid-template-columns: 1fr 380px; }
   .visuals { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
   .toast { bottom: 24px; }
+}
+@media (min-width: 660px) and (max-width: 999px) and (max-height: 500px) {
+  .top { padding: 8px 0; }
+  #tabs button { padding: 4px 16px; min-height: 44px; }
+  body:is([data-tab=show], [data-tab=library]) .pages { grid-template-columns: minmax(300px, 1fr) minmax(0, 1fr); }
+  .find { grid-template-columns: 1fr; }
+  .visuals { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

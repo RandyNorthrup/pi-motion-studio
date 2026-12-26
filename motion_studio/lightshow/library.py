@@ -13,6 +13,7 @@ from io import BytesIO
 import json
 import logging
 from pathlib import Path
+import re
 import sqlite3
 import threading
 import zlib
@@ -44,6 +45,7 @@ CREATE TABLE IF NOT EXISTS mine.opinions (key TEXT PRIMARY KEY, liked INTEGER DE
 CREATE TEMP VIEW liked AS SELECT id FROM mine.opinions CROSS JOIN pictures USING (key) WHERE liked;
 CREATE TEMP VIEW hidden AS SELECT id FROM mine.opinions CROSS JOIN pictures USING (key) WHERE hidden;
 """
+_NUMBER = re.compile(r"(#?)\s*(\d{1,9})", re.ASCII)
 _LIKED, _HIDDEN = "id IN (SELECT id FROM liked)", "id IN (SELECT id FROM hidden)"
 _POOL = {"best": f"score >= 1 AND NOT {_HIDDEN}", "all": f"NOT {_HIDDEN}", "liked": f"{_LIKED} AND NOT {_HIDDEN}", "hidden": _HIDDEN}
 _ORDER = "ORDER BY score DESC, key, id"      # many share the best score, and their keys mix them
@@ -185,13 +187,21 @@ class Library:
         return rows[0][0] if rows else None
 
     def search(self, text="", pool="all", page=0, size=PAGE):
-        """One page of a list for the controls, and how many pictures the whole list has. Without a text, the best come first."""
-        words = text.split()[:8]
+        """One page of a list for the controls, and how many pictures the whole list has. Without a text, the best come first.
+
+        A number finds the picture with this number first, and then those that have it in their name. After a "#" it only finds the picture.
+        """
+        words, asked = text.split()[:8], _NUMBER.fullmatch(text.strip())
         where = " AND ".join([_POOL[pool], *["name LIKE ? ESCAPE '\\'"] * len(words)])
         values = ["%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" for word in words]
+        order, number = "ORDER BY name COLLATE NOCASE, id" if words else _ORDER, int(asked[2]) if asked else 0
+        if asked and asked[1]:
+            where, values = f"{_POOL[pool]} AND id = ?", [number]
+        elif asked:
+            where, values, order = f"{_POOL[pool]} AND (id = ? OR name LIKE ?)", [number, f"%{asked[2]}%"], f"ORDER BY id <> {number}, name COLLATE NOCASE, id"
         count = self._rows("count(*)", where, values)[0][0]
         rows = self._rows(f"id, key, name, {_LIKED}, {_HIDDEN}, flashes", where, (*values, size, page * size),
-                          ("ORDER BY name COLLATE NOCASE, id" if words else _ORDER) + " LIMIT ? OFFSET ?")
+                          order + " LIMIT ? OFFSET ?")
         return [{"id": i, "key": own, "name": name, "liked": bool(liked), "hidden": bool(hidden), "strobe": flashes > STROBE}
                 for i, own, name, liked, hidden, flashes in rows], count
 

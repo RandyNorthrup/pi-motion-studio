@@ -7,7 +7,7 @@ edit makes a new mapping. The display loop can therefore use one for a whole
 frame while a phone is editing the next.
 """
 
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 import json
 import logging
 import math
@@ -15,12 +15,13 @@ import os
 import threading
 
 from .. import config
+from . import forms, paths
 from .library import POOLS
-from .shapes import UNIT, area, convex, crossing
+from .shapes import UNIT, area, convex, crossing, pixels, proportion, rectangle
 
 log = logging.getLogger(__name__)
 
-SHAPES = "rectangle", "ellipse", "polygon"
+SHAPES = "rectangle", "ellipse", "polygon", "figure", "text"      # a figure is one of the ready shapes of forms.py
 FITS = "window", "cover", "contain", "stretch"  # the zone is a window to the stage, or the picture fills it, lies in it as a whole, or is stretched to its size
 BLENDS = "normal", "add", "screen", "multiply"
 CONTENTS = "show", "visual", "setlist", "picture", "video", "color", "black"
@@ -136,7 +137,7 @@ class Layer:
 
 @dataclass(frozen=True)
 class Zone:
-    """A place on the stage. A rectangle and an ellipse have four corners, which may lie as those of a flat surface seen from the side."""
+    """A place on the stage. All but a polygon have four corners, which may lie as those of a flat surface seen from the side."""
 
     id: str
     name: str = "Zone"
@@ -151,13 +152,32 @@ class Zone:
     outside: bool = False           # everything but this place
     on: bool = True
     opacity: float = 1.0
+    figure: str = ""                # which of the ready shapes
+    text: str = ""                  # letters, a number or a word
+    path: tuple = ()                # points on the stage that the zone travels along, see paths.py. The first is where it rests.
+    way: str = "loop"
+    curved: bool = True
+    facing: str = "still"
+    lap: float = 8.0                # how long it takes to go around once, in seconds or bars
+    lap_unit: str = "seconds"
+    lead: float = 0.0               # which part of a lap it is ahead of the others
+    moves: bool = True
 
     @classmethod
     def read(cls, data, layers=None):
         data = _table(data, "a zone")
         shape = _one(data.get("shape", "rectangle"), SHAPES, "the shape")
+        figure = _one(data.get("figure"), tuple(forms.FIGURES), "the ready shape") if shape == "figure" else ""
+        text = _text(data.get("text", ""), forms.MOST_LETTERS).strip() if shape == "text" else ""
+        if shape == "text" and not text:
+            raise Mistake("type some letters or a number")
+        if forms.missing(text):
+            raise Mistake(f"there is no outline for {forms.missing(text)}")
         points = _points(data.get("points", UNIT), 3 if shape == "polygon" else 4, MOST_POINTS if shape == "polygon" else 4, "zones")
         frame = data.get("frame") and _points(data["frame"], 4, 4, "pictures")
+        path = _points(data.get("path") or (), 0, paths.MOST_STOPS, "points of a path")
+        if len(path) == 1:
+            raise Mistake("a path needs at least 2 points")
         for corners in ([frame] if frame else []) + ([points] if shape != "polygon" else []):
             if not convex(corners):
                 raise Mistake("the corners do not lie on a flat surface")
@@ -168,7 +188,20 @@ class Zone:
         return cls(_id(data.get("id")), _text(data.get("name", "")) or "Zone", shape, points, frame or None,
                    shown if layers is None else tuple(number for number in shown if number in layers), _one(data.get("fit", "window"), FITS, "the fit"),
                    turn if type(turn) is int and 0 <= turn < 4 else 0, _yes(data.get("flip", False), "flip"), _number(data.get("soft", 0.0), 0, 1, "the soft edge"),
-                   _yes(data.get("outside", False), "outside"), _yes(data.get("on", True), "on"), _number(data.get("opacity", 1.0), 0, 1, "the opacity"))
+                   _yes(data.get("outside", False), "outside"), _yes(data.get("on", True), "on"), _number(data.get("opacity", 1.0), 0, 1, "the opacity"),
+                   figure, text, path, _one(data.get("way", "loop"), paths.WAYS, "the way"), _yes(data.get("curved", True), "curved"),
+                   _one(data.get("facing", "still"), paths.FACINGS, "the facing"), _number(data.get("lap", 8.0), 0.25, 600, "the time"),
+                   _one(data.get("lap_unit", "seconds"), UNITS, "the unit"), _number(data.get("lead", 0.0), 0, 1, "the start"), _yes(data.get("moves", True), "moves"))
+
+    @property
+    def travels(self):
+        """Whether it is on its way along a path."""
+        return self.moves and len(self.path) > 1
+
+    @property
+    def covers(self):
+        """Whether this is the whole projection. Nothing that shows the same can be seen on top of it."""
+        return self.shape == "rectangle" and self.points == UNIT and not self.outside
 
 
 @dataclass(frozen=True)
@@ -196,6 +229,93 @@ class Mapping:
 
     def with_zone(self, number, **changes):
         return replace(self, zones=tuple(replace(zone, **changes) if zone.id == number else zone for zone in self.zones))
+
+
+def at_first(thing, *names):
+    """The defaults of these settings of a zone or a layer."""
+    values = {fact.name: fact.default for fact in fields(thing) if fact.name in names}
+    if "fit" in values and thing.shape in ("figure", "text"):       # see ``with_form``
+        values["fit"] = "cover"
+    return values
+
+
+def dressed(mapping, number, content):
+    """A mapping in which this zone shows something of its own, and all others what they have shown before.
+
+    A layer that shows the same already is used again, because every stream of visuals costs time.
+    """
+    zone = mapping.zone(number)
+    if zone is None:
+        raise Mistake("somebody has deleted this")
+    shared = {layer for other in mapping.zones if other.id != number for layer in other.layers}
+    own = [layer for layer in mapping.layers if layer.id in zone.layers and layer.id not in shared]
+    same = next((layer for layer in mapping.layers if content.kind != "color" and (layer.content.kind, layer.content.key) == (content.kind, content.key) and layer.on), None)
+    if same is None and own:
+        return mapping.with_zone(number, layers=(own[-1].id,)).with_layer(own[-1].id, content=content, on=True)
+    if same is None:
+        if len(mapping.layers) >= MOST_LAYERS:
+            raise Mistake(f"there is room for {MOST_LAYERS} layers. Delete one that you do not need")
+        name = fresh_id("l", {layer.id for layer in mapping.layers})
+        same = Layer(name, f"Layer {name[1:]}", content)
+        mapping = replace(mapping, layers=(*mapping.layers, same))
+    return mapping.with_zone(number, layers=(same.id,))
+
+
+def sent(mapping, number, kind):
+    """A mapping in which this zone travels along a ready path. Without a ``kind`` it stays where it is."""
+    zone = mapping.zone(number)
+    if zone is None:
+        raise Mistake("somebody has deleted this")
+    if not kind:
+        return mapping.with_zone(number, path=())
+    middle = [sum(place) / len(zone.points) for place in zip(*zone.points, strict=True)]
+    path, way, curved = paths.ready(_one(kind, tuple(paths.READY), "the path"), middle)
+    return mapping.with_zone(number, path=path, way=way, curved=curved, moves=True)
+
+
+def reformed(mapping, number, facts):
+    """A mapping in which this zone has another shape. It stays where it is and as high as it is, and gets the proportion of the new shape.
+
+    ``facts`` are the new ``shape``, and its ``figure`` or ``text``.
+    """
+    zone = mapping.zone(number)
+    if zone is None:
+        raise Mistake("somebody has deleted this")
+    points, shape = zone.points, facts.get("shape")
+    if shape != "polygon" and (len(points) != 4 or not convex(points)):
+        (left, top), (right, bottom) = (tuple(edge(place) for place in zip(*points, strict=True)) for edge in (min, max))
+        points = rectangle(left, top, right, bottom)
+    named = zone.name in (forms.FIGURES.get(zone.figure), zone.text[:40])       # nobody has given it a name of its own
+    data = {**asdict(zone), "figure": "", "text": "", **facts, "points": points, "frame": None}
+    fresh = Zone.read(data)
+    if shape in ("figure", "text"):
+        before = forms.outline(zone)[1] if zone.shape in ("figure", "text") else proportion(pixels(points))
+        wider = forms.widened(points, forms.outline(fresh)[1] / before)
+        fresh = Zone.read({**data, "points": wider, "name": (forms.FIGURES.get(fresh.figure) or fresh.text)[:40] if named else zone.name})
+    return replace(mapping, zones=tuple(fresh if each.id == number else each for each in mapping.zones))
+
+
+def with_form(mapping, facts, beside=None):
+    """(a mapping with one more zone that is a ready shape or a text, its number). ``facts`` are its ``shape`` and ``figure`` or ``text``.
+
+    It shows what the zone ``beside`` shows. A letter comes next to the letter before. All of the picture lies in it,
+    because the part of a large one that is behind a letter may well be dark.
+    """
+    zones, before = mapping.zones, mapping.zone(beside)
+    if facts.get("shape") not in ("figure", "text"):
+        facts = {**facts, "points": forms.corners(1.5)}
+    if len(zones) == 1 and zones[0].covers:
+        zones = ()          # it would show the same all around
+    if len(zones) >= MOST_ZONES:
+        raise Mistake(f"there is room for {MOST_ZONES} zones")
+    number = fresh_id("z", {zone.id for zone in mapping.zones})
+    shown = before.layers if before else tuple(layer.id for layer in mapping.layers[:1])
+    name = forms.FIGURES.get(facts.get("figure"), "") or str(facts.get("text", "")) or f"{str(facts.get('shape')).title()} {number[1:]}"
+    fresh, step = Zone.read({"id": number, "name": name[:40], "layers": shown, "fit": "cover" if facts.get("shape") in ("figure", "text") else "window", **facts}), len(zones) % 6 * 0.03
+    if fresh.shape not in ("figure", "text"):
+        return replace(mapping, zones=(*zones, replace(fresh, points=tuple((x + step, y + step) for x, y in fresh.points)))), number
+    points = before and before.shape == fresh.shape == "text" and forms.beside(before.text, before.points, fresh.text)
+    return replace(mapping, zones=(*zones, replace(fresh, points=points or forms.corners(forms.outline(fresh)[1], (0.5 + step, 0.42 + step))))), number
 
 
 # -- setlists -------------------------------------------------------------------------------
@@ -335,6 +455,12 @@ class Plans:
                 self._past.note(self.mapping, gesture)
                 self.mapping = mapping
                 self._changed()
+
+    def start_over(self):
+        """One zone with the show, as in the beginning. Everything that was saved stays, and undo brings back what was there."""
+        with self.lock:
+            self.change(Mapping())
+            self.name = ""
 
     def undo(self, back=True):
         """Take back the last step, or with ``back=False`` the last undo. Returns whether there was one."""

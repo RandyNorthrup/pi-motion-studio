@@ -1,162 +1,93 @@
-# Motion Studio
+<p align="center">
+  <img src="docs/banner.jpg" alt="Motion Studio: visuals that move to your music, on whatever you point a projector at">
+</p>
 
-[![CI](https://github.com/RandyNorthrup/pi-motion-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/RandyNorthrup/pi-motion-studio/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/RandyNorthrup/pi-motion-studio/actions/workflows/codeql.yml/badge.svg)](https://github.com/RandyNorthrup/pi-motion-studio/actions/workflows/codeql.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-cyan.svg)](LICENSE)
+<p align="center">
+  <a href="https://github.com/RandyNorthrup/pi-motion-studio/releases/latest"><img src="https://img.shields.io/github/v/release/RandyNorthrup/pi-motion-studio?color=ffab2e&label=release" alt="Latest release"></a>
+  <a href="https://github.com/RandyNorthrup/pi-motion-studio/actions/workflows/ci.yml"><img src="https://github.com/RandyNorthrup/pi-motion-studio/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/RandyNorthrup/pi-motion-studio/actions/workflows/codeql.yml"><img src="https://github.com/RandyNorthrup/pi-motion-studio/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ffab2e" alt="License: MIT"></a>
+  <a href="https://github.com/RandyNorthrup/pi-motion-studio/wiki"><img src="https://img.shields.io/badge/guide-wiki-ffab2e" alt="Guide: wiki"></a>
+</p>
 
-Visuals for performers. A Raspberry Pi listens to your music, from a cable, a phone, a computer or a microphone, and turns it into moving pictures on a projector. You lead the show with a phone, a game controller, a keyboard or a mouse, and your audience sees nothing but the visuals.
+<p align="center">
+  <b><a href="https://github.com/RandyNorthrup/pi-motion-studio/wiki/Getting-Started">Getting started</a></b> ·
+  <a href="#installation">Installation</a> ·
+  <a href="https://github.com/RandyNorthrup/pi-motion-studio/wiki/Controller">Controller</a> ·
+  <a href="https://github.com/RandyNorthrup/pi-motion-studio/wiki/Mapping">Mapping</a> ·
+  <a href="https://github.com/RandyNorthrup/pi-motion-studio/wiki/Sound">Sound</a> ·
+  <a href="https://github.com/RandyNorthrup/pi-motion-studio/wiki/Troubleshooting">Troubleshooting</a>
+</p>
 
-![Visuals of Motion Studio](docs/screenshots/visuals.jpg)
+Motion Studio turns a Raspberry Pi and a projector into a light show for performers. It listens to your music, from a cable, a phone, a computer or a microphone, and answers with moving pictures. You lead the show with a phone, a game controller, a keyboard, a mouse or a tablet, and your audience sees nothing but the visuals. It is free.
 
-The interactive games that were part of version 3 have a home of their own: [Motion Games](https://github.com/RandyNorthrup/pi-motion-games). Both can be installed on the same Raspberry Pi: `sudo systemctl start motion-games` or `motion-studio` switches between them.
+![A star and a heart travel around the letters D and J, each with a visual of its own](docs/screenshots/shapes-moving.webp)
 
-## The show
+## What it does
 
-| | |
+| Feature | What you get |
 |---|---|
-| **Hold** | One visual stays on for good, also after a restart, until you choose another. |
-| **Loop** | The visuals follow each other in the order of the library, each for 5 seconds to 10 minutes. |
-| **Shuffle** | The same in random order. Every visual comes once before any comes twice. |
+| **83,000 visuals** | Six come with the studio, the rest is one download. Each has a picture, a name and a number to jump to. Every visual grows out of the one before. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Library-and-Numbers) |
+| **Shapes, letters, numbers** | Add a star, a heart or a name, drag it where you want it, and give it a visual of its own. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Shapes-Letters-and-Numbers) |
+| **Movement** | Let shapes travel along a path that you draw, in seconds or in bars of the music. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Movement) |
+| **Mapping** | Put visuals on walls, screens, drums and boxes, with the right perspective. A camera or a photo finds the shapes in your room. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Mapping) |
+| **Layers and setlists** | Up to twelve layers at once: visuals, films, pictures, colors. Each can follow a timeline. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Layers) |
+| **Every kind of sound** | USB audio interfaces, Bluetooth from a phone, a computer over the network, or a webcam. It finds them by itself. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Sound) |
+| **In time with your set** | Follows the music by ear, or DJ players, Ableton Link, VirtualDJ, MIDI clock and your taps. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Beat-and-Tempo) |
+| **Made for the stage** | **Live** keeps every menu off the projection. **Blackout** and **Fade out** are always one press away. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Going-Live) |
 
-Loop and Shuffle take all visuals, only the best, or only your favorites. Every visual grows out of the picture of the one before, so nothing jumps. Or choose another transition: a fade, a cut, or through black. Visuals with strobing light are left out unless you allow them, because flashes can cause seizures.
+![Nine of the visuals](docs/screenshots/visuals.jpg)
 
-**Live** keeps the projection clean: no notes and no pointer, and menus only open after their button has been held for a second. **Blackout** fades to black and back, while the show goes on behind it. **Fade out** does the same slowly, for the end of a set.
+## On your phone
 
-![The controls on a phone](docs/screenshots/controls.jpg)
+Join the hotspot of the studio, and the controls open by themselves. Nothing has to be installed.
+
+![The controls on a phone: show, library, mapping and system](docs/screenshots/controls.jpg)
+
+## At the projection
+
+Everything for a show also works with a game controller, a keyboard or a mouse at the Raspberry Pi. **Press the Xbox or the PS button once, and the projection shows what every button does.**
+
+![The bar, the path of a shape, the sound screen and the help, on the projection](docs/screenshots/projection.jpg)
+
+| | Controller (Xbox / PlayStation) | Keyboard | Mouse |
+|---|---|---|---|
+| Next visual | RT or A / R2 or Cross | Space or → | Wheel button |
+| Visual before | LT or B / L2 or Circle | Backspace or ← | Side button |
+| Visual by its number | In the bar | Type it, then Enter | In the bar |
+| Blackout | View / Create | Period or 0 | |
+| Favorite, splash of light | Y, X / Triangle, Square | F, B | Click for a splash |
+| Sensitivity | LB, RB / L1, R1 | ↑, ↓ | |
+| Push, turn and zoom the picture | Sticks | W A S D, Q, E and +, − | Drag, wheel |
+| Bar with everything | Menu / Options, or the cross pad | Enter | Right click |
+| The same while live | Hold Menu / Options | Hold Enter | Hold the right button |
+| **Help** | Xbox / PS button | F1 or H | In the bar |
+| A setting back to its default | Press the right stick | Home | |
+| Back to [Pi Home](https://github.com/RandyNorthrup/pi-home) | Hold the Xbox / PS button | Hold the Windows key | In the bar |
+
+The triggers follow the sequence: with Shuffle, the next visual is a random one, and the one before is always the one that was really on. [All buttons of the controller](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Controller) · [All keys](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Keyboard-and-Mouse)
 
 ## Mapping
 
-Put visuals on the things in your room: a wall seen from the side, a screen, a drum, the front of a DJ table. Open **Mapping** in the controls, or press <kbd>M</kbd> on a keyboard at the Pi, and choose **Zones**.
-
 ![The Mapping page with zones on a picture of the room](docs/screenshots/mapping.jpg)
 
-- **Zones** are places on your stage: rectangles, ellipses and polygons. Drag their corners until they fit, with the light on the wall as your guide. A rectangle keeps the right perspective, as a poster does that you see from the side. A zone can have a soft edge, turn or mirror its picture, or cover everything around it instead.
-- **Layers** are the pictures that play at the same time. Each shows the show, one visual, a setlist, a picture, a film, a color or a black mask, with its own opacity and way of mixing. A zone can show several layers, and a layer can be on several zones, either whole on each of them or as one large picture behind all windows.
-- **Setlists** are timelines. Every part is a visual that you choose, or a shuffle of all, the best, your favorites or your own selection. Each lasts for a time, for a number of bars, or until you press Next, and begins with a melt, a fade, a cut or through black. Every layer can have its own setlist.
+**Zones** are places on your stage, **layers** are the pictures that play there. Drag a zone onto a thing in your room, with the light on the wall as your guide. **Find shapes** does the first part of the work: with a camera at the Raspberry Pi, the projector shows stripes for half a minute, and the studio proposes the zones. Everything can be undone, and a mapping can be saved for each place where you play.
 
-Everything can be undone, and a mapping can be saved for each place where you play.
+A Raspberry Pi 3 Model B+ shows about three demanding visuals at once. The studio measures that all the time and draws layers with fewer points before any picture comes late.
 
-**Find shapes** does the first part of the work. With a camera at the Raspberry Pi the projector shows stripes for half a minute, and the studio works out what stands where. It measures how far away things are, so it finds a white box in front of a white wall too. Without a camera, take a photo of the projection with your phone: that is enough for a flat wall and what hangs on it. The studio then proposes zones on a picture of your room, and you choose.
-
-**How many layers?** That depends on the visuals, so the studio measures it all the time and shows it as **Load**. If it gets close to the limit, layers get fewer points, and then take turns to move, before any frame is late. One layer too many is refused with the reason. A Raspberry Pi 3B+ shows three hard visuals at once with 55 frames in a second. Pictures, colors and masks cost very little, and so does one layer on many zones.
-
-At the projection, the same can be done with a controller, a keyboard or a mouse:
-
-| | Controller (Xbox / PlayStation) | Keyboard | Mouse |
-|---|---|---|---|
-| Move the zone or the corner | Left stick | W A S D | Drag |
-| Turn and scale the zone | Right stick | Q, E and +, − | |
-| Next corner, next zone | X, Y / Square, Triangle | C, V | Click |
-| What the strip shows | Cross pad and A / Cross | Arrows and Enter | Click, wheel |
-| Zones, Layers, Mapping | LB, RB / L1, R1 | Tab | Click |
-| Undo, redo | In the strip | Z, Y | In the strip |
-| New, delete | In the strip | N, Delete | In the strip |
-| Close | B / Circle | Esc | Right click |
-
-The lines and handles never appear while the show is live.
-
-## Audio inputs
-
-The studio finds everything that can give it music and takes the best by itself. Choose another one in the controls, or in the bar on the projection. It also finds out how loud the music is, so there is no level to set.
-
-| Input | What to do |
-|---|---|
-| **Line**, from a mixer, a player or an instrument | Plug a USB audio interface or a recorder with a USB port into the Raspberry Pi, and the cable into that. The round jack of the Raspberry Pi itself is an output only. |
-| **Phone**, with Bluetooth | Tap **Connect a phone** in the controls, under **System**, and choose the studio in the Bluetooth settings of the phone. Whatever it plays moves the visuals and comes out of the headphone jack or HDMI of the Raspberry Pi, or stays silent. |
-| **Computer**, over the network | Start [Motion Studio Link](#motion-studio-link) on it. |
-| **Microphone** | The one of any webcam is enough. A better microphone takes its place as soon as it is plugged in. |
-
-Without any of them the visuals move to a tune of their own.
-
-### Motion Studio Link
-
-A small app for Windows, macOS and Linux that sends the sound of a computer to the studio, whatever plays it. The sound goes straight from the computer to the Raspberry Pi, uncompressed, and nothing has to be set up: no address, no virtual sound card.
-
-1. Get it from the [latest release](https://github.com/RandyNorthrup/pi-motion-studio/releases/latest) and start it.
-2. Connect the computer to the Raspberry Pi with a network cable, or join the same network or the hotspot of the studio.
-3. The app shows the studio. Click **Connect**. The first time, choose the computer as audio input in the controls of the studio. From then on it is known.
-
-A cable gives the shortest way. [link/README.md](link/README.md) has details for each system.
-
-## In time with your set
-
-The studio hears the tempo in the music and changes visuals on the first beat of a bar. It gets even closer if something in your set tells it the beat:
-
-- **DJ players and mixers** with Pro DJ Link (Pioneer DJ, AlphaTheta) or StagelinQ (Denon DJ, Numark), over their network
-- **VirtualDJ**, and other programs with OS2L
-- **Ableton Link**, which most music programs have
-- **MIDI clock**, from a cable or from a computer with Motion Studio Link
-- **You**: tap **Tap** in the controls, or <kbd>T</kbd> on a keyboard at the Pi
-
-It takes the best of them by itself. The panel **Beat** shows the tempo and where it comes from.
-
-[docs/SYNC.md](docs/SYNC.md) explains each of them, and which gear has been tested. Players, controllers and MIDI devices have not been yet, so please tell how it went.
+[Mapping](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Mapping) · [Shapes, letters and numbers](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Shapes-Letters-and-Numbers) · [Movement](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Movement) · [Layers](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Layers) · [Setlists](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Setlists) · [Find shapes](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Find-Shapes)
 
 ## TouchOSC
 
+A finished layout for the app [TouchOSC](https://hexler.net/touchosc) turns a tablet or a phone into a mixing desk for the show. It shows what the studio really does, on as many devices as you like. [Setting it up](https://github.com/RandyNorthrup/pi-motion-studio/wiki/TouchOSC) · [Tablet](docs/touchosc/Motion-Studio-tablet.tosc) · [Phone](docs/touchosc/Motion-Studio-phone.tosc) · [Addresses for other programs](docs/SYNC.md#touchosc-and-other-osc)
+
 ![The TouchOSC layout on a tablet](docs/screenshots/touchosc-tablet.jpg)
-
-A finished control surface for the app [TouchOSC](https://hexler.net/touchosc), with everything for the show: visuals, favorites, layers, zones, setlists, scenes, beat, fade and blackout. It shows what the studio really does, on as many devices as you like.
-
-1. Open the layout in TouchOSC: [for a tablet](docs/touchosc/Motion-Studio-tablet.tosc) or [for a phone](docs/touchosc/Motion-Studio-phone.tosc).
-2. In the controls of the studio, open **System**, **TouchOSC and other OSC**, and choose **Chosen devices**.
-3. In TouchOSC, open **Connections**, **OSC**, and switch on connection 1 with **UDP**. Tap **Browse**, choose the studio, set **Receive Port** to 9000, and press play.
-4. Tap **Let in** in the controls.
-
-[More about the layouts](docs/SYNC.md#touchosc-and-other-osc), and the addresses for other programs with OSC.
-
-## Controller, keyboard and mouse
-
-Plug an Xbox or PlayStation controller, a keyboard or a mouse into a USB port of the Raspberry Pi and play the visuals like an instrument. Nothing has to be set up, and all of them work at the same time as the phones.
-
-| | Controller (Xbox / PlayStation) | Keyboard | Mouse |
-|---|---|---|---|
-| Next visual | A / Cross | Space or → | Wheel button |
-| Previous visual | B / Circle | Backspace or ← | Side button |
-| Blackout | View / Create | Period or 0 | |
-| Splash | X / Square | B | Click |
-| Favorite | Y / Triangle | F | |
-| Sensitivity | LB, RB / L1, R1 | ↑, ↓ | |
-| Push the picture | Left stick | W A S D | Drag |
-| Turn and zoom | Right stick | Q, E and +, − | Wheel |
-| Swirl | LT, RT / L2, R2 | Z, X | |
-| Bar with everything | Menu / Options, or the cross pad | Enter | Right click |
-| The same while live | Hold Menu / Options | Hold Enter | Hold the right button |
-| Library | In the bar | L, then type a name | In the bar |
-| Tap the tempo, move the beat | In the bar | T, and [ or ] | In the bar |
-| Hold, Loop, Shuffle | In the bar | O | In the bar |
-| [Mapping](#mapping) | In the bar | M | In the bar |
-| Show this list | In the bar | H | In the bar |
-
-## Thousands of visuals
-
-Six visuals come with the studio. To get tens of thousands more:
-
-1. Connect the Raspberry Pi to the internet, by cable or Wi-Fi.
-2. Open the controls and choose **System**.
-3. Tap **Download**.
-
-The studio downloads the collection (about 1.1 GB) by itself and shows it as soon as it is there. The show goes on in the meantime. If the download is interrupted, tap the button again, and it goes on where it was. Favorites and hidden visuals are kept.
-
-<details>
-<summary>Use visuals of your own</summary>
-
-The studio plays presets for [MilkDrop](https://en.wikipedia.org/wiki/MilkDrop), the visualizer of Winamp, including those with shaders. A PC with Python and a C compiler (`gcc` or `clang`) turns ZIP files and folders full of `.milk` files, with the images they use, into a collection and sends it to the Raspberry Pi. Put your user name there in the place of `pi`:
-
-```bash
-pip install -r requirements-dev.txt
-python scripts/import_presets.py presets.zip more/presets --pi pi@motionstudio.local
-```
-
-The PC plays every preset for ten seconds, takes its picture, and grades it, which takes about an hour for ten thousand presets. It leaves out copies, presets with mistakes, those that stay dark, white or still, and the few whose shaders are too much for a Raspberry Pi 3. If it is stopped, the same command goes on where it was. The new collection replaces the old one.
-
-</details>
 
 ## What you need
 
-- A Raspberry Pi 3 Model B+, the model it is tuned and tested on, or a newer one, with Raspberry Pi OS Lite. Give the board a heatsink or a small fan: without one it reaches its temperature limit and slows down for moments.
-- A projector or a screen.
-- Something that gives it music, see [Audio inputs](#audio-inputs).
+- A **Raspberry Pi 3 Model B+**, the model it is tuned and tested on, or a newer one, with Raspberry Pi OS Lite, a good power supply and a heatsink.
+- A **projector** or a screen.
+- Something that gives it **music**. For a mixer or a player that is a USB audio interface, because the round jack of a Raspberry Pi is an output only. [Hardware](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Hardware) has examples.
 
 ## Installation
 
@@ -186,6 +117,21 @@ At its first start the studio shows two codes to scan and the password of the co
 
 To replace a lost password, delete `~/.motion_studio_auth.json` on the Pi and restart the studio with `sudo systemctl restart motion-studio`. The settings stay as they were.
 
+Then get the other 83,000 visuals: connect the Raspberry Pi to the internet, open **System** in the controls and tap **Download**.
+
+## Safety
+
+Fast flashes can cause seizures. The studio leaves out visuals that flash more than three times in a second, unless you allow them. Moving patterns remain, so please tell your audience.
+
+## Related projects
+
+| Project | What it is |
+|---|---|
+| [Pi Home](https://github.com/RandyNorthrup/pi-home) | The home screen for the Raspberry Pi, with Wi-Fi, the store and updates |
+| [Pi Store](https://github.com/RandyNorthrup/pi-store) | The list of apps for it |
+| [Motion Games](https://github.com/RandyNorthrup/pi-motion-games) | Interactive games for a projector and a camera, once a part of this project |
+| [Motion Studio Link](link/README.md) | Sends the sound of a computer to the studio. For Windows, macOS and Linux |
+
 ## How it works
 
 ```mermaid
@@ -206,7 +152,7 @@ flowchart LR
   Phone <-- "Wi-Fi hotspot" --> Web
 ```
 
-A MilkDrop preset is a small program. [`lightshow/eel.py`](motion_studio/lightshow/eel.py) translates its formulas into steps for the engine in [`engine.c`](motion_studio/lightshow/engine.c), and [`lightshow/shaders.py`](motion_studio/lightshow/shaders.py) translates its shaders from HLSL to GLSL ES 1.00. The picture has 1024 × 576 points, or fewer for visuals that the graphics chip cannot draw in time.
+A MilkDrop preset is a small program. [`lightshow/eel.py`](motion_studio/lightshow/eel.py) translates its formulas into steps for the engine in [`engine.c`](motion_studio/lightshow/engine.c), and [`lightshow/shaders.py`](motion_studio/lightshow/shaders.py) translates its shaders from HLSL to GLSL ES 1.00. The picture has 1024 × 576 points, or fewer for visuals that the graphics chip cannot draw in time. [The wiki](https://github.com/RandyNorthrup/pi-motion-studio/wiki/How-It-Works) tells more.
 
 ## Development
 

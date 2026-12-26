@@ -1,6 +1,8 @@
 """Shared fixtures. Tests never touch the settings of the person who runs them, and need no sound."""
 
 import os
+import time
+from types import SimpleNamespace
 
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
@@ -8,10 +10,13 @@ import pygame
 import pytest
 
 from motion_studio import config
+from motion_studio.app import Show
 from motion_studio.engine.gl import GLError
 from motion_studio.gfx import GfxEngine
+from motion_studio.lightshow import inputs, library
 from motion_studio.lightshow.ears import Ears
 from motion_studio.studio import Studio
+from stagehand import Pad, Player, begin
 
 
 @pytest.fixture(autouse=True)
@@ -39,3 +44,35 @@ def gfx():
         pytest.skip(f"no OpenGL ES 2: {error}")
     yield engine
     pygame.quit()
+
+
+@pytest.fixture()
+def stage(gfx, studio, tmp_path, monkeypatch):
+    """A studio with visuals of its own, and a function that lets time pass."""
+    monkeypatch.setattr(library, "PATH", tmp_path / "lightshow.db")
+    show, now = Show(studio, gfx, studio.ears), time.monotonic()
+
+    def run(seconds, until=None):
+        nonlocal now
+        for _ in range(round(seconds * 60)):
+            now += 1 / 60
+            show.frame(1 / 60, now)
+            gfx.ren.present()
+            if until and until():
+                return True
+            if show.lights.picture is None or show.lights._coming is not None or show.desk._jobs or show.desk._coming is not None:
+                time.sleep(1 / 60)  # these come from other threads, which do not get faster with the clock of the test
+        return False
+
+    yield SimpleNamespace(show=show, studio=studio, run=run, gfx=gfx)
+    show.close()
+
+
+@pytest.fixture()
+def player(stage, monkeypatch):
+    monkeypatch.setattr(inputs.controller, "Controller", Pad)
+    begin(stage)
+    found = Player(stage)
+    found.send(pygame.CONTROLLERDEVICEADDED, device_index=0)
+    stage.run(0.05)
+    return found

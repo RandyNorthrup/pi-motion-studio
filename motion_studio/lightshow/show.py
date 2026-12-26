@@ -13,7 +13,7 @@ WATCH = 1.5             # seconds until it is clear how quick a picture is
 PROBES = 3, 5, 7        # frames of a new visual that are measured, while it is still faint
 FULL = 15.5             # milliseconds that the graphics chip may take for a frame
 DISPLAY = 6.0           # and those of them for the display, until that has been measured
-PAST = 50
+PAST = 500              # visuals that somebody can go back to
 NOTHING = "Every visual is hidden. Bring one back in the controls."
 STROBING = "Only visuals that strobe are left, and they stay out. Bring others back in the controls."
 
@@ -110,9 +110,11 @@ class LightShow(Player):
         studio.show_wish = None
         self._asked |= wish is not None
         if wish == "back":
+            # The one that comes is the last of the past at once, so that somebody can go back several steps without waiting for each.
+            self.past = [number for number in self.past if number not in self._broken]
             if len(self.past) > 1:
                 self.past.pop()
-                self._ask(self.past.pop())
+                self._ask(self.past[-1])
         elif wish == "next":
             self._ask(self._next)
         elif wish == "random":
@@ -139,7 +141,8 @@ class LightShow(Player):
         super()._begin(picture, effects, seconds, self.studio.show_change)
         self._asked, self._bar = False, None
         self.studio.remember_visual(picture.key)
-        self.past = [*self.past[-PAST:], picture.id]
+        if self.past[-1:] != [picture.id]:
+            self.past = [*self.past[-PAST:], picture.id]
         self._watched = self._took = self._engine_took = 0.0
         self._probes = []
         self._told = 0.0

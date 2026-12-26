@@ -97,6 +97,26 @@ def test_a_broken_input_does_not_keep_the_show_from_hearing_another_one(listenin
     assert later() == "Webcam" and later(seconds=ears.REST + 0.1) == "Stereo"
 
 
+def test_a_new_search_gives_a_broken_input_another_chance(listening):
+    later, hearing, broken = listening.later, listening.ears, Input("broken", "silent", "line")
+    later(broken, WEBCAM)
+    assert later() == "Webcam" and hearing.failed("broken") and not hearing.failed("webcam")
+    hearing.look()
+    assert hearing.failed("broken")
+    hearing.look(again=True)
+    assert not hearing.failed("broken") and later() == "silent"
+
+
+def test_a_test_sound_comes_out_where_the_music_of_a_phone_does(listening, monkeypatch):
+    played = []
+    monkeypatch.setattr(ears, "play_test", lambda device: not played.append(device))
+    assert not listening.ears.test() and not played, "there is no output"
+    listening.ears.speakers = [("jack", "Headphone jack")]
+    assert listening.ears.test() and played == ["jack"]
+    listening.studio.choose_speaker("off")
+    assert not listening.ears.test()
+
+
 def test_an_input_that_cannot_be_opened(listening, monkeypatch):
     def refuse(_sound):
         raise OSError("no such program")

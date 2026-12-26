@@ -13,6 +13,7 @@ from .board import FAVORITES, LAYERS, SCENES, SETLISTS, ZONES
 from .mapping import BLENDS, CHANGES, Content
 
 KINDS = "float", "int", "bool", "choice", "trigger"
+MOST_VISUALS = 9_999_999    # the highest number that a visual can have
 
 
 class Parameter:
@@ -129,6 +130,7 @@ def controls(studio):
     setting("/show/sensitivity", "int", "Sensitivity", "show_sensitivity", 25, 400, unit="%")
     add("/show/liked", "bool", "Favorite", lambda: bool(board.show_is_on and studio.show.get("liked")), board.like)
     add("/show/play", "int", "Favorite to show", lambda: board.place(studio.show.get("id")) if board.show_is_on else 0, lambda number: show_favorite(studio, number), 0, FAVORITES)
+    add("/show/number", "int", "Number of the visual", lambda: studio.show.get("id") or 0, lambda number: show_number(studio, number), 0, MOST_VISUALS)
     press("/show/favorite", "Favorite", lambda: studio.desk_wishes.append("like"))
     press("/show/splash", "Splash", lambda: studio.desk_wishes.append("splash"))
     for name, label in {"push_x": "Push sideways", "push_y": "Push up and down", "turn": "Turn", "zoom": "Zoom", "swirl": "Swirl"}.items():
@@ -187,6 +189,7 @@ def controls(studio):
         part("zones", "float", number, "opacity", "", "opacity")
         part("zones", "bool", number, "on", "on", "on")
         part("zones", "float", number, "soft", "soft edge", "soft")
+        part("zones", "bool", number, "moves", "moves", "moves")
         for other in range(LAYERS):
             add(f"/zone/{number + 1}/layer/{other + 1}", "bool", "", lambda number=number, other=other: shows(plans, number, other),
                 lambda value, number=number, other=other: let_show(plans, number, other, value), named=False)
@@ -198,6 +201,12 @@ def show_favorite(studio, number):
     favorites = studio.board.favorites
     if 0 < number <= len(favorites):
         studio.show_wish = favorites[number - 1][0]
+
+
+def show_number(studio, number):
+    """Let the show go on with the visual that has this number, if there is one."""
+    if studio.library is not None and number and studio.library.opinion(number) is not None:
+        studio.show_wish = number
 
 
 def next_blend(table, path):

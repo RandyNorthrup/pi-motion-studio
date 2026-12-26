@@ -1,7 +1,7 @@
 """The light show: the language of MilkDrop presets, the engine, the collection and the controls."""
 
 import contextlib
-from dataclasses import asdict, replace
+from dataclasses import replace
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -14,26 +14,20 @@ import zipfile
 
 import numpy as np
 from PIL import Image
-import pygame
 import pytest
 
 from motion_studio import overlays
-from motion_studio.app import Show
 from motion_studio.engine.render import Texture
-from motion_studio.lightshow import download, ears, finder, inputs, library as collection, player as lightshow_player, presets, shaders, shapes
+from motion_studio.lightshow import download, ears, library as collection, player as lightshow_player, presets, shaders
 from motion_studio.lightshow.canvas import Canvas, Effects, noise
-from motion_studio.lightshow.desk import Desk
-from motion_studio.lightshow.mapdesk import ROW, STRIP
-from motion_studio.lightshow.mapping import Mapping
 from motion_studio.lightshow.eel import EelError
 from motion_studio.lightshow.library import Entry, Library
 from motion_studio.lightshow.native import EngineError, Look, Sheet, engine
 from motion_studio.lightshow.player import SIZES, scaled
 from motion_studio.lightshow.show import LightShow
-from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.steer import Steer
-from motion_studio.lightshow.sync.hub import Sync
 from scripts import import_presets
+from stagehand import begin
 
 ROOM = 4000
 
@@ -232,6 +226,7 @@ def test_pools_and_search(eng, shelf):
     pictures, count = shown.search()
     assert count == 3 and [p["name"] for p in pictures] == ["Good 100%", "Strobe", "poor_one"] and pictures[1]["strobe"]
     assert shown.search("", "all", 1) == ([], 3)
+    assert [p["id"] for p in shown.search("#3")[0]] == [3] == [p["id"] for p in shown.search("3")[0]] and shown.search("#99")[1] == 0, "the number of a visual"
     assert shown.picture(99) is None and shown.thumb(99) is None and shown.opinion(99) is None and not shown.judge(99, liked=True)
 
 
@@ -433,33 +428,6 @@ def test_the_warp_shader_bends_the_picture_and_the_other_one_shows_it(gfx, studi
 
 
 # -- the show ---------------------------------------------------------------------------------------
-@pytest.fixture()
-def stage(gfx, studio, tmp_path, monkeypatch):
-    """A studio with visuals of its own, and a function that lets time pass."""
-    monkeypatch.setattr(collection, "PATH", tmp_path / "lightshow.db")
-    show, now = Show(studio, gfx, studio.ears), time.monotonic()
-
-    def run(seconds, until=None):
-        nonlocal now
-        for _ in range(round(seconds * 60)):
-            now += 1 / 60
-            show.frame(1 / 60, now)
-            gfx.ren.present()
-            if until and until():
-                return True
-            if show.lights.picture is None or show.lights._coming is not None:
-                time.sleep(0.005)  # the visuals come from another thread
-        return False
-
-    yield SimpleNamespace(show=show, studio=studio, run=run, gfx=gfx)
-    show.close()
-
-
-def begin(stage):
-    assert stage.run(60, until=lambda: stage.show.lights.picture is not None), stage.show.lights.problem
-    return stage.show.lights
-
-
 def test_the_show_begins_and_moves(stage):
     lights = begin(stage)
     stage.run(3)
@@ -710,6 +678,17 @@ def test_favorites_only(stage):
     assert lights._next() == chosen[0]
 
 
+def test_other_programs_jump_to_a_visual_by_its_number(stage):
+    studio, lights = stage.studio, begin(stage)
+    number, jump = lights.library.ids()[-1], studio.parameters.get("/show/number")
+    studio.show_wish = None
+    for nonsense in 0, 999_999_999:
+        jump.set(nonsense)
+        assert studio.show_wish is None
+    jump.set(number)
+    assert studio.show_wish == number
+
+
 def test_favorites_stay_in_their_places(stage):
     """Somebody learns where they are on a tablet."""
     library, studio = begin(stage).library, stage.studio
@@ -884,452 +863,6 @@ def test_strokes_and_splashes_stay_where_they_are():
     grid = flat.copy()
     steer.bend(grid, 1 / 60)
     assert np.array_equal(grid, flat), "it is over"
-
-
-class Pad:
-    """A controller as pygame shows it."""
-
-    plugged = [("Xbox Series X Controller", 7)]
-
-    def __init__(self, index):
-        self.name, self.number = self.plugged[index]
-        self.axes = {}
-
-    def as_joystick(self):
-        return SimpleNamespace(get_instance_id=lambda: self.number)
-
-    def get_axis(self, axis):
-        return self.axes.get(axis, 900)  # no stick rests exactly in the middle
-
-
-class Player:
-    """Somebody with a controller, a keyboard and a mouse."""
-
-    def __init__(self, stage):
-        self.desk, self.stage = stage.show.desk, stage
-
-    def send(self, kind, **facts):
-        self.desk.inputs.handle(SimpleNamespace(type=kind, **facts))
-
-    def press(self, *buttons, seconds=0.05):
-        for button in buttons:
-            self.send(pygame.CONTROLLERBUTTONDOWN, button=getattr(pygame, f"CONTROLLER_BUTTON_{button}"))
-            self.stage.run(seconds)
-            self.send(pygame.CONTROLLERBUTTONUP, button=getattr(pygame, f"CONTROLLER_BUTTON_{button}"))
-
-    def type(self, *keys):
-        for key in keys:
-            code = getattr(pygame, f"K_{key}")
-            self.send(pygame.KEYDOWN, key=code, unicode=key if len(key) == 1 else "")
-            self.stage.run(0.05)
-            self.send(pygame.KEYUP, key=code)
-
-    def point(self, x, y, click=0, rel=(0, 0), held=0):
-        self.send(pygame.MOUSEMOTION, pos=(x, y), rel=rel, buttons=(held, 0, 0))
-        if click:
-            self.send(pygame.MOUSEBUTTONDOWN, pos=(x, y), button=click)
-        self.stage.run(0.05)
-
-
-@pytest.fixture()
-def player(stage, monkeypatch):
-    monkeypatch.setattr(inputs.controller, "Controller", Pad)
-    begin(stage)
-    found = Player(stage)
-    found.send(pygame.CONTROLLERDEVICEADDED, device_index=0)
-    stage.run(0.05)
-    return found
-
-
-def test_a_controller_changes_visuals_and_moves_them(stage, player):
-    lights, studio, desk = stage.show.lights, stage.studio, player.desk
-    assert "Menu" in studio.toast[0]
-    first = lights.picture.id
-    player.press("A")
-    assert stage.run(5, until=lambda: lights.picture.id != first)
-    player.press("B")
-    assert stage.run(5, until=lambda: lights.picture.id == first)
-    player.press("Y")
-    assert stage.run(5, until=lambda: first in lights.library.liked)
-    player.press("RIGHTSHOULDER")
-    assert studio.show_sensitivity == 125 and "125" in studio.toast[0]
-    assert not lights.steer._now.any(), "a stick at rest moves nothing"
-    pad = desk.inputs.pads[7]
-    pad.axes[pygame.CONTROLLER_AXIS_LEFTX] = 32767
-    stage.run(0.5)
-    assert lights.steer._now[0] > 0.9 and not desk.open
-    # The same controller plugged in again, and unplugged.
-    player.send(pygame.CONTROLLERDEVICEADDED, device_index=0)
-    player.send(pygame.CONTROLLERDEVICEREMOVED, instance_id=7)
-    stage.run(0.5)
-    assert not desk.inputs.pads and abs(lights.steer._now[0]) < 0.05 and "disconnected" in studio.toast[0]
-
-
-def test_the_bar_sets_everything_and_closes_by_itself(stage, player):
-    studio, desk = stage.studio, player.desk
-    player.press("START")
-    assert desk.open == "bar"
-    player.press("DPAD_RIGHT", "DPAD_RIGHT", "DPAD_RIGHT")
-    assert desk.buttons[desk.focus].caption == "Sequence"
-    player.press("A")
-    assert studio.show_order == "loop"
-    player.press("DPAD_RIGHT", "DPAD_UP")
-    assert studio.show_seconds == 45
-    player.press("DPAD_DOWN", seconds=1.5)
-    assert studio.show_seconds == 5, "holding it repeats"
-    # The left stick finds its way through the bar, and does not push the picture meanwhile.
-    desk.inputs.pads[7].axes[pygame.CONTROLLER_AXIS_LEFTX] = 30000
-    stage.run(0.1)
-    desk.inputs.pads[7].axes.clear()
-    stage.run(0.1)
-    assert desk.buttons[desk.focus].caption == "Play from" and not stage.show.lights.steer._now[0]
-    stage.run(13)
-    assert not desk.open
-
-
-def test_pictures_are_found_with_the_keyboard(stage, player):
-    lights, desk = stage.show.lights, player.desk
-    everything = lights.library.ids()
-    player.type("l")
-    assert desk.open == "list" and stage.run(5, until=lambda: desk.count == len(everything)) and desk.text == ""
-    assert [entry["id"] for entry in desk.entries] == everything
-    assert stage.run(5, until=lambda: all(isinstance(picture, Texture) for picture in desk._pictures.values()))
-    last = lights.library.search(size=100)[0][-1]
-    word = next(word for word in last["name"].lower().split() if word.isalpha() and lights.library.search(word)[1] < len(everything))
-    player.type(*word)
-    wanted = [entry["id"] for entry in lights.library.search(word)[0]]
-    assert desk.text == word and stage.run(5, until=lambda: [entry["id"] for entry in desk.entries] == wanted)
-    player.type("F2")
-    assert stage.run(5, until=lambda: wanted[0] in lights.library.liked)
-    player.type("RETURN")
-    assert not desk.open and stage.run(5, until=lambda: lights.picture.id == wanted[0])
-    player.type("l", "x", "x", "x", "x")
-    assert stage.run(5, until=lambda: desk.count == 0 and not desk.entries)
-    player.type("RETURN", "RIGHT", "DOWN", "ESCAPE")
-    assert not desk.open and stage.studio.running, "it only closes the list"
-
-
-def test_the_mouse_draws_and_points(stage, player):
-    lights, studio, desk = stage.show.lights, stage.studio, player.desk
-    player.point(600, 300, rel=(20, 0), held=1)
-    assert not desk.open and not lights.steer._strokes, "the visual has already taken it"
-    player.point(600, 300, click=1)
-    assert len(lights.steer._splashes) == 1
-    assert stage.run(5, until=lambda: not lights.steer._splashes), "the ring runs out"
-    player.point(600, 710)
-    assert desk.open == "bar"
-    captions = [button.caption for button in desk.buttons]
-    player.point(round(desk._bar_x(captions.index("Sequence"))), 640, click=1)
-    assert studio.show_order == "loop" and desk.open == "bar"
-    player.send(pygame.MOUSEWHEEL, y=1)
-    stage.run(0.05)
-    assert studio.show_order == "shuffle"
-    player.point(round(desk._bar_x(captions.index("Library"))), 640, click=1)
-    assert desk.open == "list" and stage.run(5, until=lambda: desk.entries)
-    player.point(*desk._card_at(1), click=1)
-    assert not desk.open and stage.run(5, until=lambda: lights.picture.id == desk.entries[1]["id"])
-    player.point(300, 300, click=3)
-    assert desk.open == "bar"
-    player.point(300, 300, click=1)
-    assert not desk.open and len(lights.steer._splashes) == 0
-
-
-def test_the_help_names_the_buttons_of_the_controller(stage, player, monkeypatch):
-    shown = []
-    text = stage.gfx.text
-    monkeypatch.setattr(stage.gfx, "text", lambda words, *place, **more: (shown.append(words), text(words, *place, **more)))
-    stage.studio.set_toast("Added to the favorites")
-    player.type("h")
-    assert player.desk.open == "help" and "LB, RB" in shown
-    assert not stage.studio.toast[0]
-    player.type("h")
-    assert not player.desk.open
-    monkeypatch.setattr(Pad, "plugged", [("DualSense Wireless Controller", 9)])
-    player.send(pygame.CONTROLLERDEVICEADDED, device_index=0)
-    shown.clear()
-    player.type("h")
-    assert "Triangle" in shown and "L1, R1" in shown
-
-
-def test_the_audience_never_sees_a_menu_by_accident(stage, player):
-    studio, desk = stage.studio, player.desk
-    studio.apply({"live": True})
-    player.press("START", "DPAD_UP")
-    player.type("l", "h", "i", "RETURN")
-    player.point(600, 710)
-    assert not desk.open and not studio.show_qr_overlay
-    player.send(pygame.MOUSEBUTTONDOWN, pos=(600, 710), button=3)
-    stage.run(0.1)
-    player.send(pygame.MOUSEBUTTONUP, pos=(600, 710), button=3)
-    stage.run(1.3)
-    assert not desk.open, "a short click is not a long one"
-    player.press("START", seconds=1.1)
-    assert desk.open == "bar"
-    desk.focus = next(number for number, button in enumerate(desk.buttons) if button.caption == "Projection")
-    player.press("A")
-    assert not studio.live and not desk.open
-
-
-def test_blackout_works_from_everywhere(stage, player):
-    for menu in ("", "bar", "list", "help", "map"):
-        player.desk.open = menu
-        player.press("BACK")
-        assert stage.studio.blackout and player.desk.open == menu
-        player.press("BACK")
-        assert not stage.studio.blackout
-    player.desk.open = ""
-    player.type("PERIOD")
-    assert stage.studio.blackout
-
-
-# -- the mapping at the projection -------------------------------------------------------------------
-def corners(stage, number=0):
-    return np.array(stage.studio.plans.mapping.zones[number].points)
-
-
-def test_a_controller_moves_zones_and_corners(stage, player):
-    plans, desk = stage.studio.plans, player.desk
-    player.type("m")
-    assert desk.open == "map" and plans.on
-    pad, before = desk.inputs.pads[7], corners(stage)
-    pad.axes[pygame.CONTROLLER_AXIS_LEFTX] = 32767
-    stage.run(0.5)
-    pad.axes.clear()
-    moved = corners(stage) - before
-    assert 0.1 < moved[0, 0] < 0.15 and np.ptp(moved, 0).max() < 1e-6 and abs(moved[0, 1]) < 1e-6 and not stage.show.lights.steer._now[0]
-    player.press("X")
-    assert desk.map.corner == 0
-    pad.axes[pygame.CONTROLLER_AXIS_LEFTY] = 32767
-    time.sleep(0.9)     # a rest ends what one undo takes back
-    stage.run(0.3)
-    pad.axes.clear()
-    assert corners(stage)[0, 1] > 0.1 and (corners(stage)[1:, 1] == before[1:, 1]).all()
-    player.type("z")
-    assert corners(stage)[0, 1] == 0 and corners(stage)[0, 0] > 0.1
-    player.type("z")
-    np.testing.assert_allclose(corners(stage), before)
-    desk.map.corner = None
-    pad.axes[pygame.CONTROLLER_AXIS_RIGHTY] = 32767
-    stage.run(0.5)
-    pad.axes.clear()
-    size = np.ptp(corners(stage), 0)
-    assert 0.5 < size[0] < 0.8 and size[0] == pytest.approx(size[1])
-    pad.axes[pygame.CONTROLLER_AXIS_RIGHTX] = 32767
-    stage.run(0.5)
-    pad.axes.clear()
-    assert corners(stage)[0, 0] != pytest.approx(corners(stage)[3, 0], abs=0.02)
-    player.press("B")
-    assert not desk.open
-
-
-def test_keys_begin_slowly_and_no_shape_breaks(stage, player):
-    player.type("m", "c")
-    player.type("d")
-    assert 0 < corners(stage)[0, 0] < 0.004, "a short press is a small step"
-    player.send(pygame.KEYDOWN, key=pygame.K_d, unicode="d")
-    stage.run(9)
-    player.send(pygame.KEYUP, key=pygame.K_d)
-    assert 0.5 < corners(stage)[0, 0] < 1 and shapes.convex(corners(stage)), "it stops before the outline folds over"
-
-
-def test_the_mouse_takes_hold_of_corners(stage, player):
-    desk, plans = player.desk, stage.studio.plans
-    player.type("m", "n")
-    assert len(plans.mapping.zones) == 2 and desk.map.number == "z2"
-    x, y = (corners(stage, 1)[0] * (1280, 720)).tolist()
-    player.point(round(x) + 6, round(y) + 4, click=1)
-    assert desk.map.corner == 0
-    player.point(round(x) - 34, round(y) + 34, rel=(-40, 30), held=1)
-    np.testing.assert_allclose(corners(stage, 1)[0] * (1280, 720), (x - 40, y + 30), atol=0.01)
-    player.point(640, 320, click=1)
-    player.point(660, 320, rel=(20, 0), held=1)
-    assert desk.map.corner is None and corners(stage, 1)[2, 0] * 1280 == pytest.approx(0.65 * 1280 + 20)
-    player.point(20, 20, click=1)
-    assert desk.map.zone.id == "z1"
-    player.point(300, 588, click=1)
-    assert desk.map.page == 2
-    player.point(20, 20, click=3)
-    assert not desk.open
-
-
-def test_every_button_of_the_editor_works(stage, player, monkeypatch):
-    desk, studio = player.desk, stage.studio
-    monkeypatch.setattr(finder, "cameras", list)
-    player.type("m")
-    for page in range(3):
-        for number, button in enumerate(desk.map.pages[page][1]):
-            for what in "ok", "up", "down":
-                desk.map.page, desk.map.focus = page, number
-                desk.map.press(what)
-                stage.run(0.04)
-                assert Mapping.read(asdict(studio.plans.mapping)) == studio.plans.mapping, button.caption
-                desk.open = "map"
-            assert isinstance(button.value(), str)
-    desk.map.page = 0
-    for _ in range(2):
-        for _zone in studio.plans.mapping.zones:
-            desk.map.press("delete")
-            desk.map.press("delete")
-    assert not studio.plans.mapping.zones
-    for number in range(13):
-        desk.map.focus = number
-        desk.map.press("up")
-        if number not in (9, 12):
-            desk.map.press("ok")
-    stage.run(0.1)
-
-
-def test_a_visual_for_a_layer_comes_from_the_library(stage, player):
-    desk, studio = player.desk, stage.studio
-    player.type("m")
-    desk.map.page = 1
-    desk.map._choose_visual()
-    assert desk.open == "list" and stage.run(5, until=lambda: desk.entries)
-    entry = desk.entries[2]
-    desk.spot = 2
-    player.press("A")
-    content = studio.plans.mapping.layers[0].content
-    assert desk.open == "map" and (content.kind, content.key) == ("visual", entry["key"]) and studio.show_wish is None
-    desk.map._choose_visual()
-    player.press("B")
-    assert desk.open == "map" and not desk.pick
-
-
-def test_the_audience_never_sees_the_editor(stage, player):
-    desk, studio = player.desk, stage.studio
-    player.type("m")
-    studio.apply({"live": True})
-    stage.run(0.1)
-    assert not desk.open
-    player.type("m")
-    desk.do("map")
-    assert not desk.open
-    studio.pointing = ("z1", 0, time.monotonic() + 5)
-    drawn = []
-    desk.map.mark = lambda *what: drawn.append(what)
-    stage.run(0.1)
-    assert not drawn
-    studio.apply({"live": False})
-    stage.run(0.1)
-    assert drawn[0][:2] == ("z1", 0)
-
-
-def test_the_strip_gets_out_of_the_way(stage, player):
-    editor = player.desk.map
-    player.type("m", "n")
-    assert editor.top == 720 - STRIP
-    stage.studio.plans.change(stage.studio.plans.mapping.with_zone("z2", points=((0.3, 0.85), (0.6, 0.85), (0.6, 0.98), (0.3, 0.98))))
-    stage.run(0.05)
-    assert editor.top == 0 and editor.under(editor._at(3), ROW) == 3
-
-
-def test_shapes_that_were_found_become_zones(stage, player, monkeypatch):
-    desk, studio = player.desk, stage.studio
-    looking = studio.finder
-    monkeypatch.setattr(finder, "cameras", lambda: [{"id": "0", "name": "Test"}])
-    monkeypatch.setattr(finder, "works", lambda: True)
-
-    def start(_camera):
-        looking.state, looking._screen = "camera", np.zeros((180, 320), np.uint8)
-        return True
-
-    monkeypatch.setattr(looking, "start", start)
-    player.type("m")
-    desk.map._find()
-    stage.run(0.1)
-    assert not stage.gfx.ren.screenshot().any(), "nothing but the pattern"
-    looking.state, looking._screen, looking.revision = "", None, 1
-    looking.proposals = [{"shape": "rectangle", "points": [[0.1, 0.1], [0.4, 0.1], [0.4, 0.5], [0.1, 0.5]]}, {"shape": "ellipse", "points": [[0.5, 0.1], [0.7, 0.1], [0.7, 0.4], [0.5, 0.4]]}]
-    stage.run(0.1)
-    assert desk.open == "map" and desk.map.page == 3 and desk.map.taken == {0, 1}
-    player.point(770, 180, click=1)
-    assert desk.map.taken == {0}
-    desk.map._take()
-    zones = studio.plans.mapping.zones
-    assert [(zone.id, zone.name, zone.layers) for zone in zones] == [("z1", "Rectangle 1", ("l1",))] and desk.map.page == 0
-
-
-def test_any_button_ends_the_patterns(stage, player):
-    pytest.importorskip("cv2")
-    looking = stage.studio.finder
-    assert looking.show_markers()
-    stage.run(0.1)
-    shown = stage.gfx.ren.screenshot()
-    assert shown[360, 640].min() > 240 and shown[22:32, 40:90].max() < 20, "the border of the first marker"
-    player.press("A")
-    assert not looking.state and looking._screen is None
-
-
-def test_the_bar_leads_to_the_home_screen_if_there_is_one(stage, player):
-    assert player.desk.buttons[-1].caption == "Controls"
-    stage.studio.home = True
-    desk = Desk(stage.studio, stage.gfx, stage.show.lights)
-    desk._show("bar")
-    assert desk.buttons[-1].value() == "Home" and 0 < desk._bar_x(0) - desk.place / 2 and desk._bar_x(len(desk.buttons) - 1) + desk.place / 2 < 1280
-    stage.gfx.ren.clear()
-    desk.draw(1)
-    last = len(desk.buttons) - 1
-    assert desk._under(desk._bar_x(last), 652) == last
-    desk.focus = last
-    desk._in_bar("ok")
-    assert not stage.studio.running
-    desk._worker.shutdown()
-
-
-def test_the_bar_and_the_keys_tap_and_move_the_beat(stage, player):
-    studio = stage.studio
-    assert all(callable(button.caption) is False for button in player.desk.buttons), "there is no clock"
-    player.type("t", "LEFTBRACKET")
-    assert studio.sync_offset == 0
-    studio.sync = Sync(studio, network=False)
-    studio.clock = studio.sync.clock
-    desk = Desk(studio, stage.gfx, stage.show.lights)
-    try:
-        button = desk.buttons[9]
-        assert (button.caption(), button.value()) == ("Tempo", "Tap")
-        assert 0 < desk._bar_x(0) - desk.place / 2 and desk._bar_x(len(desk.buttons) - 1) + desk.place / 2 < 1280
-        for beat in range(4):
-            studio.clock.tick(100 + beat / 2)
-            studio.clock.tap(100 + beat / 2)
-        studio.clock.tick(101.6)
-        assert (button.caption(), button.value()) == ("Tapped", "120")
-        desk._show("bar")
-        for focus in (0, 9):
-            desk.focus = focus
-            stage.gfx.ren.clear()
-            desk.draw(1)
-        for key, offset in (("earlier", 10), ("earlier", 20), ("later", 10)):
-            desk.do(key)
-            assert studio.sync_offset == offset and f"+{offset} ms" in studio.toast[0]
-        # Up and down go through the sources that are there, and to "whatever is best".
-        studio.clock.report("link", 1.0, 128.0, now=101.6)
-        seen = []
-        for _ in range(4):
-            button.change(1)
-            seen.append(studio.sync_source)
-        assert set(seen) == {"auto", "link", "tap"} and seen[0] == seen[3] and "beat" in studio.toast[0].lower()
-        desk.do("tap")
-        assert studio.clock._taps
-    finally:
-        desk._worker.shutdown()
-        studio.sync.close()
-        studio.sync = studio.clock = None
-
-
-def test_the_bar_goes_through_the_audio_inputs(stage, player):
-    ears, desk = stage.studio.ears, player.desk
-    desk._listen(1)
-    assert stage.studio.input == "", "there is nothing to choose from"
-    ears.found = [Input("line", "TASCAM", "line"), Input("webcam", "Webcam with a very long name", "camera")]
-    desk._listen(1)
-    assert stage.studio.input == "line"
-    ears.source = SimpleNamespace(input=ears.found[0], close=lambda: None)
-    desk._listen(1)
-    assert stage.studio.input == "webcam" and "Webcam" in stage.studio.toast[0]
-    ears.source = SimpleNamespace(input=ears.found[1], close=lambda: None)
-    desk._listen(1)
-    assert stage.studio.input == "line"
-    ears.source = None
 
 
 # -- the importer --------------------------------------------------------------------------------------

@@ -3,8 +3,8 @@
 import time
 from urllib.parse import parse_qs, unquote, urlparse
 
-from ..lightshow import finder, media
-from ..lightshow.mapping import Mistake, Setlist, edited
+from ..lightshow import finder, forms, media
+from ..lightshow.mapping import Content, Mistake, Setlist, dressed, edited, reformed, sent, with_form
 
 LARGEST_PHOTO = 30_000_000
 POINT = 2.5             # seconds that the projection marks what somebody touches on the page
@@ -16,15 +16,52 @@ def report(studio):
 
 
 # -- actions: each takes the studio and what was sent, and raises Mistake with the reason if it cannot be done ---------------
-def _edit(studio, data):
-    """Change parts of the mapping. Everything else stays as somebody else may just have set it."""
+def _change(studio, make, gesture=""):
+    """Go on with what ``make`` turns the mapping into. Everything else stays as somebody else may just have set it."""
     plans = studio.plans
     with plans.lock:
-        fresh = edited(plans.mapping, data.get("edits"))
+        fresh = make(plans.mapping)
         why = studio.refusal(fresh)
         if why:
             raise Mistake(why)
-        plans.change(fresh, str(data.get("gesture") or "")[:40])
+        plans.change(fresh, gesture)
+
+
+def _edit(studio, data):
+    """Change parts of the mapping."""
+    _change(studio, lambda mapping: edited(mapping, data.get("edits")), str(data.get("gesture") or "")[:40])
+
+
+def _facts(data):
+    """The shape that somebody has chosen: its kind, and which ready shape or text it is."""
+    return {name: str(data[name]) for name in ("shape", "figure", "text") if data.get(name) is not None}
+
+
+def _form(studio, data):
+    """One more zone, with a ready shape, a letter or a word. The answer tells its number."""
+    made = []
+
+    def make(mapping):
+        fresh, number = with_form(mapping, _facts(data), data.get("beside"))
+        made.append(number)
+        return fresh
+    _change(studio, make)
+    return {"made": made[-1]}
+
+
+def _reform(studio, data):
+    _change(studio, lambda mapping: reformed(mapping, data.get("zone"), _facts(data)))
+
+
+def _travel(studio, data):
+    """Send a zone along a ready path, or let it stay."""
+    _change(studio, lambda mapping: sent(mapping, data.get("zone"), data.get("kind")))
+
+
+def _dress(studio, data):
+    """Let one zone show something of its own."""
+    content = Content.read(data.get("content"))
+    _change(studio, lambda mapping: dressed(mapping, data.get("zone"), content))
 
 
 def _switch(studio, data):
@@ -84,7 +121,8 @@ def _forget(_studio, data):
 
 
 ACTIONS = {
-    "edit": _edit, "switch": _switch, "undo": _undo, "redo": _undo, "setlist": _setlist, "wish": _wish, "point": _point, "find": _find, "forget": _forget,
+    "edit": _edit, "form": _form, "reform": _reform, "dress": _dress, "travel": _travel, "switch": _switch, "undo": _undo, "redo": _undo, "setlist": _setlist, "wish": _wish,
+    "point": _point, "find": _find, "forget": _forget, "start over": lambda studio, _data: studio.plans.start_over(),
     "save": lambda studio, data: studio.plans.save_as(data.get("name")), "load": lambda studio, data: studio.plans.load(data.get("name")),
     "delete": lambda studio, data: studio.plans.delete(data.get("name")), "delete setlist": lambda studio, data: studio.plans.delete_setlist(data.get("name")),
 }
@@ -102,12 +140,32 @@ def post_mapping(handler, data):
         handler.refuse(400, "Unknown action")
         return
     try:
-        ACTIONS[action](handler.studio, data)
+        more = ACTIONS[action](handler.studio, data)
     except Mistake as error:
         said = str(error)
         handler.refuse(409, said[:1].upper() + said[1:])
         return
-    handler.json({"ok": True} if action in QUIET else report(handler.studio))
+    handler.json({"ok": True} if action in QUIET else {**report(handler.studio), **(more or {})})
+
+
+def _drawn(rings, proportion):
+    """An outline for the page: lines in the unit square, and how many times as wide as high it is."""
+    return {"lines": [ring.round(4).tolist() for ring in rings], "wide": round(proportion, 4)}
+
+
+def get_forms(handler, _query):
+    """All ready shapes, and the letters that there are."""
+    handler.json({"figures": {key: {"name": name, **_drawn(*forms.figure(key))} for key, name in forms.FIGURES.items()},
+                  "letters": "".join(sorted(forms.LETTERS)), "most": forms.MOST_LETTERS})
+
+
+def get_word(handler, query):
+    """The outline of a text."""
+    text = query.get("text", [""])[0].strip()
+    if not text or len(text) > forms.MOST_LETTERS or forms.missing(text):
+        handler.refuse(404, "There is no outline for this")
+    else:
+        handler.json(_drawn(*forms.word(text)))
 
 
 def get_found(handler, _query):

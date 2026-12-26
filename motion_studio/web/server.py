@@ -262,6 +262,11 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.json({"ok": True})
 
+    def post_reset(self, _data):
+        """All settings as in the beginning. What somebody has made stays."""
+        self.studio.reset()
+        self.json({"ok": True})
+
     def post_lights(self, data):
         """What somebody wants to see, and thinks of a visual."""
         studio, library, action, number = self.studio, self.studio.library, data.get("action"), data.get("id")
@@ -302,6 +307,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
         elif action == "forget" and isinstance(number, str) and ears.bluetooth and ears.bluetooth.forget(number):
             ears.look()
+        elif action == "scan":
+            ears.look(again=True)
+        elif action == "test":
+            if not ears.test():
+                self.refuse(409, "This output is busy, or nothing is connected to it")
+                return
         else:
             self.refuse(400, "This is not there any more")
             return
@@ -341,11 +352,12 @@ class Handler(BaseHTTPRequestHandler):
         "/api/me": (get_me, True), "/api/status": (get_status, False), "/api/lights": (get_lights, False), "/api/wifi": (get_wifi, False),
         "/api/qr/wifi.png": (get_wifi_code, False), "/api/qr/address.png": (get_address_code, False),
         "/api/mapping": (mapping.get_mapping, False), "/api/found.jpg": (mapping.get_found, False),
+        "/api/forms": (mapping.get_forms, False), "/api/word": (mapping.get_word, False),
         "/api/touchosc": (get_touchosc, False),
     }
     POST = {
         "/api/login": (post_login, True), "/api/logout": (post_logout, True), "/api/password": (post_password, False),
-        "/api/config": (post_config, False), "/api/lights": (post_lights, False), "/api/audio": (post_audio, False), "/api/home": (post_home, False),
+        "/api/config": (post_config, False), "/api/reset": (post_reset, False), "/api/lights": (post_lights, False), "/api/audio": (post_audio, False), "/api/home": (post_home, False),
         "/api/mapping": (mapping.post_mapping, False),
         "/api/sync": (post_sync, False),
     }

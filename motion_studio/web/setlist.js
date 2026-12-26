@@ -166,7 +166,7 @@ const choosePicks = (entry, set) => pickVisual({ many: true, chosen: entry.picks
 /* Calls ``onPick`` with a visual, or with a list if ``many`` may be chosen. */
 function pickVisual({ onPick, many = false, chosen = [] }) {
   const picked = new Map(chosen.map(([key, name]) => [key, { key, name }]));
-  const wall = el("div", { className: "visuals" }), search = el("input", { type: "search", placeholder: "Search visuals", "aria-label": "Search visuals", autocomplete: "off" });
+  const wall = el("div", { className: "visuals" }), search = el("input", { type: "search", placeholder: "Name or number", "aria-label": "Search visuals", autocomplete: "off" });
   const more = press("Show more", () => look(false)), found = el("p"), pools = choose1({ all: "All", best: "Best", liked: "Favorites" }, "all", (id) => { pool = id; mark(); look(true); }, "wall");
   const finish = press("Add", () => { closeDialog(); onPick([...picked.values()]); }, { className: "main" });
   let pool = "all", page = 0, shown = 0, asked = 0, timer = 0;
@@ -185,7 +185,7 @@ function pickVisual({ onPick, many = false, chosen = [] }) {
         if (picked.has(visual.key)) picked.delete(visual.key); else picked.set(visual.key, visual);
         button.setAttribute("aria-pressed", String(picked.has(visual.key)));
         count();
-      } }, el("img", { alt: "", loading: "lazy", src: `/light/${visual.id}.jpg` }), el("span", { textContent: visual.name }), el("small", { textContent: visual.strobe ? "Strobe" : "" }));
+      } }, el("img", { alt: "", loading: "lazy", src: `/light/${visual.id}.jpg` }), el("span", { textContent: visual.name }), el("small", { textContent: visual.strobe ? `#${visual.id}  Strobe` : `#${visual.id}` }));
       return button;
     }));
     shown += answer.pictures.length;

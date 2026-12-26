@@ -27,18 +27,36 @@ cargo test
 | [`lightshow/show.py`](motion_studio/lightshow/show.py) | Chooses visuals, and leads from one to the next |
 | [`lightshow/player.py`](motion_studio/lightshow/player.py), [`setlist.py`](motion_studio/lightshow/setlist.py) | What every stream of visuals can do, and one that follows a timeline |
 | [`lightshow/mapping.py`](motion_studio/lightshow/mapping.py) | Layers, zones, setlists and their file: nothing but data that has been checked |
+| [`lightshow/forms.py`](motion_studio/lightshow/forms.py), [`paths.py`](motion_studio/lightshow/paths.py) | Ready shapes and letters as outlines, and the paths of zones that move |
 | [`lightshow/stage.py`](motion_studio/lightshow/stage.py), [`compose.py`](motion_studio/lightshow/compose.py) | Run the layers, measure what they cost, and draw them on the zones |
 | [`lightshow/finder.py`](motion_studio/lightshow/finder.py) | Finds zones with a camera or a photo |
 | [`lightshow/parameters.py`](motion_studio/lightshow/parameters.py) | Every control under a path such as `/layer/1/opacity`, for controllers and other programs |
 | [`lightshow/canvas.py`](motion_studio/lightshow/canvas.py), [`engine.c`](motion_studio/lightshow/engine.c) | Draw a visual |
 | [`lightshow/ears.py`](motion_studio/lightshow/ears.py) | Finds the audio inputs and listens to one of them |
 | [`lightshow/desk.py`](motion_studio/lightshow/desk.py), [`mapdesk.py`](motion_studio/lightshow/mapdesk.py) | Game controller, keyboard, mouse, and the menus on the projection |
+| [`lightshow/sounddesk.py`](motion_studio/lightshow/sounddesk.py), [`shapepicker.py`](motion_studio/lightshow/shapepicker.py), [`keypad.py`](motion_studio/lightshow/keypad.py), [`helpsheet.py`](motion_studio/lightshow/helpsheet.py) | The larger screens there: sound, shapes, typing, and what every button does |
 | [`web`](motion_studio/web) | The controls and their server |
 | [`lightshow/sync`](motion_studio/lightshow/sync) | One steady beat for the show, and a module for everything that may give it. [docs/SYNC.md](docs/SYNC.md) names the protocols |
 | [`lightshow/osc.py`](motion_studio/lightshow/osc.py), [`touchosc.py`](motion_studio/lightshow/touchosc.py) | Control over OSC, and the layout for TouchOSC |
 | [`link`](link) | The app that sends the sound of a computer |
 
-A new setting is one line in `SETTINGS` of `studio.py`. The server accepts it from there, and saves it.
+A new setting is one line in `SETTINGS` of `studio.py`. The server accepts it from there, saves it, and knows its default.
+
+A new button of the controller or the keyboard also gets its line in `helpsheet.py`, so that the help stays true.
+
+## Screens and pictures
+
+`tests/test_layout.py` measures every screen on the projection: no text may be cut off, run over another or be too small to read from the back of a room.
+
+`python scripts/screenshots.py` takes the pictures of the [guide](https://github.com/RandyNorthrup/pi-motion-studio/wiki) and of the README from the real screens, with invented names. It needs a PC with OpenGL ES 2, Microsoft Edge or Chrome, and `pip install playwright`. The guide is a repository of its own:
+
+```bash
+git clone https://github.com/RandyNorthrup/pi-motion-studio.wiki.git ../pi-motion-studio.wiki
+python scripts/screenshots.py projection ../pi-motion-studio.wiki/images
+python scripts/screenshots.py page ../pi-motion-studio.wiki/images
+python scripts/screenshots.py art docs
+python scripts/screenshots.py readme ../pi-motion-studio.wiki/images
+```
 
 ## A new audio input
 

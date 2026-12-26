@@ -2,16 +2,18 @@
 
 The outline of a zone is painted once into an image of its own, see ``masks``.
 After that a zone costs one rectangle that looks up two images, no matter how
-many corners it has.
+many corners it has. A zone that travels takes its image along.
 """
 
 from functools import cached_property
+import math
 
 import numpy as np
 
 from ..engine.gl import RGBA
 from ..engine.render import SCREEN_H, SCREEN_W, Texture
-from . import masks
+from . import forms, masks
+from .paths import RESTS
 from .shapes import WHOLE, box, perspective, pixels, proportion, rectangle
 
 _PLACE = """
@@ -29,10 +31,18 @@ uniform sampler2D t0;
 #ifdef MASK
 uniform sampler2D t1;
 #endif
+#ifdef MOVED
+uniform vec3 u_across; uniform vec3 u_down;
+#define there vec2(dot(u_across, vec3(uv, 1.0)), dot(u_down, vec3(uv, 1.0)))
+#else
+#define there uv
+#endif
 void main() {
   float a = u_much;
-#ifdef MASK
-  a *= texture2D(t1, uv).a;
+#ifdef AROUND
+  a *= 1.0 - texture2D(t1, there).a;
+#elif defined(MASK)
+  a *= texture2D(t1, there).a;
 #endif
 #ifdef EDGE
   vec2 q = abs(spot.xy / spot.z - 0.5); a *= step(max(q.x, q.y), 0.5);
@@ -50,13 +60,38 @@ def _turned(turn, flip):
     return matrix
 
 
+def _moved(box, shift, around):
+    """What a zone that travels covers now: (the rectangle to draw, two rows that lead from there into the image of its outline).
+
+    With ``around`` that is the whole display.
+    """
+    left, top, right, bottom = box
+    cos, sin, x, y = shift
+    if around:
+        area = WHOLE
+    else:
+        across = [cos * a - sin * b + x for a in (left, right) for b in (top, bottom)]
+        down = [sin * a + cos * b + y for a in (left, right) for b in (top, bottom)]
+        area = (max(0.0, math.floor(min(across))), max(0.0, math.floor(min(down))), min(WHOLE[2], math.ceil(max(across))), min(WHOLE[3], math.ceil(max(down))))
+    wide, high, from_x, from_y = right - left, bottom - top, area[0] - x, area[1] - y
+    size_x, size_y = area[2] - area[0], area[3] - area[1]
+    return area, ((cos * size_x / wide, sin * size_y / wide, (cos * from_x + sin * from_y - left) / wide),
+                  (-sin * size_x / high, cos * size_y / high, (cos * from_y - sin * from_x - top) / high))
+
+
 def _middle(wide, high):
     """The matrix that shows only the middle of the unit square."""
     return np.array(((wide, 0, (1 - wide) / 2), (0, high, (1 - high) / 2), (0, 0, 1)))
 
 
 class Place:
-    """The geometry of a zone on the display, and the image of its outline."""
+    """The geometry of a zone on the display, and the image of its outline.
+
+    The image of a zone that travels has all of the outline, also what is outside of the display
+    now, and a rim that is empty in every size. What lies beyond the image looks like that rim.
+    """
+
+    RIM = 12
 
     def __init__(self, zone, before=None):
         self.zone, self.facts, self.made = zone, self._facts(zone), 0
@@ -64,19 +99,22 @@ class Place:
         left, top, right, bottom = box(points, 1)
         self.box = WHOLE if zone.outside else (left, top, right, bottom)
         self.masked, self.mask = True, None
-        if zone.shape == "rectangle" and not zone.soft and not zone.outside and self._upright(points):
+        size = min(right - left, bottom - top)
+        if zone.travels:
+            self.box, size = (*np.floor(points.min(0) - self.RIM).tolist(), *np.ceil(points.max(0) + self.RIM).tolist()), float(np.ptp(points, 0).min())
+        if not zone.travels and zone.shape == "rectangle" and not zone.soft and not zone.outside and self._upright(points):
             self.masked, self.box = False, tuple(float(round(value)) for value in (*points[0], *points[2]))
         elif before is not None and before.facts[0] == self.facts[0]:
             self.mask = before.mask     # the outline is still the same
         elif self.visible:
-            outline = masks.ellipse(points) if zone.shape == "ellipse" else points
-            self.mask = masks.Mask(outline, self.box, zone.soft * min(right - left, bottom - top) / 2, zone.outside)
+            outline = masks.ellipse(points) if zone.shape == "ellipse" else forms.placed(zone) if zone.shape in ("figure", "text") else points
+            self.mask = masks.Mask(outline, self.box, zone.soft * size / 2, zone.outside and not zone.travels)
         self._warps = {}
 
     @staticmethod
     def _facts(zone):
         """What this depends on: first the outline, then how the picture lies in it."""
-        return (zone.shape, zone.points, zone.soft, zone.outside), (zone.frame, zone.fit, zone.turn, zone.flip)
+        return (zone.shape, zone.points, zone.soft, zone.outside, zone.figure, zone.text, zone.travels), (zone.frame, zone.fit, zone.turn, zone.flip)
 
     def holds(self, zone):
         """Whether this is right for a zone. Then it takes over the rest of it, such as a fader."""
@@ -155,21 +193,31 @@ class Compositor:
         kept = {zone.id for zone in zones}
         self._places = {key: place for key, place in self._places.items() if key in kept}
 
-    def draw(self, place, picture, much=1.0, blend="normal"):
-        """Draw a picture, or a color of three numbers up to 255, on a place."""
+    def draw(self, place, picture, much=1.0, blend="normal", shift=RESTS):
+        """Draw a picture, or a color of three numbers up to 255, on a place. ``shift`` tells where a zone that travels is now."""
         if not place.visible or much <= 0:
             return
+        area, values, travels = place.box, {}, place.zone.travels
+        if travels:
+            area, (values["u_across"], values["u_down"]) = _moved(place.box, shift, place.zone.outside)
+            if area[2] - area[0] < 1 or area[3] - area[1] < 1:
+                return      # it is not on the stage now
         color = picture if isinstance(picture, tuple) else None
         clear = isinstance(picture, Texture) and picture.fmt == RGBA  # a picture may have holes, and a visual has none
         edge = color is None and place.zone.fit == "contain"
-        parts = "".join(f"#define {name}\n" for name, wanted in (("COLOR", color is not None), ("CLEAR", clear), ("MASK", place.masked), ("EDGE", edge)) if wanted)
+        parts = "".join(f"#define {name}\n" for name, wanted in (("COLOR", color is not None), ("CLEAR", clear), ("MASK", place.masked), ("EDGE", edge),
+                                                              ("MOVED", travels), ("AROUND", travels and place.zone.outside)) if wanted)
         shader = self.ren.patch_shader(parts + _PLACE)
         if color is not None:
-            textures, values, warp = [None], {"u_color": tuple(c / 255 for c in color)}, np.eye(3)
+            textures, warp = [None], np.eye(3)
+            values["u_color"] = tuple(c / 255 for c in color)
         else:
             image = getattr(picture, "tex", picture)
-            textures, values, warp = [picture], {}, place.warp(round(image.width / image.height, 4))
+            textures, warp = [picture], place.warp(round(image.width / image.height, 4))
+            if travels and place.zone.fit != "window":     # the picture goes along
+                cos, sin, x, y = shift
+                warp = warp @ np.array(((cos, sin, -cos * x - sin * y), (-sin, cos, sin * x - cos * y), (0, 0, 1)))
         if place.masked:
             textures.append(place.mask.image)
-        self.ren.patch(shader, place.box, warp, *textures, blend=blend, u_much=min(1.0, much), **values)
+        self.ren.patch(shader, area, warp, *textures, blend=blend, u_much=min(1.0, much), **values)
 
