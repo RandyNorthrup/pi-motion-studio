@@ -19,6 +19,8 @@ Four rules hold for every stage:
 
 `python3 scripts/bench_effects.py` tells what each effect costs on a device.
 
+Also done: 26 [ready shows](../README.md#ready-shows) for parties, celebrations and concerts. More of them are welcome, and [CONTRIBUTING.md](../CONTRIBUTING.md#a-new-ready-show) tells how one is made.
+
 ## 2. A grid of clips, and scenes in time
 
 - A grid with a column for each layer: touch a field, and the layer plays that visual, film, picture or setlist.
