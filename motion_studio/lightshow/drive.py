@@ -11,8 +11,9 @@ import math
 from . import checks
 
 SOURCES = {"beat": "Beat", "time": "Time", "bass": "Bass", "mid": "Mids", "treble": "Treble", "volume": "Volume"}
-SHAPES = {"sine": "Smooth", "triangle": "Even", "up": "Rise", "down": "Fall", "square": "On and off", "random": "Jump", "wander": "Wander"}
+SHAPES = {"sine": "Smooth", "triangle": "Even", "up": "Rise", "down": "Fall", "square": "On and off", "random": "Jump", "wander": "Wander", "stay": "Stay, then go"}
 LENGTHS = 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64      # beats or seconds that a round takes, for the controls
+RAMP = 1 / 16           # of a round in which something that stays comes, and the same for going
 SLOW = 1.6              # seconds in which a knob falls back after a loud moment, at the calmest
 
 
@@ -54,6 +55,8 @@ def wave(shape, place):
         return float(part < 0.5)
     if shape == "random":
         return chance(round_)
+    if shape == "stay":         # there for less than half of the round, so of two that are half a round apart one is gone before the other comes
+        return max(0.0, min(1.0, part / RAMP, (0.5 - part) / RAMP))
     smooth = part * part * (3 - 2 * part)
     return chance(round_) + (chance(round_ + 1) - chance(round_)) * smooth
 

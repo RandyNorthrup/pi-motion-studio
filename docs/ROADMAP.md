@@ -11,7 +11,7 @@ Four rules hold for every stage:
 
 ## 1. Effects and the crossfader: done
 
-- 67 effects in eight groups: color, blur and light, bend, mirror and repeat, retro, trails, beat, and cut out. Up to six for each layer, and six for everything.
+- 68 effects in eight groups: color, blur and light, bend, mirror and repeat, retro, trails, beat, and cut out. Up to six for each layer, and six for everything.
 - Each knob can move by itself: with the beat, in time, or with the bass, the mids, the treble or the volume.
 - A crossfader between the layers of side A and those of side B, by hand or by itself.
 - Eight ways to mix a layer with those below it.

@@ -32,7 +32,7 @@ Motion Studio turns a Raspberry Pi and a projector into a light show for perform
 | **Movement** | Let shapes travel along a path that you draw, in seconds or in bars of the music. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Movement) |
 | **Mapping** | Put visuals on walls, screens, drums and boxes, with the right perspective. A camera or a photo finds the shapes in your room. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Mapping) |
 | **Layers and setlists** | Up to twelve layers at once: visuals, films, pictures, colors. Each can follow a timeline. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Layers) |
-| **Effects** | 67 of them: blur, trails, mirrors, glitch and more, for one layer or for everything. Each knob can follow the beat or the bass. A crossfader leads from some layers to others. [More](#effects) |
+| **Effects** | 68 of them: blur, trails, mirrors, glitch and more, for one layer or for everything. Each knob can follow the beat or the bass. A crossfader leads from some layers to others. [More](#effects) |
 | **Every kind of sound** | USB audio interfaces, Bluetooth from a phone, a computer over the network, or a webcam. It finds them by itself. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Sound) |
 | **In time with your set** | Follows the music by ear, or DJ players, Ableton Link, VirtualDJ, MIDI clock and your taps. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Beat-and-Tempo) |
 | **Made for the stage** | **Live** keeps every menu off the projection. **Blackout** and **Fade out** are always one press away. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Going-Live) |
