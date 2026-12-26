@@ -149,7 +149,7 @@ class ReadyDesk:
     def _buttons(self):
         """(what, caption, explanation) of the line."""
         parts, show = self.shows.parts(), CATALOG.get(self.shows.on())
-        yield "done", "Done", "Closes this line. The show goes on. Ready shows in the bar brings it back."
+        yield "done", "Done", "Closes this menu. The show goes on. The button Shows in the bar opens it again."
         yield "next", "Next part" if len(parts) > 1 else "Next visual", f"The parts of this show: {', '.join(parts)}. Next goes on, also without this line." if len(parts) > 1 else "Another visual. Next does the same, also without this line."
         if show and show.fields:
             yield "words", "Words", "Change the name and the other words of this show."
