@@ -46,7 +46,7 @@ from motion_studio.studio import Studio
 FRAME = 1000 / 60
 PARTS = "alone", "together", "crossfader", "show"
 TOGETHER = {
-    "three that share a pass": ("hue", "mirror", "vignette"), "three with a pass each": ("blur", "glow", "trails"), "a usual three": ("kaleido", "trails", "hue"),
+    "three that share a pass": ("hue", "mirror", "vignette"), "three that need more passes": ("blur", "glow", "trails"), "a usual three": ("kaleido", "trails", "hue"),
     "six that share a pass": ("hue", "mirror", "vignette", "waves", "levels", "spin"),
 }
 MOVES = {"beat": {"source": "beat"}, "bass": {"source": "bass"}, "wander": {"source": "time", "shape": "wander"}}

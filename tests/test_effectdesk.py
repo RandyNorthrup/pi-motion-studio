@@ -1,13 +1,15 @@
 """Working the effects and the crossfader at the projection, by controller, keyboard and mouse."""
 
+from dataclasses import replace
+
 import pygame
 import pytest
 
 from motion_studio.lightshow.drive import SOURCES
-from motion_studio.lightshow.effectdesk import FIRST, LEFT, TRACK, WIDE
+from motion_studio.lightshow.effectdesk import EDGE, FIRST, OTHER, TRACK, WIDE
 from motion_studio.lightshow.effects import GROUPS, KINDS, MOST, read_all
 from motion_studio.lightshow.mapdesk import LAYERS
-from motion_studio.lightshow.mapping import BLENDS
+from motion_studio.lightshow.mapping import BLENDS, Layer, Zone
 
 
 @pytest.fixture()
@@ -204,14 +206,14 @@ def test_what_somebody_else_deletes_is_not_open_any_more(effects, player, stage)
 
 def test_the_mouse_pulls_a_fader(effects, player, stage):
     stage.studio.plans.change(stage.studio.plans.mapping.with_effects("", read_all([{"id": "e1", "kind": "blur"}])))
-    left = LEFT + WIDE - 6 - TRACK
+    left = EDGE + WIDE - 6 - TRACK
     player.point(left + TRACK // 4, FIRST, click=1)
     assert chain(stage)[0].amount == pytest.approx(0.25, abs=0.01) and effects.page == "chain"
     player.point(left + TRACK // 2, FIRST + 100, rel=(40, 100), held=1)
     assert chain(stage)[0].amount == pytest.approx(0.5, abs=0.01), "it stays in the hand, wherever the pointer goes"
     player.send(pygame.MOUSEWHEEL, y=1)
     stage.run(0.05)
-    player.point(LEFT + 60, FIRST, click=1)
+    player.point(EDGE + 60, FIRST, click=1)
     assert effects.page == "effect", "beside its fader, an effect opens"
     player.point(left + 60, FIRST, click=1)
     assert not chain(stage)[0].on
@@ -220,6 +222,22 @@ def test_the_mouse_pulls_a_fader(effects, player, stage):
     player.point(900, 300, click=3)
     player.point(900, 300, click=3)
     assert not player.desk.open
+
+
+def test_the_column_gets_out_of_the_way(effects, player, stage):
+    plans = stage.studio.plans
+    left, right = (((x, 0.2), (x + 0.2, 0.2), (x + 0.2, 0.8), (x, 0.8)) for x in (0.05, 0.75))
+    mapping = plans.mapping
+    plans.change(replace(mapping, layers=(*mapping.layers, Layer("l2", "Drum")), zones=(Zone("z1", "Door", points=left, layers=("l1",)), Zone("z2", "Window", points=right, layers=("l2",)))))
+    assert effects.left == EDGE
+    player.press("RIGHTSHOULDER")
+    assert effects.layer == "l1" and effects.left == EDGE + OTHER, "its light is on the left"
+    go(player, effects, "Side")
+    row = next(y for row, y in effects._seen() if row.key == "side")
+    player.point(OTHER + EDGE + 60, row, click=1)
+    assert plans.mapping.layers[0].side == "a"
+    player.press("RIGHTSHOULDER")
+    assert effects.layer == "l2" and effects.left == EDGE
 
 
 def test_the_audience_never_sees_the_effects(player, stage):

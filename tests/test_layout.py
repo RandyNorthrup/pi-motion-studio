@@ -7,6 +7,7 @@ import pytest
 
 from layout import faults, watched
 from motion_studio.lightshow.drive import Drive
+from motion_studio.lightshow.effectdesk import OTHER
 from motion_studio.lightshow.effects import GROUPS, KINDS, read_all
 from motion_studio.lightshow import shapepicker
 from motion_studio.lightshow.helpsheet import SCREENS
@@ -144,6 +145,9 @@ def test_the_effects(screen):
         for key in [row.key for row in page.rows if row.key]:
             page.focus(key)
             screen.check(f"{page.layer} {key}")
+    page.left += OTHER
+    screen.check("at the right edge")
+    page.left -= OTHER
     page.knob = 0
     screen.check("the opacity of a layer")
     for effect in ("e1", "e3", "e4"):

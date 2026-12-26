@@ -1,6 +1,6 @@
 """Effects at the projection itself: what a layer or everything goes through, the knobs, what moves them, and the crossfader.
 
-It is a column at the left edge, so that the picture beside it shows what a knob
+It is a column at one edge, so that the picture beside it shows what a knob
 does. One page leads to the next: the effects, one of them, one of its knobs. On
 the way through the list of all effects, the picture already has the one that
 is chosen.
@@ -11,7 +11,7 @@ from dataclasses import asdict
 
 import pygame
 
-from ..engine.render import SCREEN_H as H
+from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, GREEN, KEY, PANEL, SOFT, WHITE
 from .drive import LENGTHS, SHAPES, SOURCES, Drive
 from .effects import GROUPS, KINDS, MOST
@@ -25,7 +25,8 @@ KEYS = {
     "n": "add", "delete": "delete", "pad view": "blackout", ".": "blackout", "0": "blackout", "f1": "help", "h": "help", "pad home": "help", "pad r3": "default", "home": "default",
     "mouse": "touch",
 }
-LEFT, WIDE, FIRST, STEP, MOST_ROWS = 20, 400, 118, 40, 11   # of the rows
+EDGE, WIDE, FIRST, STEP, MOST_ROWS = 20, 400, 118, 40, 11   # of the rows, and how far they are from the edge of the column
+OTHER = W - WIDE - 2 * EDGE     # how far it is to the column at the right edge
 TRACK = 176                 # the width of the part of a row that has its value
 NEXT = 0.05                 # how far a fader goes with one press
 SPEED = 0.6                 # and in a second with the right stick
@@ -75,6 +76,7 @@ class EffectDesk:
         self.layer, self.effect = "", ""        # whose effects: a layer or everything, and which of them is open
         self.knob, self.group = None, None      # the open knob, 0 for the amount or the opacity, and the open part of the list of all effects
         self.chosen = {}                        # the row on each page
+        self.left = EDGE                        # where the rows begin
         self._rows = None, ()                   # the rows, and what they were made of
         self._gesture, self._still, self._pulled = 0, 0.0, ""       # what one undo takes back, for how long nothing was turned, and the fader in the mouse
         self.tried, self._shown, self._stays = "", "", 0.0          # an effect that is only there to be looked at, its kind, and since when that kind is chosen
@@ -109,6 +111,13 @@ class EffectDesk:
     def begin(self):
         """Somebody has opened the page."""
         self.effect, self.knob, self.group, self.chosen = "", None, None, {}
+        self._dodge()
+
+    def _dodge(self):
+        """Go to the edge where the column does not cover what somebody works on: the light of the layer, or that of all of them."""
+        zones = [zone for zone in self.plans.mapping.zones if zone.on and (not self.layer or self.layer in zone.layers)] if self.plans.on else []
+        places = [x for zone in zones for x, _ in zone.points]
+        self.left = EDGE + (OTHER if places and (min(places) + max(places)) / 2 < 0.4 else 0)
 
     def back(self):
         """One page back. False if there is none, and the menu closes."""
@@ -366,6 +375,7 @@ class EffectDesk:
         """The effects of another layer, or of everything."""
         owners = self.owners
         self.layer, self.effect, self.knob = owners[(owners.index(self.layer) + by) % len(owners)], "", None
+        self._dodge()
 
     def focus(self, key):
         place = self._place()
@@ -382,12 +392,11 @@ class EffectDesk:
 
     def under(self, x, y):
         """The key of the row at a place, or None."""
-        return next((row.key for row, middle in self._seen() if row.key and LEFT < x < LEFT + WIDE and abs(y - middle) < STEP / 2), None)
+        return next((row.key for row, middle in self._seen() if row.key and self.left < x < self.left + WIDE and abs(y - middle) < STEP / 2), None)
 
-    @staticmethod
-    def _along(x):
+    def _along(self, x):
         """Where a place is on a fader."""
-        return (x - (LEFT + WIDE - 6 - TRACK)) / TRACK
+        return (x - (self.left + WIDE - 6 - TRACK)) / TRACK
 
     def touch(self, x, y):
         """A click: a fader goes there, and stays in the hand. Beside its fader, a row is pressed."""
@@ -465,11 +474,11 @@ class EffectDesk:
         first = rows.index(seen[0][0])
         place = None if len(seen) == len(rows) else (first / len(rows), (first + len(seen)) / len(rows))
         shown = tuple((row.key, row.label, row.value, row.share, row.lit, bool(row.change), y) for row, y in seen)
-        shown = alpha, *self._titles(), shown, self.row.key, self.row.about, place, self._hints(), bool(inputs.pads)
+        shown = alpha, self.left, *self._titles(), shown, self.row.key, self.row.about, place, self._hints(), bool(inputs.pads)
         self.gfx.keep("effects", shown, lambda: self._paint(*shown[:-1]))
         report = self.studio.stage_report
         if report:      # it changes all the time, so it is no part of the page
-            self.gfx.text(f"Load {report['load'] * 100:.0f} %", LEFT + WIDE, 34, 20, AMBER if report["crowded"] else SOFT, align=1.0, alpha=alpha)
+            self.gfx.text(f"Load {report['load'] * 100:.0f} %", self.left + WIDE, 34, 20, AMBER if report["crowded"] else SOFT, align=1.0, alpha=alpha)
 
     def _lines(self, words, size):
         """The text in lines that fit into the column."""
@@ -482,27 +491,27 @@ class EffectDesk:
                 lines[-1] = longer
         return lines
 
-    def _paint(self, alpha, above, title, rows, chosen, about, place, hints):
-        gfx, edge = self.gfx, LEFT + WIDE
-        gfx.rect(0, 0, edge + 20, H, PANEL, 0.95 * alpha)
-        gfx.text(above, LEFT, 34, 20, SOFT, align=0.0, alpha=alpha, fit=WIDE - 110)
-        gfx.text(title, LEFT, 70, 34, WHITE, align=0.0, alpha=alpha, fit=WIDE)
+    def _paint(self, alpha, begin, above, title, rows, chosen, about, place, hints):
+        gfx, edge = self.gfx, begin + WIDE
+        gfx.rect(begin - EDGE, 0, WIDE + 2 * EDGE, H, PANEL, 0.95 * alpha)
+        gfx.text(above, begin, 34, 20, SOFT, align=0.0, alpha=alpha, fit=WIDE - 110)
+        gfx.text(title, begin, 70, 34, WHITE, align=0.0, alpha=alpha, fit=WIDE)
         for key, label, value, share, lit, changes, y in rows:
             if not key:
-                gfx.text(label, LEFT, y + 6, 20, SOFT, align=0.0, alpha=alpha, fit=WIDE)
+                gfx.text(label, begin, y + 6, 20, SOFT, align=0.0, alpha=alpha, fit=WIDE)
                 continue
             here = key == chosen
             ink, off = BLACK if here else WHITE, lit is False
-            gfx.plate(LEFT + WIDE / 2, y, WIDE, STEP - 4, AMBER if here else KEY, alpha, 6)
-            left = LEFT + 14
+            gfx.plate(begin + WIDE / 2, y, WIDE, STEP - 4, AMBER if here else KEY, alpha, 6)
+            left = begin + 14
             if lit is not None:
                 gfx.draw(gfx.disc, left + 5, y, 14, color=(BLACK if here else GREEN) if lit else SOFT, alpha=alpha * (1.0 if lit else 0.35))
                 left += 22
             wide = TRACK if share is not None or changes else gfx.width(value, 20) if value else 0
             gfx.text(label, left, y, 23, SOFT if off and not here else ink, align=0.0, alpha=alpha, fit=edge - 14 - wide - left)
             if share is not None:
-                gfx.rect(edge - 6 - TRACK, y - 13, TRACK, 26, BLACK, (0.18 if here else 0.4) * alpha)
-                gfx.rect(edge - 6 - TRACK, y - 13, TRACK * share, 26, BLACK if here else AMBER, (0.3 if here or off else 0.45) * alpha)
+                gfx.rect(edge - 6 - TRACK, y - 13, TRACK, 26, BLACK, (0.1 if here else 0.4) * alpha)
+                gfx.rect(edge - 6 - TRACK, y - 13, TRACK * share, 26, BLACK if here else AMBER, (0.22 if here else 0.3 if off else 0.45) * alpha)
             if value and wide == TRACK:
                 gfx.text(value, edge - 6 - TRACK / 2, y, 20, ink, alpha=alpha, fit=TRACK - 8)
             elif value:
@@ -512,6 +521,6 @@ class EffectDesk:
             for start, end, color in (0, 1, KEY), (*place, SOFT):
                 gfx.rect(edge + 6, top + start * high, 5, (end - start) * high, color, alpha)
         for number, line in enumerate(self._lines(about, 21)[:3]):
-            gfx.text(line, LEFT, FIRST + MOST_ROWS * STEP + number * 26, 21, WHITE, align=0.0, alpha=alpha)
+            gfx.text(line, begin, FIRST + MOST_ROWS * STEP + number * 26, 21, WHITE, align=0.0, alpha=alpha)
         for number, line in enumerate(hints):
-            gfx.text(line, LEFT, H - 28 - (len(hints) - 1 - number) * 24, 18, SOFT, align=0.0, alpha=alpha, fit=WIDE)
+            gfx.text(line, begin, H - 28 - (len(hints) - 1 - number) * 24, 18, SOFT, align=0.0, alpha=alpha, fit=WIDE)

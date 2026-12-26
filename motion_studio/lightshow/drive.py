@@ -66,11 +66,16 @@ class Mover:
 
     def __init__(self):
         self.time = self.beats = 0.0
+        self._least = {"beat": 0.0, "time": 0.0}
         self._listen, self._levels, self._held = None, None, {}     # what is held: (how much, when somebody has asked for it last)
 
-    def tick(self, time, beats, listen):
-        """Begin a frame. ``listen`` returns how much bass, mids and treble there is, and how loud it is, each from 0 to 1."""
+    def tick(self, time, beats, listen, least=(0.0, 0.0)):
+        """Begin a frame. ``listen`` returns how much bass, mids and treble there is, and how loud it is, each from 0 to 1.
+
+        ``least`` is how many beats and how many seconds a round has to take, because light that comes and goes faster would flash.
+        """
         self.time, self.beats, self._listen, self._levels = time, beats, listen, None
+        self._least["beat"], self._least["time"] = least
 
     def _heard(self, source, calm):
         """How much there is of something in the music. It jumps up at once and falls back slowly."""
@@ -86,7 +91,10 @@ class Mover:
         if drive is None:
             return still
         if drive.source in ("beat", "time"):
-            much = wave(drive.shape, (self.beats if drive.source == "beat" else self.time) / drive.length + drive.lead)
+            length, least = drive.length, self._least[drive.source]
+            while length < least:       # twice as long is still in time with the music
+                length *= 2
+            much = wave(drive.shape, (self.beats if drive.source == "beat" else self.time) / length + drive.lead)
         else:
             much = self._heard(drive.source, drive.calm)
         return drive.low + (drive.high - drive.low) * much

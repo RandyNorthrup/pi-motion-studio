@@ -205,6 +205,17 @@ def test_a_speed_does_not_make_the_picture_race(bench):
     assert np.abs(before - after).mean() < 6
 
 
+@pytest.mark.parametrize("source, length", [("beat", 0.25), ("time", 0.125)])
+@pytest.mark.parametrize("calm", [True, False])
+def test_the_strobe_filter_also_limits_what_moves_a_knob(bench, source, length, calm):
+    """A knob that goes on and off all the time would be a strobe as well."""
+    picture = Texture.from_array(bench.ren, np.zeros((8, 8, 3), np.uint8))
+    move = {"source": source, "shape": "square", "length": length}
+    lights = [bench.frame(picture, one("invert", moves=[move]), beats=1 / 30, calm=calm)[4, 4, 0] > 100 for _ in range(120)]     # two seconds at 120 beats a minute
+    flashes = sum(after and not before for before, after in zip(lights, lights[1:], strict=False)) / 2
+    assert flashes <= 3 if calm else flashes > 6
+
+
 @pytest.mark.parametrize("calm, most", [(True, 3), (False, 16)])
 def test_the_strobe_filter_limits_flashes(bench, calm, most):
     picture = Texture.from_array(bench.ren, np.full((8, 8, 3), 200, np.uint8))
