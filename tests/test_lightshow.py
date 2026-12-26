@@ -536,13 +536,24 @@ def test_an_audience_sees_no_notes(stage):
     assert not shown
 
 
+def soon(stage, what):
+    """Run until something is true, and a little longer, so that a picture of the display has it. Another thread looks at the network and makes the codes."""
+    until = time.perf_counter() + 5
+    while not what() and time.perf_counter() < until:
+        stage.run(0.05)
+        time.sleep(0.005)
+    found = what()
+    stage.run(0.1)
+    return found
+
+
 @pytest.mark.parametrize("hotspot", [True, False])
 def test_the_card_for_phones(stage, hotspot, monkeypatch):
     begin(stage)
     network = {"ssid": "TestNet", "password": "example-password", "portal_url": "http://192.168.4.1", "eth_url": "http://192.168.1.20", "ap_enabled": hotspot}
     monkeypatch.setattr(overlays, "load_wifi_info", lambda: dict(network))
     stage.studio.first_password, stage.studio.show_qr_overlay = "abc-def", True
-    stage.run(0.1)
+    assert soon(stage, lambda: stage.show.connect.wifi == network)
     seen = stage.gfx.ren.screenshot().astype(int)
     assert abs(seen[360, 640] - (23, 22, 20)).max() < 4, "a dark card in the middle"
     for left, there in (300, hotspot), (750, True):
@@ -563,27 +574,26 @@ def test_the_card_follows_the_network(stage, monkeypatch):
     text = card.gfx.text
     monkeypatch.setattr(card.gfx, "text", lambda line, *rest, **more: (words.append(line), text(line, *rest, **more)))
     stage.studio.show_qr_overlay = True
-    stage.run(0.1)
-    assert "TestNet" in words and "192.168.4.1" in words and not any("192.168.1.20" in word for word in words)
+    assert soon(stage, lambda: "TestNet" in words)
+    assert "192.168.4.1" in words and not any("192.168.1.20" in word for word in words)
     words.clear()
     stage.run(0.1)
     assert "TestNet" not in words, "it is painted once"
     network |= {"wifi": "Home", "addresses": ["http://192.168.1.20"]}
-    stage.run(0.1)
-    assert "In Home" in words and "192.168.1.20" in words and "192.168.4.1" in words and len(card.codes) == 3, "phones in the other network get a code of their own"
+    assert soon(stage, lambda: "In Home" in words)
+    assert "192.168.1.20" in words and "192.168.4.1" in words and len(card.codes) == 3, "phones in the other network get a code of their own"
     seen = stage.gfx.ren.screenshot().astype(int)
     for left in 140, 530, 910:
         code = seen[200:440, left:left + 160]
         assert (code.min(2) > 250).mean() > 0.3 and (code.max(2) < 5).mean() > 0.3
     words.clear()
     network["addresses"] = ["http://192.168.1.77"]
-    stage.run(0.1)
-    assert "192.168.1.77" in words, "a new address"
+    assert soon(stage, lambda: "192.168.1.77" in words), "a new address"
     words.clear()
     network["addresses"] = ["http://192.168.1.20"]
     network["ap_enabled"] = False
-    stage.run(0.1)
-    assert "Home" in words and "192.168.1.20" in words and "TestNet" not in words and "In Home" not in words and len(card.codes) == 1
+    assert soon(stage, lambda: "Home" in words)
+    assert "192.168.1.20" in words and "TestNet" not in words and "In Home" not in words and len(card.codes) == 1
 
 
 def test_new_visuals_are_used_without_a_restart(stage, monkeypatch):

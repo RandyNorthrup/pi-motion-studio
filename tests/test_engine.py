@@ -228,12 +228,13 @@ def test_a_broken_shader_says_why(gfx):
         gfx.ren.shader("precision mediump float; void main() { gl_FragColor = nonsense; }")
 
 
-def ready(card):
-    """Wait for what the other thread finds."""
+def follow(card, address):
+    """Draw the card until it shows this address. Another thread finds it."""
     until = time.monotonic() + 5
-    while not card._found and time.monotonic() < until:
+    while card.address != address and time.monotonic() < until:
+        card.draw()
         time.sleep(0.01)
-    return bool(card._found)
+    return card.address == address
 
 
 def test_codes_are_made_beside_the_show(gfx, monkeypatch):
@@ -241,22 +242,29 @@ def test_codes_are_made_beside_the_show(gfx, monkeypatch):
     monkeypatch.setattr(overlays, "load_wifi_info", lambda: dict(wifi[0]))
     monkeypatch.setattr(overlays, "make_qr_matrix", lambda text: makers.append((threading.current_thread().name, text)) or real(text))
     card = ConnectCard(gfx)
-    assert ready(card)
-    card.draw()
-    first, address = card.codes, card.address
-    assert address == "http://10.0.0.2:8080" and len(first) == 1
-    wifi[0] = {**wifi[0], "eth_url": "http://10.0.0.3:8080", "ap_enabled": True, "portal_url": "http://192.168.4.1", "ssid": "Studio", "password": "12345678"}
-    card._looked, until = -1e9, time.monotonic() + 5
-    while card.codes is first and time.monotonic() < until:
-        card.draw()     # with the old ones until the new ones are there
+    card.LOOK = 0.05
+    assert follow(card, "http://10.0.0.2:8080") and len(card.codes) == 1
+    first = card.codes
+    for _ in range(20):
+        card.draw()
         time.sleep(0.01)
-    assert card.address == "http://192.168.4.1" and len(card.codes) == 2
-    assert {name for name, _ in makers} == {"codes"} and [text for _, text in makers][1:] == ["WIFI:T:WPA;S:Studio;P:12345678;;", "http://192.168.4.1"]
+    assert card.codes is first, "nothing has changed"
+    wifi[0] = {**wifi[0], "eth_url": "http://10.0.0.3:8080", "ap_enabled": True, "portal_url": "http://192.168.4.1", "ssid": "Studio", "password": "12345678"}
+    assert follow(card, "http://192.168.4.1") and len(card.codes) == 2
+    assert {name for name, _ in makers} == {"codes"} and {text for _, text in makers} == {"http://10.0.0.2:8080", "WIFI:T:WPA;S:Studio;P:12345678;;", "http://192.168.4.1"}
+    card._drawn -= 10
+    card.draw()
+    assert not card.current, "a card that comes back does not begin with the network of long ago"
+    until = time.monotonic() + 5
+    while not card.current and time.monotonic() < until:
+        card.draw()
+        time.sleep(0.01)
+    assert card.current and card.wifi["ssid"] == "Studio"
 
 
 def test_messages_and_the_connect_card_draw(gfx):
     messages, card = Messages(gfx), ConnectCard(gfx)
-    ready(card)
+    assert follow(card, overlays.portal_address(overlays.load_wifi_info()))
     for draw in (lambda: messages.draw(1.0, ("Hello", (120, 200, 255), 3.0), "No audio input."), messages.loading, card.draw, lambda: card.draw("ABCD-EFGHJ")):
         gfx.ren.clear()
         draw()

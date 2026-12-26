@@ -46,47 +46,51 @@ class ConnectCard:
 
     def __init__(self, gfx):
         self.gfx = gfx
-        self.wifi, self.address, self.codes, self._looked = None, "", [], -1e9
+        self.wifi, self.address, self.codes = None, "", []
+        self._looked, self._drawn, self.current = -1e9, -1e9, False
         self.wide = 940
         self.picture, self.shown = None, None
         self._asked, self._found = threading.Event(), deque(maxlen=1)
-        self._asked.set()       # so that the card is ready when somebody wants to see it
+        self._asked.set()       # so that the codes are ready when somebody wants to see them
         threading.Thread(target=self._search, daemon=True, name="codes").start()
 
     def _search(self):
         """The hotspot comes and goes, and so do the codes."""
-        before = None
         while True:
             self._asked.wait()
             self._asked.clear()
             try:
                 wifi = load_wifi_info()
-                if wifi == before:
-                    continue
                 other = other_way(wifi)
                 texts = [f"http://{other[1]}"] if other else []
                 if wifi.get("ap_enabled"):
                     texts.append(build_wifi_qr_payload(wifi["ssid"], wifi.get("password", "")))
                 self._found.append((wifi, [make_qr_matrix(text) for text in (*texts, portal_address(wifi))]))
-                before = wifi
             except Exception:  # the card stays as it is, and the next look tries again
                 log.exception("cannot look at the network")
 
     def _look(self):
         """Take over what the other thread has found."""
         now = time.monotonic()
+        if now - self._drawn > 5:       # the card has just come. What the network was like the last time does not count
+            self.current, self._looked = False, -1e9
+            self._found.clear()
+        self._drawn = now
         if now - self._looked >= self.LOOK:
             self._looked = now
             self._asked.set()
-        if self._found:
-            self.wifi, codes = self._found.pop()
+        if not self._found:
+            return
+        self.current, (wifi, codes) = True, self._found.pop()
+        if wifi != self.wifi:
+            self.wifi = wifi
             self.address, self.shown, self.wide = portal_address(self.wifi), None, 1180 if other_way(self.wifi) else 940
             self.codes = [code_texture(self.gfx.ren, modules) for modules in codes]
 
     def draw(self, first_password=""):
         self._look()
-        if self.wifi is None:
-            return              # the studio has just started
+        if not self.current:
+            return              # it takes a moment
         ren = self.gfx.ren
         if self.shown != first_password:
             # The card may stay for hours. As one finished picture it hardly costs the show behind it anything.
