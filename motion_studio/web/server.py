@@ -129,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
             # The controls are open. An iPhone then offers "Done" and stays on this Wi-Fi.
             self.send(APPLE_SUCCESS, "text/html")
             return True
-        target = portal_address(load_wifi_info()).rstrip("/") + "/?captive=1"
+        target = portal_address(load_wifi_info(), self.connection.getsockname()[0]).rstrip("/") + "/?captive=1"
         self.send(f'<a href="{target}">Open Motion Studio</a>'.encode(), "text/html; charset=utf-8", 302, headers=[("Location", target)])
         return True
 
@@ -207,6 +207,14 @@ class Handler(BaseHTTPRequestHandler):
     def get_wifi_code(self, _query):
         wifi = load_wifi_info()
         self._code(build_wifi_qr_payload(wifi["ssid"], wifi.get("password", "")))
+
+    def get_other_code(self, _query):
+        """For phones that are in the other network beside the hotspot."""
+        other = other_way(load_wifi_info())
+        if other:
+            self._code(f"http://{other[1]}")
+        else:
+            self.refuse(404, "There is no other network")
 
     def get_address_code(self, _query):
         self._code(portal_address(load_wifi_info()))
@@ -351,7 +359,7 @@ class Handler(BaseHTTPRequestHandler):
 
     GET = {  # path: (answer, whether it is open before signing in)
         "/api/me": (get_me, True), "/api/status": (get_status, False), "/api/lights": (get_lights, False), "/api/wifi": (get_wifi, False),
-        "/api/qr/wifi.png": (get_wifi_code, False), "/api/qr/address.png": (get_address_code, False),
+        "/api/qr/wifi.png": (get_wifi_code, False), "/api/qr/address.png": (get_address_code, False), "/api/qr/other.png": (get_other_code, False),
         "/api/mapping": (mapping.get_mapping, False), "/api/found.jpg": (mapping.get_found, False),
         "/api/forms": (mapping.get_forms, False), "/api/word": (mapping.get_word, False),
         "/api/touchosc": (get_touchosc, False),

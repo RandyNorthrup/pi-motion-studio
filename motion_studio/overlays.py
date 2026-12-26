@@ -10,7 +10,12 @@ from .gfx import AMBER, BLACK, PANEL, SOFT, WHITE
 from .qr_util import build_wifi_qr_payload, make_qr_matrix
 
 
-def portal_address(wifi):
+def portal_address(wifi, own=""):
+    """Of the controls. ``own``: the address that a phone has used to get here. It can only use one in the same network."""
+    if own:
+        for address in wifi.get("addresses") or ():
+            if address.split("//")[-1].split(":")[0] == own:
+                return address
     return wifi["portal_url"] if wifi.get("ap_enabled") else wifi["eth_url"]
 
 
@@ -30,13 +35,15 @@ def code_texture(ren, text):
 
 
 class ConnectCard:
-    """The two codes that bring a phone to the controls, or one while there is no hotspot."""
+    """The codes that bring a phone to the controls. The address depends on the network of the phone: with a hotspot beside
+    another network there are three, one for phones in that network and two for all others. Without a hotspot there is one."""
 
     LOOK = 2.0  # seconds between two looks at the network, while the card is shown
 
     def __init__(self, gfx):
         self.gfx = gfx
         self.wifi, self.address, self.codes, self._looked = None, "", [], -1e9
+        self.wide = 940
         self.picture, self.shown = None, None
 
     def _look(self):
@@ -46,8 +53,12 @@ class ConnectCard:
             return
         self._looked, wifi = now, load_wifi_info()
         if wifi != self.wifi:
-            self.wifi, self.address, self.shown = wifi, portal_address(wifi), None
-            self.codes = [code_texture(self.gfx.ren, text) for text in (build_wifi_qr_payload(wifi["ssid"], wifi.get("password", "")), self.address)]
+            self.wifi, self.address, self.shown, other = wifi, portal_address(wifi), None, other_way(wifi)
+            self.wide = 1180 if other else 940
+            texts = [f"http://{other[1]}"] if other else []
+            if wifi.get("ap_enabled"):
+                texts.append(build_wifi_qr_payload(wifi["ssid"], wifi.get("password", "")))
+            self.codes = [code_texture(self.gfx.ren, text) for text in (*texts, self.address)]
 
     def draw(self, first_password=""):
         self._look()
@@ -58,25 +69,30 @@ class ConnectCard:
             ren.draw_to(self.picture, (0, 0, 0, 0))
             self._paint(first_password)
             ren.draw_to(None)
-        w, h = 940 / W / 2, 600 / H / 2  # only the part with the card
-        ren.quad(Region(self.picture.tex, (0.5 - w, 0.5 - h, 0.5 + w, 0.5 + h), 940, 600), W / 2, H / 2, 940, 600)
+        w, h = self.wide / W / 2, 600 / H / 2  # only the part with the card
+        ren.quad(Region(self.picture.tex, (0.5 - w, 0.5 - h, 0.5 + w, 0.5 + h), self.wide, 600), W / 2, H / 2, self.wide, 600)
 
     def _paint(self, first_password):
-        gfx, left = self.gfx, W / 2 - 430
-        gfx.plate(W / 2, H / 2, 940, 600, PANEL, 1.0, 10)
+        gfx, left = self.gfx, W / 2 - self.wide / 2 + 40
+        gfx.plate(W / 2, H / 2, self.wide, 600, PANEL, 1.0, 10)
         gfx.text("Connect a phone or a laptop", left, 104, 40, align=0.0)
         hotspot = self.wifi.get("ap_enabled")
         password, other = self.wifi.get("password", ""), other_way(self.wifi)
-        steps = (("1  Join the Wi-Fi", self.wifi["ssid"], f"Password  {password}" if password else ""),
-                 ("2  Open the controls", self.address.replace("http://", ""), f"In {other[0]}:  {other[1]}" if other else ""))
-        for x, code, (title, line, detail) in list(zip((left, W / 2 + 20), self.codes, steps, strict=True))[0 if hotspot else 1:]:
-            gfx.text(title, x, 162, 26, SOFT, align=0.0)
+        steps = [("1  Join the Wi-Fi", self.wifi["ssid"], f"Password  {password}" if password else "")] if hotspot else []
+        steps.append(("2  Open the controls", self.address.replace("http://", ""), ""))
+        places = (left, W / 2 + 20) if hotspot else (W / 2 + 20,)
+        if other:
+            steps.insert(0, (f"In {other[0]}", other[1], "Nothing else is needed there"))
+            places = left, left + 390, left + 770
+            gfx.rect(left + 355, 150, 1, 386, SOFT, 0.35)
+        for x, code, (title, line, detail) in zip(places, self.codes, steps, strict=True):
+            gfx.text(title, x, 162, 26, SOFT, align=0.0, fit=330)
             gfx.plate(x + 135, 322, 270, 270, (255, 255, 255), 1.0, 6)
             if code is not None:
                 gfx.picture(code, x + 135, 322, 246, 246)
-            gfx.text(line, x, 488, 30, align=0.0, fit=400)
+            gfx.text(line, x, 488, 30, align=0.0, fit=330 if other else 400)
             if detail:
-                gfx.text(detail, x, 524, 24, SOFT, align=0.0, fit=400)
+                gfx.text(detail, x, 524, 24, SOFT, align=0.0, fit=330 if other else 400)
         if not hotspot:
             gfx.text("1  Use the same network", left, 162, 26, SOFT, align=0.0)
             network = self.wifi.get("wifi")
@@ -85,7 +101,7 @@ class ConnectCard:
                 gfx.text(line, left, 206 + number * 36, 28, align=0.0)
             if network:
                 gfx.text(network, left, 296, 34, align=0.0, fit=410)
-        gfx.rect(left, 556, 860, 1, SOFT, 0.35)
+        gfx.rect(left, 556, self.wide - 80, 1, SOFT, 0.35)
         if first_password:
             gfx.text("Password for the controls", left, 602, 26, SOFT, align=0.0)
             gfx.text(first_password, W / 2 + 20, 602, 40, AMBER, align=0.0)

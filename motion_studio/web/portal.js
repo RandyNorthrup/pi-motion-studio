@@ -127,11 +127,16 @@ async function ways() {
   text("wifi-password", wifi.password);
   text("wifi-address", wifi.address.replace("http://", ""));
   const other = !wifi.hotspot ? `The phone has to be in the same ${wifi.wifi ? `Wi-Fi: ${wifi.wifi}` : "network"}.`
-    : wifi.other ? `Already in ${wifi.other[0]}? Open ${wifi.other[1]}` : "";
+    : wifi.other ? `A phone in ${wifi.other[0]} only needs the first code. Any other one joins the Wi-Fi of the studio first.` : "";
   $("other-way").hidden = !other;
   text("other-way", other);
   $("bluetooth-way").hidden = !wifi.bluetooth;
   text("bluetooth-way", wifi.bluetooth && `Without any Wi-Fi: a paired phone or tablet also reaches these controls, and TouchOSC the studio, at ${wifi.bluetooth.replace("http://", "")}`);
+  const [network, address] = wifi.other || [];
+  $("near").hidden = !address;
+  text("near-name", network || "");
+  text("near-address", address || "");
+  if (address) $("code-near").src = `/api/qr/other.png?${encodeURIComponent(address)}`;
   const now = encodeURIComponent(`${wifi.hotspot} ${wifi.address}`); // another picture for another way
   if (wifi.hotspot) $("code-wifi").src = `/api/qr/wifi.png?${now}`;
   $("code-address").src = `/api/qr/address.png?${now}`;

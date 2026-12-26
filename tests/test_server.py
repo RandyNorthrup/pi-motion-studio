@@ -212,10 +212,12 @@ def test_the_ways_to_connect(artist):
 def test_without_a_hotspot_everything_leads_to_the_other_address(artist, phone, monkeypatch):
     network = {"ssid": "TestNet", "password": "example-password", "portal_url": "http://192.168.4.1", "eth_url": "http://192.168.1.20", "addresses": ["http://192.168.1.20"], "wifi": "Home"}
     monkeypatch.setattr(web, "load_wifi_info", lambda: {**network, "ap_enabled": True})
-    assert artist.get("/api/wifi").json["other"] == ["Home", "192.168.1.20"]
+    assert artist.get("/api/wifi").json["other"] == ["Home", "192.168.1.20"] and artist.get("/api/qr/other.png").content.startswith(b"\x89PNG")
+    monkeypatch.setattr(web, "load_wifi_info", lambda: {**network, "ap_enabled": True, "addresses": ["http://127.0.0.1:8080"]})
+    assert phone().get("/", host="studio.lan").headers["Location"] == "http://127.0.0.1:8080/?captive=1", "a phone stays in the network that it has come from"
     monkeypatch.setattr(web, "load_wifi_info", lambda: {**network, "ap_enabled": False})
     ways = artist.get("/api/wifi").json
-    assert (ways["hotspot"], ways["address"], ways["wifi"], ways["other"]) == (False, "http://192.168.1.20", "Home", None)
+    assert (ways["hotspot"], ways["address"], ways["wifi"], ways["other"]) == (False, "http://192.168.1.20", "Home", None) and artist.get("/api/qr/other.png").code == 404
     assert phone().get("/", host="studio.lan").headers["Location"] == "http://192.168.1.20/?captive=1"
 
 

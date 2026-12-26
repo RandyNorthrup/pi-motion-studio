@@ -105,7 +105,8 @@ label { display: block; }
 /* the system */
 .progress { height: 12px; border-radius: 4px; background: var(--black); overflow: hidden; }
 .progress i { display: block; height: 100%; width: 0; background: var(--amber); }
-.codes { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.codes { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 14px; }
+.codes figure { max-width: 300px; }
 .codes img { border-radius: 6px; background: #fff; }
 .codes figcaption { padding-top: 8px; overflow-wrap: anywhere; }
 .codes b, .codes span { display: block; color: var(--bone); }
