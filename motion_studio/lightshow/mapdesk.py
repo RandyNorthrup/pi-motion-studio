@@ -6,6 +6,7 @@ away with one button, by itself after a while, and always when the show is live.
 """
 
 from dataclasses import replace
+import functools
 import math
 import random
 from time import monotonic
@@ -36,6 +37,7 @@ GESTURE = 0.8           # seconds of rest that end what one undo takes back
 STRIP, ROW = 182, 116    # the height of the strip, and where the middle of its buttons is
 REACH = 30              # points around a corner that belong to it
 STEP = 0.05
+UNDER = 0.6             # how much can be seen of the black line below each line
 SHAPE_NAMES = {"rectangle": "Rectangle", "ellipse": "Ellipse", "polygon": "Polygon"}
 PLAIN = tuple(SHAPE_NAMES)
 CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -58,6 +60,13 @@ FACING_NAMES = {"still": "Upright", "along": "Along path", "spin": "Spins"}
 LAPS = {"seconds": (0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600), "bars": (0.25, 0.5, 1, 2, 4, 8, 16, 32, 64)}
 COLORS = ((98, 176, 240), (240, 127, 168), (142, 219, 138), (199, 162, 255), (245, 208, 96), (85, 211, 200), (255, 148, 102), (170, 185, 255),
           (217, 224, 122), (247, 154, 224), (159, 211, 232), (216, 180, 140))   # of layers, the same as on the page
+
+
+@functools.lru_cache(maxsize=100)
+def color_of(layer):
+    """The color of a layer by its number, and that of a zone without one."""
+    digits = "".join(letter for letter in layer if letter.isdecimal())
+    return COLORS[(int(digits or 1) + 11) % len(COLORS)] if layer else SOFT
 
 
 def outlines(zone):
@@ -85,15 +94,32 @@ def inside(points, x, y):
     return around
 
 
-def lines(points, width):
-    """A closed line as quads for the renderer, with the place in the image left open."""
-    ends = np.roll(points, -1, 0)
+def lines(rings, width):
+    """Closed lines as quads for the renderer, with the place in the image left open."""
+    points, ends = np.concatenate(rings), np.concatenate([part for ring in rings for part in (ring[1:], ring[:1])])
     way = ends - points
     way = way / np.maximum(np.hypot(*way.T), 1e-6)[:, None] * width / 2
     across = np.stack((-way[:, 1], way[:, 0]), 1)
     quads = np.zeros((len(points), 4, 4), np.float32)
     quads[:, :, :2] = np.stack((points - way + across, ends + way + across, points - way - across, ends + way - across), 1)
     return quads
+
+
+@functools.lru_cache(maxsize=200)
+def strokes(outline, width, uv):
+    """The outline of a zone as ``MapDesk.lines`` draws it, around its first corner: (quads, whether they are the black ones below, how much of them can be seen).
+
+    ``outline`` is (shape, figure, text, points), and ``uv`` a white place in an image. A word has many lines, so what has been worked out is kept.
+    """
+    shape, figure, text, points = outline
+    zone, found = Zone("", "", shape, points, figure=figure, text=text), []
+    groups = [(outlines(zone), 1.0, width)] + ([([shapes.pixels(points)], 0.5, 1)] if shape in ("figure", "text") else [])
+    for rings, share, wide in groups:
+        for black in True, False:
+            quads = lines(rings, wide + 4 if black else wide)
+            quads[:, :, 2:] = uv
+            found.append((quads, black, share * UNDER if black else share))
+    return found
 
 
 class MapDesk:
@@ -799,26 +825,31 @@ class MapDesk:
 
     # -- drawing ---------------------------------------------------------------------------------------------------
     def lines(self, zone, color, alpha=1.0, width=3):
-        """The outline of a zone, and a thin box around letters and ready shapes, which shows what their corners belong to."""
-        for ring in outlines(zone):
-            self.line(ring, color, alpha, width)
-        if zone.shape in ("figure", "text"):
-            self.line(shapes.pixels(zone.points), color, alpha * 0.5, 1)
+        """The outline of a zone, and a thin box around letters and ready shapes, which shows what their corners belong to.
+
+        Each zone is kept by itself, so that only the one that moves is drawn anew.
+        """
+        def paint():
+            x, y = zone.points[0]
+            around = tuple((round(a - x, 5), round(b - y, 5)) for a, b in zone.points)      # the same wherever the zone is
+            for quads, black, share in strokes((zone.shape, zone.figure, zone.text, around), width, self._white):
+                self.gfx.ren.patches(self.gfx.white, x * W, y * H, quads, BLACK if black else color, alpha * share)
+        self.gfx.keep(("outline", zone.id, width), (zone.shape, zone.figure, zone.text, zone.points, color, alpha), paint)
+
+    @property
+    def _white(self):
+        left, top, right, bottom = self.gfx.white.uv
+        return (left + right) / 2, (top + bottom) / 2
 
     def line(self, points, color, alpha=1.0, width=3, *, under=True, open_end=False):
         """A closed line that can be seen on every picture, because a wider black one lies under it."""
-        gfx = self.gfx
-        left, top, right, bottom = gfx.white.uv
         for wide, tint in ((width + 4, BLACK), (width, color))[not under:]:
-            quads = lines(np.asarray(points, np.float64), wide)[:-1 if open_end else None]
-            quads[:, :, 2:] = (left + right) / 2, (top + bottom) / 2
-            gfx.ren.patches(gfx.white, 0, 0, quads, tint, alpha * (0.6 if tint is BLACK else 1.0))
+            quads = lines([np.asarray(points, np.float64)], wide)[:-1 if open_end else None]
+            quads[:, :, 2:] = self._white
+            self.gfx.ren.patches(self.gfx.white, 0, 0, quads, tint, alpha * (UNDER if tint is BLACK else 1.0))
 
     def _color(self, zone):
-        layers = self.mapping.layers
-        number = next((layer.id for layer in reversed(layers) if layer.id in zone.layers), None)
-        digits = "".join(letter for letter in number or "" if letter.isdecimal())
-        return COLORS[(int(digits or 1) + 11) % len(COLORS)] if number else SOFT
+        return color_of(next((layer.id for layer in reversed(self.mapping.layers) if layer.id in zone.layers), ""))
 
     def mark(self, number, corner, alpha=1.0):
         """Show which zone somebody means who works on the page."""
@@ -834,43 +865,41 @@ class MapDesk:
 
     def draw(self, alpha):
         offered = (tuple(self.offers), frozenset(self.taken), self.offer) if self.page == FOUND else None
-        self.gfx.keep("zones", (alpha, self.mapping, self.zone, self.corner, offered, self.page, self.stop), lambda: self._draw_zones(alpha))
+        self.gfx.keep("zones", (self.mapping, self.zone, self.corner, offered, self.page, self.stop), self._draw_zones, alpha)
         self._dodge()
         report, pads = self.studio.stage_report, self.desk.inputs
         load = f"Load {report['load'] * 100:.0f} %" if report else ""
         buttons = [(button.caption, button.value()) for button in self.buttons]
         about = self.buttons[min(self.focus, len(self.buttons) - 1)].about
-        shown = alpha, self.top, self.page, self.focus, load, bool(report and report["crowded"]), about() if callable(about) else about, self.desk.hint(), bool(pads.pads), buttons
-        self.gfx.keep("strip", shown, lambda: self._draw_strip(*shown))
+        shown = self.top, self.page, self.focus, load, bool(report and report["crowded"]), about() if callable(about) else about, self.desk.hint(), bool(pads.pads), buttons
+        self.gfx.keep("strip", shown, lambda: self._draw_strip(*shown), alpha)
 
-    def _draw_zones(self, alpha):
+    def _draw_zones(self):
         chosen = self.zone
         if self.page == FOUND:
             for place, zone in enumerate(self.offers):
-                self.lines(zone, AMBER if place in self.taken else SOFT, alpha, 6 if place == self.offer else 3)
+                self.lines(zone, AMBER if place in self.taken else SOFT, 1.0, 6 if place == self.offer else 3)
         else:
             for zone in self.mapping.zones:
                 if zone is not chosen:
-                    self.lines(zone, self._color(zone), alpha * (0.9 if zone.on else 0.4), 2)
+                    self.lines(zone, self._color(zone), 0.9 if zone.on else 0.4, 2)
             if chosen is not None:
-                self.lines(chosen, self._color(chosen), alpha, 5)
+                self.lines(chosen, self._color(chosen), 1.0, 5)
                 if self.page == MOVEMENT:
-                    self._draw_path(chosen, alpha)
+                    if chosen.path:
+                        self.gfx.keep("path", (chosen.path, chosen.way, chosen.curved, self.stop), lambda: self._draw_path(chosen))
                     return
                 for place, (x, y) in enumerate(shapes.pixels(chosen.points)):
                     near = place == self.corner
-                    self._handle(min(W - 8, max(8, x)), min(H - 8, max(8, y)), AMBER if near else WHITE, alpha, 30 if near else 20)
+                    self._handle(min(W - 8, max(8, x)), min(H - 8, max(8, y)), AMBER if near else WHITE, 1.0, 30 if near else 20)
 
-    def _draw_path(self, zone, alpha):
+    def _draw_path(self, zone):
         """The path and its points. The first one is where the zone rests."""
-        if not zone.path:
-            return
-        line = np.array(paths.track(zone.path, zone.way == "loop", zone.curved)[0])
-        self.line(line, AMBER, alpha, 3, open_end=True)
+        self.line(paths.track(zone.path, zone.way == "loop", zone.curved)[0], AMBER, open_end=True)
         for place, (x, y) in enumerate(shapes.pixels(zone.path)):
             x, y, near = min(W - 14, max(14, x)), min(H - 14, max(14, y)), place == self.stop
-            self._handle(x, y, AMBER if near else WHITE, alpha, 34 if near else 26)
-            self.gfx.text(str(place + 1), x, y, 20, BLACK, alpha=alpha)
+            self._handle(x, y, AMBER if near else WHITE, 1.0, 34 if near else 26)
+            self.gfx.text(str(place + 1), x, y, 20, BLACK)
 
     def _dodge(self):
         """Put the strip where it does not cover what somebody works on."""
@@ -887,20 +916,20 @@ class MapDesk:
         elif y < STRIP + 60 or self.top == 0 and y < H / 2 - 40:
             self.top = H - STRIP
 
-    def _draw_strip(self, alpha, top, page, focus, load, crowded, about, hint, pads, buttons):
+    def _draw_strip(self, top, page, focus, load, crowded, about, hint, pads, buttons):
         gfx = self.gfx
-        gfx.rect(0, top, W, STRIP, PANEL, 0.95 * alpha)
+        gfx.rect(0, top, W, STRIP, PANEL, 0.95)
         if page == FOUND:
-            gfx.text("Choose the shapes that you want to use", 22, top + 24, 26, WHITE, align=0.0, alpha=alpha)
+            gfx.text("Choose the shapes that you want to use", 22, top + 24, 26, WHITE, align=0.0)
         else:
             for number, (title, _) in enumerate(self.pages[:FOUND]):
-                gfx.text(title, 79 + number * 130, top + 24, 26, AMBER if number == page else SOFT, alpha=alpha)
+                gfx.text(title, 79 + number * 130, top + 24, 26, AMBER if number == page else SOFT)
             moves = "the point" if page == MOVEMENT else "the zone"
-            gfx.text(f"{'Left stick' if pads else 'W A S D'}: move {moves}     {hint}", W - 146, top + 24, 20, SOFT, align=1.0, alpha=alpha, fit=580)
-            gfx.text(load, W - 22, top + 24, 22, AMBER if crowded else WHITE, align=1.0, alpha=alpha)
-        gfx.text(gfx.told(about, buttons[min(focus, len(buttons) - 1)][1], 25, self.place - 16), 22, top + 57, 24, WHITE, align=0.0, alpha=alpha, fit=W - 44)
+            gfx.text(f"{'Left stick' if pads else 'W A S D'}: move {moves}     {hint}", W - 146, top + 24, 20, SOFT, align=1.0, fit=580)
+            gfx.text(load, W - 22, top + 24, 22, AMBER if crowded else WHITE, align=1.0)
+        gfx.text(gfx.told(about, buttons[min(focus, len(buttons) - 1)][1], 25, self.place - 16), 22, top + 57, 24, WHITE, align=0.0, fit=W - 44)
         for number, (caption, value) in enumerate(buttons):
             x, here = self._at(number), number == focus
-            gfx.plate(x, top + ROW + 4, self.place - 6, 76, AMBER if here else KEY, alpha, 6)
-            gfx.text(caption, x, top + ROW - 14, 18, BLACK if here else SOFT, alpha=alpha, fit=self.place - 11)
-            gfx.text(value, x, top + ROW + 14, 25, BLACK if here else WHITE, alpha=alpha, fit=self.place - 16)
+            gfx.plate(x, top + ROW + 4, self.place - 6, 76, AMBER if here else KEY, 1.0, 6)
+            gfx.text(caption, x, top + ROW - 14, 18, BLACK if here else SOFT, fit=self.place - 11)
+            gfx.text(value, x, top + ROW + 14, 25, BLACK if here else WHITE, fit=self.place - 16)

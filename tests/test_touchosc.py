@@ -1,7 +1,9 @@
 """The layouts for TouchOSC: as valid as that can be told without the app, complete, and readable on a dark stage."""
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
+import time
 import xml.etree.ElementTree as ElementTree
 import zlib
 
@@ -281,6 +283,22 @@ def test_what_somebody_calls_things_never_gets_into_the_file(studio, size):
     studio.apply({"show_seconds": 77, "show_order": "shuffle"})
     assert touchosc.layout(studio.parameters, phone=size == "phone") == before
     assert b"Secret" not in zlib.decompress(before)
+
+
+def test_the_file_is_made_in_small_steps_and_only_once(studio, size, monkeypatch):
+    monkeypatch.setattr(touchosc, "_made", {})
+    steps, phone = [], size == "phone"
+    whole = touchosc.layout(studio.parameters, phone=phone, rest=lambda: steps.append(time.perf_counter()))
+    controls = zlib.decompress(whole).count(b"<node ")
+    assert len(steps) > 2 * controls, "or else the picture would have to wait"
+    made, real = [], touchosc.layout
+    monkeypatch.setattr(touchosc, "layout", lambda *words, **more: made.append(more["phone"]) or real(*words, **more))
+    with ThreadPoolExecutor(3) as phones:
+        files = list(phones.map(lambda _: touchosc.kept(studio.parameters, phone=phone), range(3)))
+    assert made == [phone] and files == [whole] * 3
+    studio.parameters.get("/show/seconds").high = 400.0
+    assert b"<scaleMax>400</scaleMax>" in zlib.decompress(touchosc.kept(studio.parameters, phone=phone)) and len(made) == 2, "the table has changed"
+    assert touchosc.kept(studio.parameters, phone=not phone) != whole and len(made) == 3
 
 
 def test_the_finished_files_are_up_to_date(studio, size):

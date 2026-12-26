@@ -68,5 +68,6 @@ A Raspberry Pi 3 has about 16 ms for each frame, on one slow core and a small gr
 
 - Reading textures is the bottleneck of the graphics chip. A full-screen picture costs almost 3 ms, one of half the size about half of that.
 - Everything that may wait, such as the memory card, Bluetooth or the compiler of the shaders, belongs on another thread, or into small steps.
+- Another thread is not enough for a long calculation in Python, because only one thread runs at a time. It pauses by itself with [`pace.easy()`](motion_studio/pace.py). `python scripts/bench_studio.py` measures what the Python of a frame, of OSC, of the page and of everything that happens now and then costs, without a display and in less than a minute. A fast PC needs about a twelfth of the time of a Raspberry Pi 3. With the folder of another version behind it, it measures that one, so that you can compare the two.
 - Neighboring draws from one image are combined into one call, so what belongs together belongs into one image.
 - Try it on the device: the controls display the frame rate and the temperature. `python3 scripts/bench_layers.py` measures there what layers, sizes and the parts of a frame cost, while the studio is stopped. `--only outlines` runs a single part of it in less than a minute.

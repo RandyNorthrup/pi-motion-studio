@@ -101,8 +101,8 @@ class Keypad:
 
     # -- how it looks -------------------------------------------------------------------------
     def draw(self, alpha, playstation, pads):
-        shown = alpha, self.title, self.rows is NUMBER, self.text, self.small, self.row, self.at, playstation, pads, self.preview
-        self.gfx.keep("keypad", shown, lambda: self._paint(alpha, playstation, pads))
+        shown = self.title, self.rows is NUMBER, self.text, self.small, self.row, self.at, playstation, pads, self.preview
+        self.gfx.keep("keypad", shown, lambda: self._paint(1.0, playstation, pads), alpha)
 
     def _paint(self, alpha, playstation, pads):
         gfx, top = self.gfx, H - self.high

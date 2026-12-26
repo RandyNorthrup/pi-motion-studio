@@ -14,7 +14,9 @@ from ..engine.gl import RGBA
 from ..engine.render import SCREEN_H, SCREEN_W, Texture
 from . import forms, masks
 from .paths import RESTS
-from .shapes import WHOLE, box, perspective, pixels, proportion, rectangle
+from .shapes import WHOLE, box, inverse, perspective, pixels, proportion, rectangle
+
+STILL = 3e-5            # of the stage. Corners that keep their distance as exactly as that have moved together
 
 _PLACE = """
 precision highp float; varying vec2 uv; varying vec3 spot; uniform float u_much;
@@ -79,6 +81,12 @@ def _moved(box, shift, around):
                   (-sin * size_x / high, cos * size_y / high, (cos * from_y - sin * from_x - top) / high))
 
 
+def _within(box):
+    """Whether a rectangle lies on the display as a whole."""
+    left, top, right, bottom = box
+    return left > 0 and top > 0 and right < WHOLE[2] and bottom < WHOLE[3]
+
+
 def _middle(wide, high):
     """The matrix that shows only the middle of the unit square."""
     return np.array(((wide, 0, (1 - wide) / 2), (0, high, (1 - high) / 2), (0, 0, 1)))
@@ -89,13 +97,19 @@ class Place:
 
     The image of a zone that travels has all of the outline, also what is outside of the display
     now, and a rim that is empty in every size. What lies beyond the image looks like that rim.
+
+    A shape that somebody moves takes its image along (``lent``), because a new one for each step costs more than the
+    whole zone. It then lies between the points of the display, so it gets one of its ``own`` as soon as it rests.
     """
 
     RIM = 12
 
     def __init__(self, zone, before=None):
         self.zone, self.facts, self.made = zone, self._facts(zone), 0
+        self.lent, self.own, self._warps = False, None, {}
         self.points = points = pixels(zone.points)
+        if before is not None and self._take_along(before):
+            return
         left, top, right, bottom = box(points, 1)
         self.box = WHOLE if zone.outside else (left, top, right, bottom)
         self.masked, self.mask = True, None
@@ -104,22 +118,37 @@ class Place:
             self.box, size = (*np.floor(points.min(0) - self.RIM).tolist(), *np.ceil(points.max(0) + self.RIM).tolist()), float(np.ptp(points, 0).min())
         if not zone.travels and zone.shape == "rectangle" and not zone.soft and not zone.outside and self._upright(points):
             self.masked, self.box = False, tuple(float(round(value)) for value in (*points[0], *points[2]))
-        elif before is not None and before.facts[0] == self.facts[0]:
-            self.mask = before.mask     # the outline is still the same
         elif self.visible:
             outline = masks.ellipse(points) if zone.shape == "ellipse" else forms.placed(zone) if zone.shape in ("figure", "text") else points
             self.mask = masks.Mask(outline, self.box, zone.soft * size / 2, zone.outside and not zone.travels)
-        self._warps = {}
+
+    def _take_along(self, before):
+        """Go on with the image of an earlier place, if the outline is still the same or has only moved."""
+        old, new = before.zone.points, self.zone.points
+        if before.mask is None or before.facts[0] != self.facts[0] or len(old) != len(new):
+            return False
+        x, y = new[0][0] - old[0][0], new[0][1] - old[0][1]
+        if any(abs(b[0] - a[0] - x) > STILL or abs(b[1] - a[1] - y) > STILL for a, b in zip(old, new, strict=True)):
+            return False
+        left, top, right, bottom = before.box
+        moved = left + x * SCREEN_W, top + y * SCREEN_H, right + x * SCREEN_W, bottom + y * SCREEN_H
+        if x or y:
+            # What was outside of the display is only in the image of a zone that travels.
+            if not self.zone.travels and (self.zone.outside or not (_within(before.box) and _within(moved))):
+                return False
+            self.lent = True
+        self.masked, self.mask, self.box, self.lent = True, before.mask, moved, self.lent or before.lent
+        return True
 
     @staticmethod
     def _facts(zone):
-        """What this depends on: first the outline, then how the picture lies in it."""
-        return (zone.shape, zone.points, zone.soft, zone.outside, zone.figure, zone.text, zone.travels), (zone.frame, zone.fit, zone.turn, zone.flip)
+        """What this depends on beside its corners: first the outline, then how the picture lies in it."""
+        return (zone.shape, zone.soft, zone.outside, zone.figure, zone.text, zone.travels), (zone.frame, zone.fit, zone.turn, zone.flip)
 
     def holds(self, zone):
         """Whether this is right for a zone. Then it takes over the rest of it, such as a fader."""
-        if self.zone is not zone and self.zone != zone:
-            if self.facts != self._facts(zone):
+        if self.zone is not zone:
+            if self.zone.points != zone.points or self.facts != self._facts(zone):
                 return False
             self.zone = zone
         return True
@@ -136,7 +165,7 @@ class Place:
 
     @cached_property
     def from_stage(self):
-        return np.linalg.inv(perspective(self.corners))
+        return inverse(perspective(self.corners))
 
     @staticmethod
     def _around(points):
@@ -184,9 +213,23 @@ class Compositor:
         for zone in changed[:self.NEW]:
             places[zone.id] = Place(zone, places.get(zone.id))
             places[zone.id].made = self._frame
+        if not changed:
+            self._settle(zones)
         ready = [(zone, places[zone.id]) for zone in zones if zone.id in places]
-        masks.paint(self.ren, [place.mask for _, place in ready if place.mask is not None])
+        masks.paint(self.ren, [mask for _, place in ready for mask in (place.mask, place.own and place.own.mask) if mask is not None])
         return ready
+
+    def _settle(self, zones):
+        """Make an image of its own for one shape that was moved and rests now. The other one is shown until it is done."""
+        places = self._places
+        zone = next((zone for zone in zones if places[zone.id].lent and self._frame - places[zone.id].made > masks.REST), None)
+        if zone is None:
+            return
+        place = places[zone.id]
+        if place.own is None or not place.own.holds(zone):
+            place.own = Place(zone)
+        elif place.own.mask is None or place.own.mask.done:
+            places[zone.id] = place.own
 
     def forget(self, zones):
         """Drop the places of all zones but these."""

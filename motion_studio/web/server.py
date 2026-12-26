@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlparse
 
 from ..auth import SESSION_COOKIE, SESSION_TTL_SEC, load_wifi_info
 from ..lightshow.library import POOLS
-from ..lightshow.touchosc import layout
+from ..lightshow.touchosc import kept
 from ..overlays import other_way, portal_address
 from ..qr_util import build_wifi_qr_payload, make_qr_png
 from ..studio import SETTINGS
@@ -225,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
         if table is None or size not in ("tablet", "phone"):
             self.refuse(404, "There is no such layout")
             return
-        self.send(layout(table, phone=size == "phone"), "application/octet-stream", headers=[("Content-Disposition", f'attachment; filename="Motion-Studio-{size}.tosc"')])
+        self.send(kept(table, phone=size == "phone"), "application/octet-stream", headers=[("Content-Disposition", f'attachment; filename="Motion-Studio-{size}.tosc"')])
 
     def get_lights(self, query):
         """One page of the library."""

@@ -16,7 +16,7 @@ from motion_studio.app import Show
 from motion_studio.engine.render import Texture
 from motion_studio.lightshow import library as collection, masks, media, shapes
 from motion_studio.lightshow.compose import Compositor
-from motion_studio.lightshow.mapping import MOST_LAYERS, Content, Entry, Layer, Mapping, Mistake, Plans, Setlist, Zone, edited
+from motion_studio.lightshow.mapping import MOST_LAYERS, Content, Entry, Layer, Mapping, Mistake, Plans, Setlist, Zone, adjusted, edited
 from motion_studio.lightshow.parameters import Parameter, Registry
 from motion_studio.lightshow.setlist import Metronome, Runner, Step
 from motion_studio.lightshow.stage import FRAME, SIZES, Costs, Measured, Stage
@@ -93,6 +93,7 @@ def test_everything_is_there_after_a_restart(tmp_path):
     plans.save_as("  Main   stage ")
     plans.put_setlist("Friday", Setlist((Entry("e1", key="abc", length=8, unit="bars"),), "stop"))
     plans.save()
+    assert json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))["now"] == json.loads(json.dumps(asdict(example())))
     again = Plans(tmp_path / "m.json")
     assert (again.mapping, again.on, again.name) == (example(), True, "Main stage") and again.setlists["Friday"].entries[0].unit == "bars"
     assert [file.name for file in tmp_path.iterdir()] == ["m.json"] and not again.report()["changed"]
@@ -456,6 +457,45 @@ def test_a_corner_that_is_dragged(gfx, work):
         frames += 1
         assert took < 1.25 * masks.SPARE
     assert masks.REST < frames < masks.REST + 15 and mask.image.tex.width == mask.size[0]
+
+
+@pytest.mark.parametrize("facts", [{"shape": "ellipse"}, {"shape": "figure", "figure": "star", "soft": 0.3}, {"shape": "text", "text": "8"},
+                                   {"shape": "ellipse", "path": ((0.3, 0.3), (0.6, 0.3))}])
+def test_a_shape_that_is_moved_takes_its_image_along_and_gets_a_new_one_when_it_rests(gfx, work, facts):
+    def zone(step):
+        return Zone("z1", "", points=shapes.rectangle(*(round(at + step * by, 5) for at, by in zip((0.2, 0.3, 0.3, 0.5), (0.00123, 0.00077) * 2, strict=True))), fit="cover", **facts)
+
+    def look(compositor, zone):
+        gfx.ren.clear()
+        for _, place in compositor.places([zone]):
+            compositor.draw(place, (255, 255, 255))
+        seen = gfx.ren.screenshot().astype(int)[:, :, 0]
+        gfx.ren.present()
+        return seen
+
+    _, (mask,) = work([zone(0)])
+    for step in range(1, 40):
+        assert work([zone(step)]) == (0, [mask]), "nothing is painted while it moves"
+    compositor = Compositor(gfx.ren)
+    settled(compositor, [zone(0)])
+    for step in 7, 23, 39:
+        assert np.abs(look(compositor, zone(step)) - look(Compositor(gfx.ren), zone(step))).mean() < 0.12, "it is where it belongs"
+    for _ in range(masks.REST + 3):
+        look(compositor, zone(39))
+    np.testing.assert_array_equal(look(compositor, zone(39)), look(Compositor(gfx.ren), zone(39)), "as if it had always been there")
+    assert not compositor._places["z1"].lent
+
+
+def test_a_shape_that_comes_from_outside_of_the_display_gets_the_rest_of_its_outline(work):
+    def zone(left, **facts):
+        return Zone("z1", "", "ellipse", shapes.rectangle(left, 0.3, left + 0.1, 0.5), **facts)
+    _, (mask,) = work([zone(-0.05)])
+    assert work([zone(0.05)])[1] != [mask], "half of it was missing"
+    _, (mask,) = work([zone(0.05, outside=True)])
+    assert work([zone(0.06, outside=True)])[1] != [mask], "all around it is lit, up to the edges"
+    _, (mask,) = work([zone(0.06)])
+    turned = replace(zone(0.06), points=((0.06, 0.3), (0.16, 0.31), (0.16, 0.5), (0.06, 0.5)))
+    assert work([turned])[1] != [mask], "one corner alone is another outline"
 
 
 def test_a_fader_does_not_paint_the_outline_again(work):
@@ -874,6 +914,20 @@ def test_a_change_touches_only_what_it_names():
     after = edited(plan, [{"part": "layers", "do": "delete", "id": "l2"}])
     assert [zone.layers for zone in after.zones] == [("l1",), ()], "the zones forget it as well"
     assert edited(plan, [{"part": "layers", "do": "add", "id": "l1", "value": {}}]).layers[-1].id == "l3", "two people have added one at the same time"
+
+
+def test_dragging_a_shape_reads_only_that_shape_again():
+    plan = example()
+    edits = [{"part": "layers", "id": "l2", "value": {"opacity": 0.4, "id": "l1"}}, {"part": "zones", "id": "z1", "value": {"soft": 0.2, "layers": ["l2", "gone"]}}, {"part": "zones", "id": "z1", "value": {"turn": 1}}]
+    after = adjusted(plan, edits)
+    assert after == edited(plan, edits) == plan.with_layer("l2", opacity=0.4).with_zone("z1", soft=0.2, layers=("l2",), turn=1)
+    assert after.zones[1] is plan.zones[1] and after.layers[0] is plan.layers[0]
+    with pytest.raises(Mistake, match="deleted"):
+        adjusted(plan, [{"part": "zones", "id": "z9", "value": {"soft": 0.2}}])
+    with pytest.raises(Mistake):
+        adjusted(plan, [{"part": "zones", "id": "z1", "value": {"points": 4}}])
+    for more in ([{"part": "zones", "do": "delete", "id": "z1"}], [*edits, {"part": "layers", "do": "add", "value": {}}], [], None, [5], [{"part": "zones", "id": "z1", "value": 5}]):
+        assert adjusted(plan, more) is None
 
 
 @pytest.mark.parametrize("edits", [None, [5], [{}], [{"part": "layers", "id": "l9"}], [{"part": "zones", "id": "z1", "value": {"points": 4}}], [{"part": "layers", "id": "l1", "do": "burn"}],

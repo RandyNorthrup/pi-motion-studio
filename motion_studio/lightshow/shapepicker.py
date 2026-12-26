@@ -96,8 +96,8 @@ class ShapePicker:
 
     def draw(self, alpha):
         pads = self.desk.inputs
-        shown = alpha, self.page, self.spot, self.title, bool(pads.pads), pads.playstation
-        self.gfx.keep("shapes", shown, lambda: self._paint(*shown))
+        shown = 1.0, self.page, self.spot, self.title, bool(pads.pads), pads.playstation
+        self.gfx.keep("shapes", shown, lambda: self._paint(*shown), alpha)
 
     def _paint(self, alpha, page, spot, title, pads, playstation):
         gfx = self.gfx

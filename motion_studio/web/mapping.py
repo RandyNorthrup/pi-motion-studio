@@ -4,7 +4,7 @@ import time
 from urllib.parse import parse_qs, unquote, urlparse
 
 from ..lightshow import finder, forms, media
-from ..lightshow.mapping import Content, Mistake, Setlist, dressed, edited, reformed, sent, with_form
+from ..lightshow.mapping import Content, Mistake, Setlist, adjusted, dressed, edited, reformed, sent, with_form
 
 LARGEST_PHOTO = 30_000_000
 POINT = 2.5             # seconds that the projection marks what somebody touches on the page
@@ -28,8 +28,12 @@ def _change(studio, make, gesture=""):
 
 
 def _edit(studio, data):
-    """Change parts of the mapping."""
-    _change(studio, lambda mapping: edited(mapping, data.get("edits")), str(data.get("gesture") or "")[:40])
+    """Change parts of the mapping. The page asks for a ``brief`` answer while somebody is dragging something."""
+    plans, edits = studio.plans, data.get("edits")
+    with plans.lock:
+        before = plans.revision
+        _change(studio, lambda mapping: adjusted(mapping, edits) or edited(mapping, edits), str(data.get("gesture") or "")[:40])
+        return {"before": before, **plans.state()} if data.get("brief") is True else None
 
 
 def _facts(data):
@@ -145,7 +149,7 @@ def post_mapping(handler, data):
         said = str(error)
         handler.refuse(409, said[:1].upper() + said[1:])
         return
-    handler.json({"ok": True} if action in QUIET else {**report(handler.studio), **(more or {})})
+    handler.json({"ok": True, **(more or {})} if action in QUIET or data.get("brief") is True else {**report(handler.studio), **(more or {})})
 
 
 def _drawn(rings, proportion):

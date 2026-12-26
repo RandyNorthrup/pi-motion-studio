@@ -4,6 +4,7 @@ import math
 import random
 import struct
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -210,13 +211,28 @@ def test_strangers_have_to_be_let_in():
 
 def test_the_address_over_bluetooth_is_told_apart(monkeypatch):
     """A tablet that is not paired would try it in vain."""
-    stage = Stage(mode="open")
-    monkeypatch.setattr(osc, "networks", lambda: [Network(1, "192.168.4.1", ""), Network(1, "192.168.5.1", "")])
+    stage, clock, looks = Stage(mode="open"), [100.0], []
+    monkeypatch.setattr(osc, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(osc, "networks", lambda: looks.append(1) or [Network(1, "192.168.4.1", ""), Network(1, "192.168.5.1", "")])
     monkeypatch.setattr(osc, "load_wifi_info", lambda: {"bluetooth": "http://192.168.5.1"})
     status = stage.server.status()
     assert status["addresses"] == ["192.168.4.1"] and status["bluetooth"] == "192.168.5.1"
+    assert stage.server.status() == status and len(looks) == 1, "every page asks several times a second"
     monkeypatch.setattr(osc, "networks", lambda: [Network(1, "192.168.4.1", "")])
+    clock[0] += osc.PLACES
     assert stage.server.status()["bluetooth"] == "", "the network over Bluetooth is not up"
+
+
+def test_what_is_sent_once_more_is_not_put_together_again(monkeypatch):
+    stage, made, real = Stage(), [], osc.message
+    stage.settle()
+    monkeypatch.setattr(osc, "message", lambda path, *values: made.append(path) or real(path, *values))
+    stage.wait(3.0)
+    told = stage.socket.take(("10.0.0.5", 9000))
+    assert len(told) > 40 and set(made) <= {osc.ALIVE}, "messages get lost, so all of them come again and again"
+    stage.values["/layer/1/opacity"] = 0.5
+    stage.wait(0.2)
+    assert stage.socket.take(("10.0.0.5", 9000))["/layer/1/opacity"] == 0.5 and "/layer/1/opacity" in made
 
 
 def test_a_layout_learns_that_somebody_has_to_let_it_in():

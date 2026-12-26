@@ -285,7 +285,7 @@ def test_searching_for_inputs_and_playing_a_test_sound(artist, studio, monkeypat
 def test_phones_connect_and_are_forgotten(artist, studio):
     assert artist.post("/api/audio", {"action": "visible", "on": True}).code == 409, "there is no Bluetooth here"
     done = []
-    studio.ears.bluetooth = SimpleNamespace(show=lambda on: done.append(on) or True, forget=lambda address: address == "AA:BB", ready=True, visible=9, paired=[],
+    studio.ears.bluetooth = SimpleNamespace(show=lambda on: done.append(on) or True, forget=lambda address: address == "AA:BB", again=lambda: None, ready=True, visible=9, paired=[],
                                             close=lambda: None)
     assert artist.post("/api/audio", {"action": "visible", "on": True}).code == 200 and done == [True]
     assert artist.post("/api/audio", {"action": "visible", "on": "yes"}).code == 400
@@ -371,6 +371,19 @@ def test_working_on_a_mapping(artist, studio, files):
     assert list(studio.layer_wishes) == [("l1", "next"), ("l1", "pause"), ("l1", "go on")] and studio.pointing[:2] == ("z1", 2)
     status = artist.get("/api/status").json["mapping"]
     assert status["on"] and status["revision"] == studio.plans.revision
+
+
+def test_a_shape_that_is_dragged_gets_short_answers(artist, studio, files):
+    begun = artist.get("/api/mapping").json["revision"]
+    edits = [{"part": "zones", "id": "z1", "value": {"soft": 0.3}}]
+    short = act(artist, "edit", edits=edits, gesture="drag 1", brief=True)
+    assert "mapping" not in short and (short["before"], short["revision"], short["undo"], short["redo"]) == (begun, begun + 1, True, False)
+    assert studio.plans.mapping.zones[0].soft == 0.3
+    assert act(artist, "edit", edits=edits, gesture="drag 1", brief=True)["revision"] == begun + 1, "nothing has changed"
+    studio.plans.switch(True)
+    assert act(artist, "edit", edits=[{"part": "zones", "id": "z1", "value": {"soft": 0.4}}], brief=True)["before"] == begun + 2, "so the page knows that somebody else has changed something"
+    assert act(artist, "edit", 409, edits=[{"part": "zones", "id": "z7", "value": {"soft": 0.4}}], brief=True)["error"]
+    assert act(artist, "edit", edits=[{"part": "zones", "id": "z1", "value": {"soft": 0.5}}])["mapping"]["zones"][0]["soft"] == 0.5, "a page from before an update knows only this answer"
 
 
 def test_shapes_and_letters_over_the_network(artist, studio, files):

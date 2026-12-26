@@ -108,7 +108,7 @@ def test_the_sound(screen):
     ears.speakers = [("jack", "Headphones"), ("hdmi", "HDMI")]
     many = [Input(str(i), CARD if i % 2 else "Webcam", "line") for i in range(14)]
     for phones, inputs in ((0, []), (1, many[:2]), (12, many)):
-        ears.bluetooth = SimpleNamespace(ready=phones > 0, visible=90, paired=[(str(i), PHONE, i == 0) for i in range(phones)], close=lambda: None)
+        ears.bluetooth = SimpleNamespace(ready=phones > 0, visible=90, paired=[(str(i), PHONE, i == 0) for i in range(phones)], again=lambda: None, close=lambda: None)
         ears.found = inputs
         desk.open = "sound"
         for desk.sound.column in 0, 1:

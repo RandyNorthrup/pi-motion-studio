@@ -236,6 +236,44 @@ def test_a_phone_becomes_an_input_and_is_trusted(bus):
     assert radio.forget("AA:BB:CC:DD:EE:FF") and "RemoveDevice" in bus.said[-1] and not radio.forget("11:22:33:44:55:66")
 
 
+def test_bluez_is_only_asked_when_something_can_have_changed(bus, monkeypatch, tmp_path):
+    clock, real = [1000.0], bus.objects
+    monkeypatch.setattr(bluetooth, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(bluetooth, "RADIOS", tmp_path)
+    monkeypatch.setattr(bluetooth, "objects", lambda service, root: asked.append(service) or real(service, root))
+    radio, asked = bluetooth.Bluetooth(), []
+
+    def questions(seconds):
+        asked.clear()
+        for _ in range(seconds // 2):
+            clock[0] += 2
+            radio.look()
+        return asked.count("org.bluez")
+
+    (tmp_path / "hci0").mkdir()
+    assert questions(10) == 5 and radio.ready
+    questions(20)
+    assert questions(600) == 10, "nobody is there"
+    bus.phone("hci0", "AA:BB:CC:DD:EE:FF", "Pixel")
+    (tmp_path / "hci0-12").mkdir()
+    assert questions(2) == 1 and radio.paired, "a phone has come"
+    bus.playing = list(bus.phones)
+    assert questions(2) == 1 and radio.inputs, "and its music a moment later"
+    questions(20)
+    assert questions(600) == 60, "the kernel does not tell when it stops to offer its music"
+    (tmp_path / "hci0-12").rmdir()
+    next(iter(bus.phones.values()))["Connected"] = False
+    assert questions(2) == 1 and not radio.inputs and not radio.paired[0][2]
+    questions(20)
+    assert radio.forget("AA:BB:CC:DD:EE:FF") and questions(4) == 2
+    questions(20)
+    radio.again()
+    assert questions(4) == 2, "somebody looks at the list"
+    bus.radios["hci0"] = False
+    questions(120)
+    assert questions(60) == 6, "a radio that does not go on gets another chance"
+
+
 def test_a_controller_is_no_phone(bus):
     radio = bluetooth.Bluetooth()
     bus.phone("hci0", "AA:BB:CC:DD:EE:FF", "Xbox Wireless Controller", Icon="input-gaming")
@@ -286,6 +324,15 @@ def test_nonsense_from_the_bus_is_no_answer(monkeypatch):
     for answer in (SimpleNamespace(returncode=1, stdout="", stderr="no"), SimpleNamespace(returncode=0, stdout="a{oa", stderr=""), SimpleNamespace(returncode=0, stdout="a{sv} 2 \"a\"", stderr="")):
         monkeypatch.setattr(system_bus.subprocess, "run", lambda *_, answer=answer, **__: answer)
         assert system_bus.objects("org.bluez", "/") == {}
+
+
+def test_the_same_answer_of_the_bus_is_not_read_again(monkeypatch):
+    said, reads, real = ['a{oa{sa{sv}}} 1 "/a" 1 "b" 1 "On" b true\n'], [], system_bus.read
+    monkeypatch.setattr(system_bus.subprocess, "run", lambda *_, **__: SimpleNamespace(returncode=0, stdout=said[0], stderr=""))
+    monkeypatch.setattr(system_bus, "read", lambda text: reads.append(text) or real(text))
+    assert all(system_bus.objects("org.test", "/") == {"/a": {"b": {"On": True}}} for _ in range(3)) and len(reads) == 1
+    said[0] = said[0].replace("true", "false")
+    assert system_bus.objects("org.test", "/") == {"/a": {"b": {"On": False}}} and len(reads) == 2
 
 
 def test_what_devices_tell_about_themselves_is_understood(monkeypatch):
@@ -428,11 +475,13 @@ def test_a_computer_that_has_left_disappears(network, monkeypatch):
 def test_the_studio_tells_that_a_computer_is_there(studio, monkeypatch):
     monkeypatch.setattr(ears, "sound_inputs", lambda: [STEREO])
     monkeypatch.setattr(ears, "speakers", lambda: [])
-    monkeypatch.setattr(ears, "Bluetooth", lambda: SimpleNamespace(look=lambda: None, inputs=[PHONE], paired=[], ready=False, visible=0, close=lambda: None))
+    asked = []
+    monkeypatch.setattr(ears, "Bluetooth", lambda: SimpleNamespace(look=lambda: None, again=lambda: asked.append(1), inputs=[PHONE], paired=[], ready=False, visible=0, close=lambda: None))
     monkeypatch.setattr(ears, "Link", lambda **_: SimpleNamespace(start=lambda: None, inputs=lambda: [LAPTOP], chosen="", close=lambda: None))
     hearing = ears.Ears(studio)
     assert soon(lambda: studio.notes == 1) and "Laptop" in studio.toast[0] and hearing.found == [LAPTOP, PHONE, STEREO]
     hearing.look()
     time.sleep(0.1)
     assert studio.notes == 1, "once is enough"
+    assert asked, "whoever opens the page for sound wants to see the phones that are there now"
     hearing.close()

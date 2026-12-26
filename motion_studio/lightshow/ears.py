@@ -90,6 +90,8 @@ class Ears:
         """Search without waiting. With ``again`` nothing counts as known: cards are listed anew, and what has failed gets another chance."""
         if again:
             self._cards, self._failed = None, {}
+        if self.bluetooth is not None:
+            self.bluetooth.again()
         self._asked.set()
 
     def failed(self, number):
@@ -157,6 +159,7 @@ class Ears:
             # One that has never given any sound is not worth many attempts.
             self._failed[self.source.input.id] = now + (REST if self.source.heard else 60.0)
             self.leave()
+            self.look()
         if not self.invent:
             self._choose(now)
         if self.source is None:

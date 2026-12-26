@@ -98,7 +98,7 @@ class Studio:
             except (TypeError, ValueError, OverflowError):
                 value = setting.default
             setattr(self, name, value)
-        self._dirty = False
+        self._dirty, self._entries, self.unsaved = False, {}, threading.Event()     # the settings have changed, other entries for the file, and those cannot wait
 
         # What the show listens to and where the music of a phone comes out, or "" for the best, and the computers that may send their sound.
         self.input, self.speaker = str(saved.get("input", "")), str(saved.get("speaker", ""))
@@ -181,27 +181,35 @@ class Studio:
                 self.computers[number] = name
                 for old in list(self.computers)[:-MOST_COMPUTERS]:
                     del self.computers[old]
-            config.update(input=number, computers=self.computers)
+            self._keep(input=number, computers=dict(self.computers))
 
     def choose_speaker(self, device):
         with self.lock:
             self.speaker = device
-        config.update(speaker=device)
+            self._keep(speaker=device)
 
     def keep_paired(self, addresses):
         """The devices that may move the show over OSC."""
         self.osc_paired = addresses
-        config.update(osc_paired=addresses)
+        self._keep(osc_paired=addresses)
+
+    def _keep(self, **entries):
+        """Have these written at once, but by somebody else: a memory card may take a second, and neither the projection nor a phone can wait for that."""
+        with self.lock:
+            self._entries |= entries
+        self.unsaved.set()
 
     def save(self):
-        """Write changed settings. Called every few seconds, to spare the memory card."""
+        """Write changed settings. Called every few seconds, to spare the memory card, and as soon as ``unsaved`` is set."""
+        self.unsaved.clear()
         self.plans.save()
         with self.lock:
-            if not self._dirty:
-                return
-            self._dirty = False
-            kept, show_key = {name: getattr(self, name) for name, setting in SETTINGS.items() if setting.keep}, self.show_key
-        config.update(settings=kept, show_key=show_key)
+            entries, self._entries = self._entries, {}
+            if self._dirty:
+                self._dirty = False
+                entries |= {"settings": {name: getattr(self, name) for name, setting in SETTINGS.items() if setting.keep}, "show_key": self.show_key}
+        if entries:
+            config.update(**entries)
 
     def set_toast(self, text, kind="info", seconds=2.4):
         """A short note on the projection, and on the phones as well."""

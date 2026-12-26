@@ -61,10 +61,18 @@ def perspective(corners):
     return np.array(((x1 - x0 + g * x1, x3 - x0 + h * x3, x0), (y1 - y0 + g * y1, y3 - y0 + h * y3, y0), (g, h, 1.0)))
 
 
+def inverse(matrix):
+    """The way back. For three rows of three, single numbers are much quicker than what numpy has for matrices of any size."""
+    (a, b, c), (d, e, f), (g, h, i) = np.asarray(matrix, np.float64).tolist()
+    first, second, third = e * i - f * h, f * g - d * i, d * h - e * g
+    size = a * first + b * second + c * third
+    return np.array(((first, c * h - b * i, b * f - c * e), (second, a * i - c * g, c * d - a * f), (third, b * g - a * h, a * e - b * d))) / size
+
+
 def through(matrix, points):
     """Places as a matrix sees them."""
-    points = np.asarray(points, np.float64).reshape(-1, 2)
-    seen = np.c_[points, np.ones(len(points))] @ np.asarray(matrix).T
+    matrix = np.asarray(matrix, np.float64).T
+    seen = np.asarray(points, np.float64).reshape(-1, 2) @ matrix[:2] + matrix[2]
     return seen[:, :2] / seen[:, 2:]
 
 

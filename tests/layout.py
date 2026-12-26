@@ -51,7 +51,7 @@ def watched(gfx):
         real["rect"](x, y, w, h, color, alpha)
 
     gfx.text, gfx.plate, gfx.picture, gfx.rect = text, around("plate"), around("picture"), rect
-    gfx.keep = lambda _name, _key, paint: paint()
+    gfx.keep = lambda _name, _key, paint, *_: paint()
     try:
         yield boxes
     finally:
