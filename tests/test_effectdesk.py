@@ -6,7 +6,7 @@ import pygame
 import pytest
 
 from motion_studio.lightshow.drive import SOURCES
-from motion_studio.lightshow.effectdesk import EDGE, FIRST, OTHER, TRACK, WIDE
+from motion_studio.lightshow.effectdesk import EDGE, FIRST, MOST_ROWS, OTHER, STEP, TRACK, WIDE, EffectDesk
 from motion_studio.lightshow.effects import GROUPS, KINDS, MOST, read_all
 from motion_studio.lightshow.mapdesk import LAYERS
 from motion_studio.lightshow.mapping import BLENDS, Layer, Zone
@@ -222,6 +222,60 @@ def test_the_mouse_pulls_a_fader(effects, player, stage):
     player.point(900, 300, click=3)
     player.point(900, 300, click=3)
     assert not player.desk.open
+
+
+def test_a_finger_works_the_effects(effects, player, stage):
+    desk, left = player.desk, EDGE + WIDE - 6 - TRACK
+    row = lambda label: next(y for row, y in effects._seen() if row.label == label)  # noqa: E731
+    player.tap(EDGE + 60, row("Add an effect"))
+    assert effects.page == "add"
+    player.swipe(EDGE + 300, FIRST + 100, -200, 10)
+    assert effects.group == 1 and effects.page == "add", "sideways are the other effects, and nothing was pressed"
+    player.tap(EDGE + 60, FIRST)
+    assert [effect.kind for effect in chain(stage)] == ["blur"] and effects.page == "effect"
+    player.finger(1, left + TRACK / 4, row("Size"))
+    stage.run(0.05)
+    assert chain(stage)[0].knobs[0] == pytest.approx(0.25, abs=0.01), "a fader comes to the finger at once"
+    player.finger(1, left + TRACK / 2, row("Size") + STEP)
+    stage.run(0.05)
+    player.finger(1, left + TRACK * 0.75, row("Size") + 2 * STEP)
+    stage.run(0.05)
+    assert chain(stage)[0].knobs[0] == pytest.approx(0.75, abs=0.01) and effects.row.label == "Size", "it stays in the hand on the way over other rows"
+    player.finger(1)
+    player.swipe(EDGE + 60, row("Size"), 0, 30)
+    assert chain(stage)[0].knobs[0] == pytest.approx(0.75, abs=0.01) and effects.page == "effect", "beside the fader the finger does not pull it, and a little further it is no tap"
+    player.tap(900, 300)
+    assert effects.page == "chain" and desk.open == "effects", "the picture is the way back"
+    player.tap(900, 300)
+    assert not desk.open and len(chain(stage)) == 1
+
+
+def test_a_finger_goes_through_more_rows_than_have_room(effects, player, stage):
+    plans = stage.studio.plans
+    plans.change(plans.mapping.with_effects("l1", read_all([{"id": f"e{number}", "kind": "hue"} for number in range(MOST)])))
+    player.swipe(EDGE + 300, FIRST + 200, -200, 0)
+    assert effects.layer == "l1" and len(effects.rows) > MOST_ROWS and effects._seen()[0][0] is effects.rows[0]
+    player.swipe(EDGE + 60, FIRST + 300, 0, -90)
+    assert effects._seen()[0][0] is effects.rows[2] and effects.page == "chain"
+    player.swipe(EDGE + 60, FIRST + 300, 20, -290, steps=5)
+    assert effects._seen()[-1][0] is effects.rows[-1], "it ends with the last one"
+    row = next(y for row, y in effects._seen() if row.key == "blend")
+    player.tap(EDGE + WIDE - 20, row)
+    assert plans.mapping.layers[0].blend == BLENDS[1]
+    player.tap(EDGE + WIDE - TRACK + 20, row)
+    assert plans.mapping.layers[0].blend == BLENDS[0], "at the left side of the value it goes back"
+    player.point(EDGE + 60, FIRST + 3 * STEP)
+    assert effects._seen()[-1][0] is effects.rows[-1] and effects.row is effects._seen()[3][0], "the rows stay where they are if the pointer chooses one"
+    player.swipe(EDGE + 60, FIRST + 20, 0, 400, steps=20)
+    assert effects._seen()[0][0] is effects.rows[0]
+
+
+def test_the_column_fades_in_without_being_painted_again(player, stage, monkeypatch):
+    painted, paint = [], EffectDesk._paint
+    monkeypatch.setattr(EffectDesk, "_paint", lambda desk, *facts: (painted.append(facts), paint(desk, *facts)))
+    player.type("F4")
+    stage.run(0.3)
+    assert player.desk.shown == 1 and len(painted) == 1
 
 
 def test_the_column_gets_out_of_the_way(effects, player, stage):

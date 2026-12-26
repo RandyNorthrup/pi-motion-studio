@@ -95,11 +95,13 @@ class ShapePicker:
             self.press("ok")
 
     def draw(self, alpha):
-        pads = self.desk.inputs
-        shown = 1.0, self.page, self.spot, self.title, bool(pads.pads), pads.playstation
+        inputs = self.desk.inputs
+        left, right, back = ("L1", "R1", "Circle") if inputs.playstation else ("LB", "RB", "B")
+        hint = "Tap beside the shapes: back" if inputs.touched else f"{left}, {right}: other page     {back}: back" if inputs.pads else "Tab: other page     Type a word     Esc: back"
+        shown = 1.0, self.page, self.spot, self.title, hint
         self.gfx.keep("shapes", shown, lambda: self._paint(*shown), alpha)
 
-    def _paint(self, alpha, page, spot, title, pads, playstation):
+    def _paint(self, alpha, page, spot, title, hint):
         gfx = self.gfx
         gfx.screen(BLACK, 0.92 * alpha)
         gfx.text(title, 74, 54, 38, WHITE, align=0.0, alpha=alpha)
@@ -118,5 +120,4 @@ class ShapePicker:
             for ring in rings:
                 self.desk.map.line((ring - 0.5) * (size * proportion, size) + (x, y - 14), ink, alpha, 3, under=not here)
             gfx.text(PLAIN.get(facts["shape"]) or forms.FIGURES[facts["figure"]], x, y + high / 2 - 24, 20, ink, alpha=alpha, fit=wide - 20)
-        left, right, back = ("L1", "R1", "Circle") if playstation else ("LB", "RB", "B")
-        gfx.text(f"{left}, {right}: other page     {back}: back" if pads else "Tab: other page     Type a word     Esc: back", 74, H - 44, 22, SOFT, align=0.0, alpha=alpha)
+        gfx.text(hint, 74, H - 44, 22, SOFT, align=0.0, alpha=alpha)

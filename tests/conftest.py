@@ -50,6 +50,7 @@ def gfx():
 def stage(gfx, studio, tmp_path, monkeypatch):
     """A studio with visuals of its own, and a function that lets time pass."""
     monkeypatch.setattr(library, "PATH", tmp_path / "lightshow.db")
+    gfx._kept.clear()       # what a test before this one has painted
     show, now = Show(studio, gfx, studio.ears), time.monotonic()
 
     def run(seconds, until=None):

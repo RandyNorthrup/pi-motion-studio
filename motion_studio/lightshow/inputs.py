@@ -71,6 +71,8 @@ class Inputs:
         self.pointer = None             # place of the mouse, once it has moved
         self.moved = 0.0                # seconds since then
         self.arrow = False              # whether that was a mouse. A finger needs no pointer
+        self.began = 0, 0               # where its button went down, or the finger
+        self.touched = False            # whether a finger was the last that did something
         self._finger = None             # the one that counts as the mouse
         self._mouse, self._checked = False, -1e9
         self.drags = []                 # x, y, dx, dy of the mouse while its button was held
@@ -122,7 +124,7 @@ class Inputs:
 
     def _point(self, place, arrow=True):
         self.pointer = min(SCREEN_W - 1, max(0, place[0])), min(SCREEN_H - 1, max(0, place[1]))
-        self.moved, self.arrow = 0.0, arrow
+        self.moved, self.arrow, self.touched = 0.0, arrow, not arrow
 
     def _touch(self, event):
         """The first finger on a touch screen, or on the page of Pi Home that shows the display, is a mouse with its button held."""
@@ -132,7 +134,7 @@ class Inputs:
             return
         self._point((event.x * SCREEN_W, event.y * SCREEN_H), arrow=False)
         if event.type == pygame.FINGERDOWN:
-            self._press("mouse")
+            self._press("mouse", finger=True)
         elif event.type == pygame.FINGERMOTION:
             self.drags.append((*self.pointer, event.dx * SCREEN_W, event.dy * SCREEN_H))
         else:
@@ -145,8 +147,11 @@ class Inputs:
             self._mouse, self._checked = has_mouse(), now
         return self._mouse
 
-    def _press(self, name):
+    def _press(self, name, *, finger=False):
         if name:
+            self.touched = finger
+            if name == "mouse":
+                self.began = self.pointer
             self.pressed.append(name)
             self._down[name] = 0.0
             if name in HOLDS:

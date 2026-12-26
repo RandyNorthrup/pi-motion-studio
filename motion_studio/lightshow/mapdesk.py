@@ -868,7 +868,8 @@ class MapDesk:
         load = f"Load {report['load'] * 100:.0f} %" if report else ""
         buttons = [(button.caption, button.value()) for button in self.buttons]
         about = self.buttons[min(self.focus, len(self.buttons) - 1)].about
-        shown = self.top, self.page, self.focus, load, bool(report and report["crowded"]), about() if callable(about) else about, self.desk.hint(), bool(pads.pads), buttons
+        hand = "A finger" if pads.touched else "Left stick" if pads.pads else "W A S D"
+        shown = self.top, self.page, self.focus, load, bool(report and report["crowded"]), about() if callable(about) else about, self.desk.hint(), hand, buttons
         self.gfx.keep("strip", shown, lambda: self._draw_strip(*shown), alpha)
 
     def _draw_zones(self):
@@ -913,7 +914,7 @@ class MapDesk:
         elif y < STRIP + 60 or self.top == 0 and y < H / 2 - 40:
             self.top = H - STRIP
 
-    def _draw_strip(self, top, page, focus, load, crowded, about, hint, pads, buttons):
+    def _draw_strip(self, top, page, focus, load, crowded, about, hint, hand, buttons):
         gfx = self.gfx
         gfx.rect(0, top, W, STRIP, PANEL, 0.95)
         if page == FOUND:
@@ -922,7 +923,7 @@ class MapDesk:
             for number, (title, _) in enumerate(self.pages[:FOUND]):
                 gfx.text(title, 79 + number * 130, top + 24, 26, AMBER if number == page else SOFT)
             moves = "the point" if page == MOVEMENT else "the zone"
-            gfx.text(f"{'Left stick' if pads else 'W A S D'}: move {moves}     {hint}", W - 146, top + 24, 20, SOFT, align=1.0, fit=580)
+            gfx.text(f"{hand}: move {moves}     {hint}".rstrip(), W - 146, top + 24, 20, SOFT, align=1.0, fit=580)
             gfx.text(load, W - 22, top + 24, 22, AMBER if crowded else WHITE, align=1.0)
         gfx.text(gfx.told(about, buttons[min(focus, len(buttons) - 1)][1], 25, self.place - 16), 22, top + 57, 24, WHITE, align=0.0, fit=W - 44)
         for number, (caption, value) in enumerate(buttons):

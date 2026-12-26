@@ -77,6 +77,7 @@ class EffectDesk:
         self.knob, self.group = None, None      # the open knob, 0 for the amount or the opacity, and the open part of the list of all effects
         self.chosen = {}                        # the row on each page
         self.left = EDGE                        # where the rows begin
+        self._first = 0                         # the first one that is seen
         self._rows = None, ()                   # the rows, and what they were made of
         self._gesture, self._still, self._pulled = 0, 0.0, ""       # what one undo takes back, for how long nothing was turned, and the fader in the mouse
         self.tried, self._shown, self._stays = "", "", 0.0          # an effect that is only there to be looked at, its kind, and since when that kind is chosen
@@ -110,7 +111,7 @@ class EffectDesk:
 
     def begin(self):
         """Somebody has opened the page."""
-        self.effect, self.knob, self.group, self.chosen = "", None, None, {}
+        self.effect, self.knob, self.group, self.chosen, self._first = "", None, None, {}, 0
         self._dodge()
 
     def _dodge(self):
@@ -333,6 +334,8 @@ class EffectDesk:
         if what in ("up", "down"):
             keys = [one.key for one in self.rows if one.key]
             self.focus(keys[(keys.index(row.key) + (1 if what == "down" else -1)) % len(keys)])
+            at = self._at(self.row.key)
+            self._first = min(max(self._first, at - MOST_ROWS + 2), at - 1)     # one can see what comes next
         elif what in ("left", "right", "page back", "page on", "earlier", "later") and page == "add":
             self._other_group(1 if what in ("right", "page on", "later") else -1)
         elif what in ("left", "right") and row.change:
@@ -383,11 +386,13 @@ class EffectDesk:
             self.chosen[place], self._stays = key, 0.0
 
     # -- the mouse and the sticks ----------------------------------------------------------------------------
+    def _at(self, key):
+        return next(place for place, row in enumerate(self.rows) if row.key == key)
+
     def _seen(self):
-        """[(row, its middle)] of what has room, with the chosen row among it."""
-        rows, chosen = self.rows, self.row.key
-        at = next(place for place, row in enumerate(rows) if row.key == chosen)
-        first = max(0, min(at - MOST_ROWS + 2, len(rows) - MOST_ROWS))
+        """[(row, its middle)] of what has room, with the chosen row among it. The rows only move if they have to, never away under a finger."""
+        rows, at = self.rows, self._at(self.row.key)
+        first = self._first = max(0, min(max(self._first, at - MOST_ROWS + 1), at, len(rows) - MOST_ROWS))
         return [(row, FIRST + place * STEP) for place, row in enumerate(rows[first:first + MOST_ROWS])]
 
     def under(self, x, y):
@@ -409,9 +414,33 @@ class EffectDesk:
             self._pulled = key
             row.to(self._along(x))
         elif row.change and self._along(x) >= 0:
-            row.change(1)
+            row.change(-1 if self.desk.inputs.touched and self._along(x) < 0.5 else 1)
         elif row.press:
             row.press()
+
+    def pulls(self, x, y):
+        """Whether there is a fader at a place."""
+        row = next((row for row, middle in self._seen() if row.key and abs(y - middle) < STEP / 2), None)
+        return bool(row and row.to) and 0 <= self._along(x) and x < self.left + WIDE
+
+    @property
+    def pulling(self):
+        """Whether a fader is in the hand. Then nothing else is chosen on the way."""
+        return bool(self._pulled) and self.desk.inputs.held("", "mouse") > 0
+
+    def let_go(self):
+        self._pulled = ""
+
+    def beside(self, x):
+        return not self.left - EDGE < x < self.left + WIDE + EDGE
+
+    def scroll(self, by):
+        """Go through the rows with a finger. The chosen one stays, as long as it can be seen."""
+        rows, first = self.rows, self._first + by
+        if 0 <= first <= len(rows) - MOST_ROWS:
+            at = min(max(self._at(self.row.key), first), first + MOST_ROWS - 1)
+            self._first = first
+            self.focus(rows[at].key or rows[at + by].key)
 
     def roll(self, wheel):
         if self.row.change:
@@ -426,6 +455,8 @@ class EffectDesk:
         inputs, row = self.desk.inputs, self.row
         if drags and row.to and row.key == self._pulled:
             row.to(self._along(drags[-1][0]))
+        if not inputs.held("", "mouse"):
+            self.let_go()
         x, y = inputs.stick(pygame.CONTROLLER_AXIS_RIGHTX), inputs.stick(pygame.CONTROLLER_AXIS_RIGHTY)
         effect = self._now() if self.effect else None
         if (x or y) and self.page == "effect" and KINDS[effect.kind].pad and row.key in ("knob 1", "knob 2"):
@@ -457,6 +488,11 @@ class EffectDesk:
         """What else the buttons do, in short lines."""
         inputs, page = self.desk.inputs, self.page
         sony, more = inputs.playstation, len(self.owners) > 1
+        if inputs.touched:
+            if page == "add":
+                return "Swipe sideways: more effects", "Tap the picture: none of them"
+            lines = ["Swipe up, down: more"] if len(self.rows) > MOST_ROWS else []
+            return (*lines, *(["Swipe sideways: another layer"] if more else []), f"Tap the picture: {'close' if page == 'chain' else 'back'}")
         if inputs.pads:
             names = ("L1, R1", "L2, R2", "Square", "Triangle", "Circle") if sony else ("LB, RB", "LT, RT", "X", "Y", "B")
         else:
@@ -474,8 +510,8 @@ class EffectDesk:
         first = rows.index(seen[0][0])
         place = None if len(seen) == len(rows) else (first / len(rows), (first + len(seen)) / len(rows))
         shown = tuple((row.key, row.label, row.value, row.share, row.lit, bool(row.change), y) for row, y in seen)
-        shown = alpha, self.left, *self._titles(), shown, self.row.key, self.row.about, place, self._hints(), bool(inputs.pads)
-        self.gfx.keep("effects", shown, lambda: self._paint(*shown[:-1]))
+        shown = 1.0, self.left, *self._titles(), shown, self.row.key, self.row.about, place, self._hints(), inputs.touched
+        self.gfx.keep("effects", shown, lambda: self._paint(*shown), alpha)
         report = self.studio.stage_report
         if report:      # it changes all the time, so it is no part of the page
             self.gfx.text(f"Load {report['load'] * 100:.0f} %", self.left + WIDE, 34, 20, AMBER if report["crowded"] else SOFT, align=1.0, alpha=alpha)
@@ -491,7 +527,7 @@ class EffectDesk:
                 lines[-1] = longer
         return lines
 
-    def _paint(self, alpha, begin, above, title, rows, chosen, about, place, hints):
+    def _paint(self, alpha, begin, above, title, rows, chosen, about, place, hints, finger):
         gfx, edge = self.gfx, begin + WIDE
         gfx.rect(begin - EDGE, 0, WIDE + 2 * EDGE, H, PANEL, 0.95 * alpha)
         gfx.text(above, begin, 34, 20, SOFT, align=0.0, alpha=alpha, fit=WIDE - 110)
@@ -513,7 +549,10 @@ class EffectDesk:
                 gfx.rect(edge - 6 - TRACK, y - 13, TRACK, 26, BLACK, (0.1 if here else 0.4) * alpha)
                 gfx.rect(edge - 6 - TRACK, y - 13, TRACK * share, 26, BLACK if here else AMBER, (0.22 if here else 0.3 if off else 0.45) * alpha)
             if value and wide == TRACK:
-                gfx.text(value, edge - 6 - TRACK / 2, y, 20, ink, alpha=alpha, fit=TRACK - 8)
+                ways = finger and share is None     # where a finger goes back and on
+                gfx.text(value, edge - 6 - TRACK / 2, y, 20, ink, alpha=alpha, fit=TRACK - (44 if ways else 8))
+                for sign, x in (("<", edge + 4 - TRACK), (">", edge - 16)) if ways else ():
+                    gfx.text(sign, x, y, 20, BLACK if here else SOFT, alpha=alpha)
             elif value:
                 gfx.text(value, edge - 12, y, 20, BLACK if here else SOFT, align=1.0, alpha=alpha)
         if place:

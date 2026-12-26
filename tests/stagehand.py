@@ -1,8 +1,10 @@
-"""Helpers for tests of a running show: somebody with a controller, a keyboard and a mouse."""
+"""Helpers for tests of a running show: somebody with a controller, a keyboard, a mouse and a touch screen."""
 
 from types import SimpleNamespace
 
 import pygame
+
+from motion_studio.engine.render import SCREEN_H, SCREEN_W
 
 
 def begin(stage):
@@ -27,10 +29,11 @@ class Pad:
 
 
 class Player:
-    """Somebody with a controller, a keyboard and a mouse."""
+    """Somebody with a controller, a keyboard, a mouse and a touch screen."""
 
     def __init__(self, stage):
         self.desk, self.stage = stage.show.desk, stage
+        self.fingers = {}               # number: where it is
 
     def send(self, kind, **facts):
         self.desk.inputs.handle(SimpleNamespace(type=kind, **facts))
@@ -53,4 +56,27 @@ class Player:
         self.send(pygame.MOUSEMOTION, pos=(x, y), rel=rel, buttons=(held, 0, 0))
         if click:
             self.send(pygame.MOUSEBUTTONDOWN, pos=(x, y), button=click)
+        self.stage.run(0.05)
+
+    def finger(self, number, *place):
+        """Put a finger down, move it, or lift it if there is no place."""
+        kind = pygame.FINGERUP if not place else pygame.FINGERMOTION if number in self.fingers else pygame.FINGERDOWN
+        before = self.fingers.pop(number, place)
+        x, y = place or before
+        if place:
+            self.fingers[number] = place
+        self.send(kind, finger_id=number, touch_id=1, x=x / SCREEN_W, y=y / SCREEN_H, dx=(x - before[0]) / SCREEN_W, dy=(y - before[1]) / SCREEN_H)
+
+    def tap(self, x, y):
+        self.finger(1, x, y)
+        self.stage.run(0.05)
+        self.finger(1)
+        self.stage.run(0.05)
+
+    def swipe(self, x, y, dx, dy, steps=10):
+        """A finger goes down, along, and up again."""
+        for step in range(steps + 1):
+            self.finger(1, x + dx * step / steps, y + dy * step / steps)
+            self.stage.run(0.02)
+        self.finger(1)
         self.stage.run(0.05)

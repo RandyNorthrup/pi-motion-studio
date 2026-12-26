@@ -112,6 +112,84 @@ def test_a_finger_draws_and_presses(stage, player):
     assert desk.open == "bar", "with a desktop the same finger comes again as a mouse, and that counts only once"
 
 
+def test_a_finger_goes_through_the_library(stage, player):
+    desk, studio = player.desk, stage.studio
+    desk.do("list")
+    assert stage.run(5, until=lambda: desk.entries)
+    desk.count = 40
+    player.swipe(900, 400, -200, 5)
+    assert desk.page == 1 and desk.open == "list"
+    desk.count = 40
+    player.swipe(400, 300, 0, 200)
+    assert desk.page == 0 and studio.show_wish is None, "nothing was pressed on the way"
+    player.tap(200, 56)
+    assert desk.open == "keys", "the line at the top is the search"
+    player.tap(600, 100)
+    assert desk.open == "list", "beside the keys is the way back"
+    before = desk.pool
+    player.tap(1100, 56)
+    assert desk.pool != before
+    desk.pool = "all"
+    desk._turn_to(0)
+    assert stage.run(5, until=lambda: desk._coming is None and desk._wanted is None and desk.entries)
+    spot, wanted = next((spot, entry["id"]) for spot, entry in enumerate(desk.entries) if entry["id"] != stage.show.lights.picture.id)
+    player.tap(*desk._card_at(spot))
+    assert not desk.open and stage.run(10, until=lambda: stage.show.lights.picture.id == wanted)
+
+
+def test_a_finger_leads_back_from_every_page(stage, player):
+    desk = player.desk
+    for what, place in ("sound", (640, 700)), ("help", (300, 300)), ("bar", (640, 200)), ("number", (100, 100)), ("list", (20, 400)), ("effects", (900, 300)):
+        desk.do(what)
+        stage.run(0.05)
+        assert desk.open, what
+        player.tap(*place)
+        assert not desk.open, what
+    desk.do("map")
+    desk.map.add()
+    stage.run(0.05)
+    assert desk.open == "shapes"
+    player.tap(640, 50)
+    assert desk.open == "map", "beside the shapes is the way back"
+    done = [button.caption for button in desk.map.buttons].index("Editor")
+    player.tap(desk.map._at(done), desk.map.top + ROW)
+    assert not desk.open
+
+
+def test_a_finger_opens_the_bar_while_the_show_is_live(stage, player):
+    desk = player.desk
+    stage.studio.apply({"live": True})
+    player.finger(1, 600, 300)
+    stage.run(1.5)
+    player.finger(1)
+    assert not desk.open, "somebody plays with the picture"
+    player.finger(1, 600, 700)
+    stage.run(0.5)
+    assert not desk.open
+    stage.run(0.8)
+    player.finger(1)
+    stage.run(0.05)
+    assert desk.open == "bar"
+    captions = [button.caption for button in desk.buttons]
+    desk.focus = captions.index("Live")
+    assert "Hold a finger" in desk.buttons[desk.focus].about()
+    player.tap(desk._bar_x(captions.index("Live")), 640)
+    assert not stage.studio.live
+
+
+def test_a_fast_finger_takes_the_corner_where_it_came_down(stage, player):
+    plans, desk = stage.studio.plans, player.desk
+    plans.change(Mapping(zones=(Zone("z1", "Door", points=shapes.rectangle(0.3, 0.2, 0.6, 0.6), layers=("l1",)),)))
+    desk.do("map")
+    stage.run(0.05)
+    player.finger(1, 0.3 * W, 0.2 * H)
+    player.finger(1, 0.3 * W - 60, 0.2 * H - 40)
+    stage.run(0.05)
+    player.finger(1)
+    x, y = plans.mapping.zones[0].points[0]
+    assert (round(x * W), round(y * H)) == (round(0.3 * W - 60), round(0.2 * H - 40)) and plans.mapping.zones[0].points[2] == (0.6, 0.6)
+
+
 def test_the_pointer_is_only_there_with_a_mouse(stage, player, monkeypatch):
     inputs = player.desk.inputs
     monkeypatch.setattr("motion_studio.lightshow.inputs.has_mouse", lambda: False)
@@ -474,7 +552,6 @@ def drawn(stage, monkeypatch):
     monkeypatch.setattr(mapdesk, "outlines", lambda zone: (seen.append(zone.text or zone.figure or zone.shape), lines(zone))[1])
     monkeypatch.setattr(mapdesk.MapDesk, "_draw_strip", lambda *facts: (seen.append("strip"), strip(*facts)))
     mapdesk.strokes.cache_clear()
-    stage.gfx._kept.clear()
     return seen
 
 

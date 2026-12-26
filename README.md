@@ -66,6 +66,8 @@ Everything for a show also works with a game controller, a keyboard or a mouse a
 | A setting back to its default | Press the right stick | Home | |
 | Back to [Pi Home](https://github.com/RandyNorthrup/pi-home) | Hold the Xbox / PS button | Hold the Windows key | In the bar |
 
+A touch screen works like a mouse. Tap the picture beside a menu to go back, swipe through long lists, and tap the lower edge for the bar. While the show is live, hold a finger there for a second.
+
 The triggers follow the sequence: with Shuffle, the next visual is a random one, and the one before is always the one that was really on. [All buttons of the controller](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Controller) · [All keys](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Keyboard-and-Mouse)
 
 ## Mapping

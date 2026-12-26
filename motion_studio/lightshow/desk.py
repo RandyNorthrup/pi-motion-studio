@@ -61,6 +61,9 @@ PATIENCE = 12.0         # seconds until an open menu closes
 LONG_PATIENCE = 60.0    # the same for the sound, because phones and cables take a while, and for the help
 SURE = 3.0              # seconds in which something has to be pressed again
 POINTER = 2.5           # seconds until the pointer of the mouse disappears
+SWIPED = {"list", "sound", "effects"}   # pages with more than has room: a finger that moves on goes through them, and one that is lifted where it came down presses
+SLACK, SWIPE, SCROLL = 16, 90, 40       # points: a finger is never quite still, how far it goes for another page, and for another row
+LOW = H - 60            # below here the mouse opens the bar
 COLUMNS, ROWS = 4, 3
 CARD, STEP_X, STEP_Y, TOP = (272, 153), 296, 194, 194
 BAR_Y, PLACE = 652, 97        # and the most room for one of its buttons
@@ -88,6 +91,7 @@ class Desk:
         self._behind = "", None         # what was open before the help, and who got the visual
         self._sure = 0.0                # until when a second press puts all settings back
         self._zoom_wheel = 0.0
+        self._finger = None             # (page, where a finger came down on it, how far it has gone since then, whether that is more than a tap)
         self.text, self.pool, self.page, self.spot = "", "all", 0, 0
         self.entries, self.count = [], 0
         self._pictures, self._wanted, self._coming = {}, None, None
@@ -316,7 +320,7 @@ class Desk:
             self.open, self.pick = "map" if self.pick else "", None
 
     def _about_live(self):
-        menu = f"Hold {buttons_of(self.inputs.playstation)['menu']}" if self.inputs.pads else "Hold Enter"
+        menu = "Hold a finger at the lower edge" if self.inputs.touched else f"Hold {buttons_of(self.inputs.playstation)['menu']}" if self.inputs.pads else "Hold Enter"
         return f"For the show in front of people: no menu and no note can appear on the projection. {menu} to open this bar then."
 
     def _reset(self):
@@ -464,8 +468,49 @@ class Desk:
         return W / 2 + (spot % COLUMNS - (COLUMNS - 1) / 2) * STEP_X, TOP + spot // COLUMNS * STEP_Y
 
     def _touch(self):
-        """A click with the left button."""
-        x, y = self.inputs.pointer
+        """The left button or a finger came down."""
+        x, y = self.inputs.began
+        if self.inputs.touched and self.open in SWIPED and not (self.open == "effects" and self.effects.pulls(x, y)):
+            self._finger = self.open, (x, y), np.zeros(2), False
+            self.effects.let_go()
+        else:
+            self._click(x, y)
+
+    def _beside(self, x, y):
+        """Whether there is nothing to press at a place. A finger closes the page there, because it has no right button."""
+        if self.open == "effects":
+            return self.effects.beside(x)
+        return y < H - self.keys.high if self.open == "keys" else self.open in ("sound", "shapes") and self._under(x, y) is None
+
+    def _swipe(self, drags):
+        """A finger on a page with more than has room: it goes through the rows, to another page, or it presses when it is lifted."""
+        if self._finger is None:
+            return
+        page, began, way, far = self._finger
+        way = way + np.sum([drag[2:] for drag in drags], 0) if drags else way
+        far = far or bool(np.abs(way).max() > SLACK)
+        lifted, sideways = not self.inputs.held("", "mouse"), abs(way[0]) > abs(way[1])
+        if self.open != page:
+            self._finger = None
+            return
+        while far and page != "list" and not sideways and abs(way[1]) >= SCROLL:
+            by = -1 if way[1] > 0 else 1        # the page goes along with the finger
+            way = np.array((0.0, way[1] + by * SCROLL))
+            self.effects.scroll(by) if page == "effects" else self.sound.press("down" if by > 0 else "up")
+        self._finger = None if lifted else (page, began, way, far)
+        if lifted and not far:
+            self._click(*began)
+        elif lifted and np.abs(way).max() > SWIPE and page != "sound" and (sideways or page == "list"):
+            what = "page on" if way[0 if sideways else 1] < 0 else "page back"
+            self._in_list(what) if page == "list" else self.effects.press(what)
+
+    def _click(self, x, y):
+        if self.inputs.touched and self._beside(x, y):
+            self.close_menu()
+            return
+        if self.inputs.touched and self.open == "list" and y < TOP - STEP_Y / 2:
+            self._in_list("search" if x < W / 2 else "pool")
+            return
         if self.open in ("map", "shapes", "effects"):
             {"map": self.map, "shapes": self.shapes, "effects": self.effects}[self.open].touch(x, y)
             return
@@ -502,8 +547,10 @@ class Desk:
         """The mouse chooses what it points at, and the lower edge opens the bar."""
         if not moved or self.inputs.pointer is None:
             return
+        if self._finger and (self._finger[3] or self.open == "sound") or self.open == "effects" and self.effects.pulling:
+            return              # a long column would move away under the finger
         x, y = self.inputs.pointer
-        if not self.open and not self.studio.live and y > H - 60:
+        if not self.open and not self.studio.live and y > LOW:
             self._show("bar")
         under = self._under(x, y)
         if under is not None:
@@ -541,6 +588,7 @@ class Desk:
         before = self.open      # the key that opens a menu is not a part of the text
         for name in pressed:
             self._press(name)
+        self._swipe(drags)
         self._hold()
         if typed and before == self.open:
             if before == "list":
@@ -553,7 +601,7 @@ class Desk:
         self._finish()
         while self.studio.desk_wishes:
             self.do(self.studio.desk_wishes.popleft())
-        self._hover(moved)
+        self._hover(moved and (not inputs.touched or "mouse" in pressed or inputs.held("", "mouse") > 0))     # a finger that is lifted points at nothing
         if wheel:
             self._roll(wheel)
         self._steer(dt, drags)
@@ -570,7 +618,8 @@ class Desk:
 
     def _hold(self):
         """While the show is live, holding a button opens the bar. It has to be let go before it counts again."""
-        held = any(self.inputs.long(name, LONG_FOR) for name in LONG)
+        inputs = self.inputs
+        held = any(inputs.long(name, LONG_FOR) for name in LONG) or inputs.touched and inputs.began[1] > LOW and inputs.long("mouse", LONG_FOR)
         if held and self._fresh and self.studio.live and not self.open:
             self._show("bar")
         self._fresh = not held
@@ -652,6 +701,8 @@ class Desk:
 
     def hint(self):
         """The two buttons that help everywhere."""
+        if self.inputs.touched:
+            return "Tap the picture: close" if self.open == "bar" else ""
         return f"{self.inputs.home}: help     Press right stick: default" if self.inputs.pads else "F1: help     Home: default"
 
     def _paint_bar(self, alpha, name, about, hint, live, blackout, focus, now, buttons):
@@ -698,7 +749,7 @@ class Desk:
         pictures = {number: picture for number, picture in self._pictures.items() if isinstance(picture, Texture)}
         cards = [(entry["id"], entry["name"], entry["liked"], entry["hidden"], pictures.get(entry["id"])) for entry in self.entries]
         waiting = self._coming is not None or self._wanted is not None
-        hint = ("Type a name or a number" if not self.inputs.pads else "L2: search or number" if self.inputs.playstation else "LT: search or number") if not self.text else ""
+        hint = ("Tap here: search or number" if self.inputs.touched else "Type a name or a number" if not self.inputs.pads else "L2: search or number" if self.inputs.playstation else "LT: search or number") if not self.text else ""
         self.gfx.keep("list", (self.text, hint, self.pool, self.count, self.page, self.pages, self.spot, waiting, cards), lambda: self._paint_list(1.0, pictures, hint), alpha)
 
     def _paint_list(self, alpha, pictures, hint):
