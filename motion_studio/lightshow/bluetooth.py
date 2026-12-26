@@ -4,7 +4,6 @@ BlueZ does the pairing and BlueALSA receives the sound. Both are asked over the
 system bus with ``busctl``, which is a part of every Raspberry Pi OS.
 """
 
-import json
 import logging
 from pathlib import Path
 import shutil
@@ -12,6 +11,7 @@ import subprocess
 import threading
 import time
 
+from .bus import ask, objects
 from .sources import Input
 
 log = logging.getLogger(__name__)
@@ -21,27 +21,8 @@ ADAPTER, DEVICE, PCM = "org.bluez.Adapter1", "org.bluez.Device1", "org.bluealsa.
 VISIBLE = 120           # seconds in which new phones can connect
 
 
-def _bus(*arguments):
-    """The answer of a service on the system bus, or None."""
-    try:
-        answer = subprocess.run(["busctl", "--json=short", "--timeout=3", *arguments], capture_output=True, text=True, timeout=6, check=False)
-        if answer.returncode:
-            log.debug("busctl %s: %s", arguments, answer.stderr.strip())
-            return None
-        return json.loads(answer.stdout)["data"] if answer.stdout.strip() else []
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
-        return None
-
-
-def _objects(service, root):
-    """What a service knows, as {path: {interface: {property: value}}}."""
-    data = _bus("call", service, root, "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")
-    return {path: {name: {key: value["data"] for key, value in properties.items()} for name, properties in interfaces.items()}
-            for path, interfaces in data[0].items()} if data else {}
-
-
 def _change(path, interface, name, kind, value):
-    return _bus("set-property", "org.bluez", path, interface, name, kind, value) is not None
+    return ask("set-property", "org.bluez", path, interface, name, kind, value) is not None
 
 
 def _built_in(adapter):
@@ -72,24 +53,25 @@ class Bluetooth:
         """Find out which radios and phones there are."""
         if not self.present:
             return
-        known = _objects("org.bluez", "/")
+        known = objects("org.bluez", "/")
         adapters = sorted((path for path, its in known.items() if ADAPTER in its), key=lambda path: (_built_in(path), path))
         best = adapters[0] if adapters else ""
         if best and (best != self.adapter or not known[best][ADAPTER].get("Powered")):
             self._use(best, adapters[1:])
         self.adapter = best
-        phones = {path: its[DEVICE] for path, its in known.items() if path.startswith(f"{best}/") and DEVICE in its and its[DEVICE].get("Paired")}
+        phones = {path: its[DEVICE] for path, its in known.items() if path.startswith(f"{best}/") and DEVICE in its and its[DEVICE].get("Paired")
+                  and not its[DEVICE].get("Icon", "").startswith("input-")}     # a controller or a keyboard plays no music
         for path, phone in phones.items():
             if not phone.get("Trusted"):  # or else it may not send any music
                 _change(path, DEVICE, "Trusted", "b", "true")
         self.paired = [(phone["Address"], phone.get("Alias", phone["Address"]), bool(phone.get("Connected"))) for phone in phones.values()]
         names, inputs = {path: phone.get("Alias", "Phone") for path, phone in phones.items()}, []
-        for path, its in (_objects("org.bluealsa", "/org/bluealsa") if any(on for _, _, on in self.paired) else {}).items():
+        for path, its in (objects("org.bluealsa", "/org/bluealsa") if any(on for _, _, on in self.paired) else {}).items():
             sound = its.get(PCM, {})
             if sound.get("Transport") == "A2DP-sink" and sound.get("Mode") == "source" and sound.get("Device") in names:
                 address = phones[sound["Device"]]["Address"]
                 inputs.append(Input(f"phone:{address}", names[sound["Device"]], "phone"))
-                if address not in self._loud and _bus("set-property", "org.bluealsa", path, PCM, "SoftVolume", "b", "true") is not None:
+                if address not in self._loud and ask("set-property", "org.bluealsa", path, PCM, "SoftVolume", "b", "true") is not None:
                     self._loud.add(address)     # the buttons of the phone change how loud it is
         self._loud &= {sound.id.removeprefix("phone:") for sound in inputs}
         self.inputs = inputs
@@ -145,7 +127,7 @@ class Bluetooth:
         """Remove a phone."""
         if address not in (known for known, _, _ in self.paired):
             return False
-        return _bus("call", "org.bluez", self.adapter, ADAPTER, "RemoveDevice", "o", f"{self.adapter}/dev_{address.replace(':', '_')}") is not None
+        return ask("call", "org.bluez", self.adapter, ADAPTER, "RemoveDevice", "o", f"{self.adapter}/dev_{address.replace(':', '_')}") is not None
 
     def close(self):
         if self._helper:

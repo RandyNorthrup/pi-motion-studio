@@ -61,6 +61,20 @@ This needs [Pi Home](https://github.com/RandyNorthrup/pi-home) 1.2 or later. It 
 
 The controls are at `http://192.168.5.1` for that device. Tablets and phones keep their own way into the internet. If a device pairs but does not reach the address, it does not support this kind of connection. Use the hotspot then.
 
+### Over a USB cable, without any network
+
+Nobody in the room can disturb this way, and it works where there is no Wi-Fi at all. **System**, **TouchOSC and other OSC** has to be on, but a device at the cable does not need to be let in.
+
+**iPad or iPhone:**
+
+1. Plug it into the Raspberry Pi. It asks whether it may trust this computer. Tap **Trust**.
+2. In TouchOSC, open **Connections**, **OSC**, and choose **TCP Server** for connection 1 with **Receive Port** 9000. Either kind of **Framing** is fine.
+3. Press play. After a few seconds, the controls show the device as connected.
+
+**Android:** plug it in, and switch on **USB tethering** in the settings of the phone or tablet, under hotspot and tethering. The cable is a network now. In TouchOSC, choose **UDP** and tap **Browse**, as over Wi-Fi.
+
+A tablet also charges at the cable. A Raspberry Pi with a weak power supply does not have enough for both. If the controls say that the power supply is too weak, use a USB hub with its own supply.
+
 TouchOSC on a computer asks whether to save the layout when it is closed, because the names of the studio are in it by then. Choose **Don't Save**.
 
 ### The layouts

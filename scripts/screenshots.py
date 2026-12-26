@@ -339,7 +339,7 @@ def facts(answer):
             "sources": [{"name": "prodj", "tempo": 126.0, "detail": "CDJ-3000, deck 2", "fits": True, "playing": True, "title": "Pro DJ Link"},
                         {"name": "audio", "tempo": 125.9, "detail": "sure", "fits": True, "playing": True, "title": "The music"}],
             "kinds": [{"name": name, "title": title} for name, title in kinds],
-            "osc": {"mode": "paired", "port": 8000, "addresses": ["192.168.4.1"], "devices": ["192.168.4.23"], "asking": ["192.168.4.31"], "paired": ["192.168.4.23"], "problem": ""}}
+            "osc": {"mode": "paired", "port": 8000, "addresses": ["192.168.4.1"], "bluetooth": "192.168.5.1", "devices": ["192.168.4.23", "iPad on the cable"], "wired": ["iPad on the cable"], "asking": ["192.168.4.31"], "paired": ["192.168.4.23"], "problem": ""}}
     return {**answer, "sync": {**(answer.get("sync") or {}), **beat}, "problem": "", "osc": "paired", "fps": 60.0, "download": {**answer["download"], "state": "", "newer": False}}
 
 

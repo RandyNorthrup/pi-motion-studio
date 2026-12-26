@@ -99,7 +99,7 @@ Without Pi Home:
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends git \
   python3-pygame python3-numpy python3-pil python3-qrcode python3-opencv gcc \
-  alsa-utils bluez-alsa-utils libasound2-plugin-bluez \
+  alsa-utils bluez-alsa-utils libasound2-plugin-bluez usbmuxd \
   hostapd dnsmasq iptables rfkill
 git clone https://github.com/RandyNorthrup/pi-motion-studio.git
 sudo pi-motion-studio/scripts/setup_pi_ap.sh

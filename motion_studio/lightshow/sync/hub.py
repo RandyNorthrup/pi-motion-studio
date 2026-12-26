@@ -6,6 +6,7 @@ import threading
 import time
 
 from ..osc import Osc
+from ..wire import Wire
 from .ableton import AbletonLink
 from .audio import BeatTracker
 from .clock import KINDS, Clock
@@ -45,7 +46,7 @@ class Sync:
         if network:
             self.loop.members += [
                 self.announcer, Os2l(self.clock, self.loop, self.announcer), ProDj(self.clock, self.loop), AbletonLink(self.clock, self.loop),
-                StagelinQ(self.clock, self.loop), Cable(self.clock, self.loop), *([self.osc] if self.osc else []),
+                StagelinQ(self.clock, self.loop), Cable(self.clock, self.loop), *([self.osc, Wire(self.loop, self.osc)] if self.osc else []),
             ]
             self.loop.start()
         threading.Thread(target=self._think, daemon=True, name="beat").start()

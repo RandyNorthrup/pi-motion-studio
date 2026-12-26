@@ -212,6 +212,7 @@ class _Client:
         self.address, self.ports, self.seen = address, {BACK_PORT}, now
         self.left, self.refilled = BURST, now
         self.pending, self.touched, self.turn, self.alive = set(), {}, 0, -BEAT
+        self.tell = None                # how to reach it, if that is not a port in the network
 
     def may(self, now):
         """Whether one more message is fine."""
@@ -239,7 +240,7 @@ class Osc:
     def __init__(self, loop, registry, announcer, *, mode="off", paired=(), port=PORT, news=()):
         self.loop, self.registry, self.announcer, self.news = loop, registry, announcer, [[look, every, 0.0] for look, every in news]
         self.mode, self.paired, self.port = mode, set(paired), port
-        self.clients, self.asking = {}, {}
+        self.clients, self.asking, self.wired = {}, {}, {}      # wired: {name: how to tell it something} of what is at a cable
         self._socket, self._usual_port, self._tried, self._problem = None, port, -60.0, ""
         self._stamp, self._due, self._names_due = 0, 0.0, 0.0
         self._values, self._names, self._told, self._answered = {}, {}, {}, {}
@@ -254,7 +255,7 @@ class Osc:
                 return
             self._tried = now
             self._open()
-        for address in [address for address, client in self.clients.items() if now - client.seen > FORGET or not self._allowed(address)]:
+        for address in [address for address, client in self.clients.items() if client.tell is None and now - client.seen > FORGET or not self._allowed(address)]:
             del self.clients[address]
         self.asking = {address: when for address, when in self.asking.items() if now - when < ASKING and address not in self.paired and self.mode == "paired"}
         self._feed_back(now)
@@ -282,7 +283,16 @@ class Osc:
             self.clients, self.asking = {}, {}
 
     def _allowed(self, address):
-        return self.mode == "open" or self.mode == "paired" and address in self.paired
+        return self.mode == "open" or self.mode == "paired" and (address in self.paired or address in self.wired)
+
+    # -- at a cable ----------------------------------------------------------------------------
+    def plug(self, name, tell):
+        """A device at a cable. Whoever plugs it in is in the room, so nobody has to let it in."""
+        self.wired[name] = tell
+
+    def unplug(self, name):
+        self.wired.pop(name, None)
+        self.clients.pop(name, None)
 
     # -- hearing -------------------------------------------------------------------------------
     def _hear(self):
@@ -301,6 +311,7 @@ class Osc:
             if len(self.clients) >= MOST_CLIENTS:
                 return
             client = self.clients[sender] = _Client(sender, now)
+            client.tell = self.wired.get(sender)
             self._everything(client)
         client.seen = now
         try:
@@ -308,7 +319,7 @@ class Osc:
         except ValueError as error:
             log.debug("OSC from %s: %s", sender, error)
             return
-        if port not in client.ports:
+        if client.tell is None and port not in client.ports:
             if len(client.ports) >= 4:
                 client.ports = {BACK_PORT}
             client.ports.add(port)
@@ -417,7 +428,10 @@ class Osc:
                 client.alive = now
                 parts.append(message(ALIVE, 1))
             for packet in bundles(parts):
-                self._send(packet, client.address, client.ports)
+                if client.tell is not None:
+                    client.tell(packet)
+                else:
+                    self._send(packet, client.address, client.ports)
 
     def _parts(self, path):
         """The messages that tell about one address."""
@@ -441,5 +455,5 @@ class Osc:
         return {
             "mode": self.mode, "port": self.port, "addresses": [address for address in addresses if address != bluetooth],
             "bluetooth": bluetooth if bluetooth in addresses else "",
-            "devices": sorted(self.clients), "asking": sorted(set(self.asking) - set(self.paired)), "paired": sorted(self.paired), "problem": self._problem,
+            "devices": sorted(self.clients), "wired": sorted(self.wired), "asking": sorted(set(self.asking) - set(self.paired)), "paired": sorted(self.paired), "problem": self._problem,
         }

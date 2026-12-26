@@ -54,12 +54,13 @@ function listOf(id, options, chosen, act) {
   });
 }
 
-function showOsc({ mode, port, addresses, bluetooth, devices, asking, paired, problem }) {
+function showOsc({ mode, port, addresses, bluetooth, devices, wired, asking, paired, problem }) {
   text("osc-help", problem || OSC_HELP[mode]);
   const lines = [
+    ...wired.map((id) => ({ id, label: `${id}, connected` })),
     ...asking.map((id) => ({ id, label: `${id} wants to take part`, action: "Let in", on: true })),
     ...(mode === "paired" ? paired : []).map((id) => ({ id, label: devices.includes(id) ? `${id}, connected` : id, action: "Remove", on: false })),
-    ...(mode === "open" ? devices : []).map((id) => ({ id, label: `${id}, connected` })),
+    ...(mode === "open" ? devices.filter((id) => !wired.includes(id)) : []).map((id) => ({ id, label: `${id}, connected` })),
   ];
   const box = $("osc-devices"), known = JSON.stringify(lines);
   if (box.dataset.known !== known) {
@@ -70,8 +71,12 @@ function showOsc({ mode, port, addresses, bluetooth, devices, asking, paired, pr
       return line;
     }));
   }
-  const hosts = [["Host", addresses.join(" or ") || "No network"], ...(bluetooth ? [["Host over Bluetooth", bluetooth]] : [])];
-  rows("osc-facts", mode === "off" ? [] : [...hosts, ["Send port", String(port)], ["Receive port", "9000"]]);
+  rows("osc-facts", mode === "off" ? [] : [
+    ["Over the network", `UDP, host ${addresses.join(" or ") || "missing: no network"}`],
+    ...(bluetooth ? [["Over Bluetooth, once paired", `UDP, host ${bluetooth}`]] : []),
+    ["iPad or iPhone at the USB cable", "TCP Server"],
+    ["Send port", String(port)], ["Receive port", "9000"],
+  ]);
 }
 
 /* The lights count on by themselves between two looks at the state. */

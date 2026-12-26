@@ -1,6 +1,5 @@
 """What the show listens to: inputs with a cable, phones, and computers in the network."""
 
-import json
 import socket
 import sys
 import textwrap
@@ -9,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from motion_studio.lightshow import bluetooth, ears, link, sources
+from motion_studio.lightshow import bluetooth, bus as system_bus, ears, link, sources
 from motion_studio.lightshow.native import engine
 from motion_studio.lightshow.sources import PIECE, SILENCE, Input
 
@@ -203,22 +202,21 @@ class Bus:
         self.phones[f"/org/bluez/{radio}/dev_{address.replace(':', '_')}"] = {"Address": address, "Alias": name, "Paired": True, "Trusted": False, "Connected": True, **facts}
 
     def __call__(self, *words):
-        def spelled(facts):
-            return {key: {"type": "?", "data": value} for key, value in facts.items()}
-
-        if words[-1] == "GetManagedObjects" and words[1] == "org.bluez":
-            return [{"/org/bluez": {"org.bluez.AgentManager1": {}}, **{f"/org/bluez/{name}": {bluetooth.ADAPTER: spelled({"Powered": on})} for name, on in self.radios.items()},
-                     **{path: {bluetooth.DEVICE: spelled(facts)} for path, facts in self.phones.items()}}]
-        if words[-1] == "GetManagedObjects":
-            return [{f"{path}/a2dpsnk/source": {bluetooth.PCM: spelled({"Device": path, "Transport": "A2DP-sink", "Mode": "source"})} for path in self.playing}]
         self.said.append(words)
         return []
+
+    def objects(self, service, _root):
+        if service == "org.bluez":
+            return {"/org/bluez": {"org.bluez.AgentManager1": {}}, **{f"/org/bluez/{name}": {bluetooth.ADAPTER: {"Powered": on}} for name, on in self.radios.items()},
+                     **{path: {bluetooth.DEVICE: facts} for path, facts in self.phones.items()}}
+        return {f"{path}/a2dpsnk/source": {bluetooth.PCM: {"Device": path, "Transport": "A2DP-sink", "Mode": "source"}} for path in self.playing}
 
 
 @pytest.fixture()
 def bus(monkeypatch):
     bus = Bus()
-    monkeypatch.setattr(bluetooth, "_bus", bus)
+    monkeypatch.setattr(bluetooth, "ask", bus)
+    monkeypatch.setattr(bluetooth, "objects", bus.objects)
     monkeypatch.setattr(bluetooth.shutil, "which", lambda name: name)
     monkeypatch.setattr(bluetooth, "_built_in", lambda path: path.endswith("hci0"))
     return bus
@@ -238,6 +236,14 @@ def test_a_phone_becomes_an_input_and_is_trusted(bus):
     assert radio.forget("AA:BB:CC:DD:EE:FF") and "RemoveDevice" in bus.said[-1] and not radio.forget("11:22:33:44:55:66")
 
 
+def test_a_controller_is_no_phone(bus):
+    radio = bluetooth.Bluetooth()
+    bus.phone("hci0", "AA:BB:CC:DD:EE:FF", "Xbox Wireless Controller", Icon="input-gaming")
+    bus.phone("hci0", "AA:BB:CC:DD:EE:00", "Pixel", Icon="phone")
+    radio.look()
+    assert radio.paired == [("AA:BB:CC:DD:EE:00", "Pixel", True)] and not radio.forget("AA:BB:CC:DD:EE:FF")
+
+
 def test_a_dongle_is_better_than_the_radio_beside_the_wifi(bus):
     radio = bluetooth.Bluetooth()
     bus.phone("hci0", "AA:BB:CC:DD:EE:FF", "Pixel")
@@ -255,7 +261,7 @@ def test_a_dongle_is_better_than_the_radio_beside_the_wifi(bus):
 
 def test_without_bluetooth_nothing_is_asked(monkeypatch):
     monkeypatch.setattr(bluetooth.shutil, "which", lambda _name: None)
-    monkeypatch.setattr(bluetooth, "_bus", lambda *_: pytest.fail("there is nobody to ask"))
+    monkeypatch.setattr(bluetooth, "objects", lambda *_: pytest.fail("there is nobody to ask"))
     bluetooth.Bluetooth().look()
 
 
@@ -277,11 +283,19 @@ def test_new_phones_get_their_questions_answered(bus, tmp_path, monkeypatch):
 
 
 def test_nonsense_from_the_bus_is_no_answer(monkeypatch):
-    for answer in (SimpleNamespace(returncode=1, stdout="", stderr="no"), SimpleNamespace(returncode=0, stdout="{", stderr=""), SimpleNamespace(returncode=0, stdout="{}", stderr="")):
-        monkeypatch.setattr(bluetooth.subprocess, "run", lambda *_, answer=answer, **__: answer)
-        assert bluetooth._objects("org.bluez", "/") == {}
-    monkeypatch.setattr(bluetooth.subprocess, "run", lambda *_, **__: SimpleNamespace(returncode=0, stdout=json.dumps({"type": "", "data": [{"/a": {"b": {"c": {"type": "s", "data": "d"}}}}]}), stderr=""))
-    assert bluetooth._objects("org.bluez", "/") == {"/a": {"b": {"c": "d"}}}
+    for answer in (SimpleNamespace(returncode=1, stdout="", stderr="no"), SimpleNamespace(returncode=0, stdout="a{oa", stderr=""), SimpleNamespace(returncode=0, stdout="a{sv} 2 \"a\"", stderr="")):
+        monkeypatch.setattr(system_bus.subprocess, "run", lambda *_, answer=answer, **__: answer)
+        assert system_bus.objects("org.bluez", "/") == {}
+
+
+def test_what_devices_tell_about_themselves_is_understood(monkeypatch):
+    """busctl cannot put this into JSON, and then there was no Bluetooth at all."""
+    said = ('a{oa{sa{sv}}} 1 "/org/bluez/hci0/dev_1" 1 "org.bluez.Device1" 5 "Name" s "Caf\\xc3\\xa9 \\"pad\\"" "RSSI" n -61 '
+            '"ManufacturerData" a{qv} 2 76 ay 2 16 5 6 ay 0 "ServiceData" a{sv} 0 "Connected" b false\n')
+    monkeypatch.setattr(system_bus.subprocess, "run", lambda *_, **__: SimpleNamespace(returncode=0, stdout=said, stderr=""))
+    assert system_bus.objects("org.bluez", "/") == {"/org/bluez/hci0/dev_1": {"org.bluez.Device1": {
+        "Name": 'Caf\u00e9 "pad"', "RSSI": -61, "ManufacturerData": {76: [16, 5], 6: []}, "ServiceData": {}, "Connected": False}}}
+    assert system_bus.read("") == [] and system_bus.read('s(sb)d "a" "b" true 1.5\n') == ["a", ("b", True), 1.5]
 
 
 # -- computers -------------------------------------------------------------------------------------------
