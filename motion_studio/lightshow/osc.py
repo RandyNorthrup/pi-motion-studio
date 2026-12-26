@@ -203,6 +203,7 @@ PER_SECOND, BURST = 400, 800    # messages of one device
 # A layout that says hello every two seconds knows whether the studio is there. With 1 it is new and wants to know everything.
 HELLO, ALIVE, ASK = "/hello", "/studio/alive", "/studio/ask"
 BEAT = 1.0                      # seconds between two signs of life
+PLACES = 2.0                    # seconds between two looks for the addresses of this computer
 
 
 class _Client:
@@ -244,6 +245,8 @@ class Osc:
         self._socket, self._usual_port, self._tried, self._problem = None, port, -60.0, ""
         self._stamp, self._due, self._names_due = 0, 0.0, 0.0
         self._values, self._names, self._told, self._answered = {}, {}, {}, {}
+        self._said = {}                 # {address: (its value, the messages that tell it)}
+        self._places = -PLACES, [], ""  # see _where, and when that was
 
     # -- on and off ------------------------------------------------------------------------
     def tick(self, now):
@@ -422,7 +425,7 @@ class Osc:
             for path in sorted(client.pending, key=lambda path: (path not in fresh, path)):     # what has changed now comes first
                 if room > 0 and now - client.touched.get(path, -1e9) >= QUIET:
                     client.pending.discard(path)
-                    parts += (told := list(self._parts(path)))
+                    parts += (told := self._messages(path))
                     room -= sum(map(len, told))
             if now - client.alive >= BEAT:
                 client.alive = now
@@ -432,6 +435,15 @@ class Osc:
                     client.tell(packet)
                 else:
                     self._send(packet, client.address, client.ports)
+
+    def _messages(self, path):
+        """The same as a list, and made only once for a value: everything is sent again and again, because messages get lost."""
+        value = self._told.get(path, self._names.get(path, self._values.get(path)))
+        before, parts = self._said.get(path, (None, None))
+        if parts is None or type(value) is not type(before) or value != before:
+            parts = list(self._parts(path))
+            self._said[path] = value, parts
+        return parts
 
     def _parts(self, path):
         """The messages that tell about one address."""
@@ -448,12 +460,19 @@ class Osc:
         if parameter.kind != "bool":
             yield message(f"{path}/text", spoken(parameter, value))
 
+    def _where(self):
+        """The addresses of this computer, and the one over Bluetooth if there is one. Every page asks several times a second, and they hardly ever change."""
+        if self._socket is None:
+            return [], ""
+        if time.monotonic() - self._places[0] >= PLACES:
+            addresses, bluetooth = [network.address for network in networks()], str(load_wifi_info()["bluetooth"]).removeprefix("http://")
+            self._places = time.monotonic(), [address for address in addresses if address != bluetooth], bluetooth if bluetooth in addresses else ""
+        return self._places[1:]
+
     def status(self):
         """For the controls."""
-        addresses = [network.address for network in networks()] if self._socket is not None else []
-        bluetooth = str(load_wifi_info()["bluetooth"]).removeprefix("http://")
+        addresses, bluetooth = self._where()
         return {
-            "mode": self.mode, "port": self.port, "addresses": [address for address in addresses if address != bluetooth],
-            "bluetooth": bluetooth if bluetooth in addresses else "",
+            "mode": self.mode, "port": self.port, "addresses": addresses, "bluetooth": bluetooth,
             "devices": sorted(self.clients), "wired": sorted(self.wired), "asking": sorted(set(self.asking) - set(self.paired)), "paired": sorted(self.paired), "problem": self._problem,
         }
