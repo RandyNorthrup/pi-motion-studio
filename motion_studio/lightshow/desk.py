@@ -585,7 +585,7 @@ class Desk:
             self.open, self.pick = "", None
         if self.effects.tried and self.open not in ("effects", "help"):
             self.effects.forget()
-        before = self.open      # the key that opens a menu is not a part of the text
+        self.studio.menu = before = self.open       # the key that opens a menu is not a part of the text
         for name in pressed:
             self._press(name)
         self._swipe(drags)
@@ -628,7 +628,7 @@ class Desk:
         if name in ("pad new", "pad gone"):
             menu = "Options" if self.inputs.playstation else "Menu"
             new = name == "pad new"
-            self.studio.set_toast(f"Controller connected. {menu} opens the bar, {self.inputs.home} shows help." if new else "Controller disconnected", "good" if new else "bad", 5.0)
+            self.studio.set_toast(f"Controller connected. {menu} opens the bar, {self.inputs.home} shows help." if new else "Controller disconnected", "good" if new else "bad", 5.0, quiet=True)
             return
         what = {"map": MAP, "keys": keypad.WORDS, "effects": EFFECTS}.get(self.open, MENU).get(name) if self.open else None
         if self.open in ("", "bar"):

@@ -126,6 +126,7 @@ class Studio:
         self.first_password = ""  # on display until somebody has signed in with it
         self.fps, self.temperature, self.power_ok, self.problem = 0.0, "n/a", True, ""
         self.toast, self.notes = ("", SOFT, 0.0), 0
+        self.menu = ""          # which one is open at the projection, see desk.py
 
     # -- changes ------------------------------------------------------------------
     def apply(self, changes):
@@ -219,8 +220,10 @@ class Studio:
         if entries:
             config.update(**entries)
 
-    def set_toast(self, text, kind="info", seconds=2.4):
-        """A short note on the projection, and on the phones as well."""
+    def set_toast(self, text, kind="info", seconds=2.4, *, quiet=False):
+        """A short note on the projection, and on the phones as well. A ``quiet`` one never covers a running show: the projection has it only while a menu is open."""
+        if quiet and not self.menu and not self.show_qr_overlay:
+            seconds = 0
         with self.lock:
             self.toast = (text, TOAST_COLORS[kind], time.monotonic() + seconds)
             self.notes += bool(text)
