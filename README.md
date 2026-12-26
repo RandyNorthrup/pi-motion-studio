@@ -88,7 +88,7 @@ Up to six effects for each layer, and six for everything together. The picture g
 - **A crossfader.** Put layers on side A or B, and lead from one side to the other by hand, or let it go there by itself.
 - **From wherever you are.** The page **Effects** on your phone, the column at the projection (<kbd>F4</kbd>, or **Effects** in the bar), and the layout for TouchOSC do the same.
 
-Without effects nothing is slower than before. With some, watch the load on the page: on a Raspberry Pi 3 Model B+, effects that look at many places of the picture, such as **Blur** and **Glow**, cost the most.
+An effect that is off costs nothing. With some on, watch the load on the page. **Blur** and **Glow** read the picture at nine places for every point, more than any other effect. `python3 scripts/bench_effects.py` measures what each one costs on your device.
 
 ## TouchOSC
 
