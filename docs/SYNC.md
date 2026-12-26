@@ -51,6 +51,16 @@ OSC has no passwords, so it is off at first.
 
 **Everybody** leaves out step 4. Use it only in a network that nobody else is in.
 
+### Over Bluetooth, without any Wi-Fi
+
+This needs [Pi Home](https://github.com/RandyNorthrup/pi-home) 1.2 or later. It works with the Bluetooth that is built into the Raspberry Pi, and with a tablet or phone that can use the internet of another device over Bluetooth.
+
+1. In the controls, open **System**, **Phones, with Bluetooth**, and tap **Connect a phone**. At the projection, it is on the page of the sound.
+2. On the tablet or phone, open the Bluetooth settings and choose **Motion Studio** within two minutes. On Android, also switch on **Internet access** for it.
+3. In TouchOSC, use the **Host** `192.168.5.1`. The ports stay the same: 8000 and 9000.
+
+The controls are at `http://192.168.5.1` for that device. Tablets and phones keep their own way into the internet. If a device pairs but does not reach the address, it does not support this kind of connection. Use the hotspot then.
+
 TouchOSC on a computer asks whether to save the layout when it is closed, because the names of the studio are in it by then. Choose **Don't Save**.
 
 ### The layouts

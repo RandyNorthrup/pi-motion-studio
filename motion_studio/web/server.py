@@ -194,7 +194,8 @@ class Handler(BaseHTTPRequestHandler):
     def get_wifi(self, _query):
         wifi = load_wifi_info()
         self.json({"ssid": wifi["ssid"], "password": wifi.get("password", ""), "address": portal_address(wifi),
-                   "hotspot": bool(wifi.get("ap_enabled")), "wifi": wifi.get("wifi", ""), "other": other_way(wifi)})
+                   "hotspot": bool(wifi.get("ap_enabled")), "wifi": wifi.get("wifi", ""), "other": other_way(wifi),
+                   "bluetooth": wifi.get("bluetooth", "")})
 
     def _code(self, text):
         picture = make_qr_png(text, 280)

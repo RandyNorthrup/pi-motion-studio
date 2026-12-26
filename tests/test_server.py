@@ -204,7 +204,7 @@ def test_all_settings_go_back_to_their_defaults(artist, studio):
 
 
 def test_the_ways_to_connect(artist):
-    assert artist.get("/api/wifi").json == {"ssid": "TestNet", "password": "example-password", "address": "http://192.168.4.1", "hotspot": True, "wifi": "", "other": None}
+    assert artist.get("/api/wifi").json == {"ssid": "TestNet", "password": "example-password", "address": "http://192.168.4.1", "hotspot": True, "wifi": "", "other": None, "bluetooth": ""}
     for code in ("wifi", "address"):
         assert artist.get(f"/api/qr/{code}.png").content.startswith(b"\x89PNG")
 

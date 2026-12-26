@@ -9,6 +9,7 @@ import pytest
 
 from motion_studio.lightshow import osc
 from motion_studio.lightshow.osc import Osc, bundles, message, pattern, unpack
+from motion_studio.lightshow.sync.network import Network
 from standin import Parameter, table
 
 
@@ -205,6 +206,17 @@ def test_strangers_have_to_be_let_in():
     stage.wait()
     assert stage.values["/show/blackout"] is True
     assert stage.server.status()["asking"] == [] and stage.server.status()["devices"] == ["10.0.0.5"]
+
+
+def test_the_address_over_bluetooth_is_told_apart(monkeypatch):
+    """A tablet that is not paired would try it in vain."""
+    stage = Stage(mode="open")
+    monkeypatch.setattr(osc, "networks", lambda: [Network(1, "192.168.4.1", ""), Network(1, "192.168.5.1", "")])
+    monkeypatch.setattr(osc, "load_wifi_info", lambda: {"bluetooth": "http://192.168.5.1"})
+    status = stage.server.status()
+    assert status["addresses"] == ["192.168.4.1"] and status["bluetooth"] == "192.168.5.1"
+    monkeypatch.setattr(osc, "networks", lambda: [Network(1, "192.168.4.1", "")])
+    assert stage.server.status()["bluetooth"] == "", "the network over Bluetooth is not up"
 
 
 def test_a_layout_learns_that_somebody_has_to_let_it_in():

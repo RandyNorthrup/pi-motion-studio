@@ -18,6 +18,7 @@ import socket
 import struct
 import time
 
+from ..auth import load_wifi_info
 from .sync.network import messages, networks
 
 log = logging.getLogger(__name__)
@@ -435,7 +436,10 @@ class Osc:
 
     def status(self):
         """For the controls."""
+        addresses = [network.address for network in networks()] if self._socket is not None else []
+        bluetooth = str(load_wifi_info()["bluetooth"]).removeprefix("http://")
         return {
-            "mode": self.mode, "port": self.port, "addresses": [network.address for network in networks()] if self._socket is not None else [],
+            "mode": self.mode, "port": self.port, "addresses": [address for address in addresses if address != bluetooth],
+            "bluetooth": bluetooth if bluetooth in addresses else "",
             "devices": sorted(self.clients), "asking": sorted(set(self.asking) - set(self.paired)), "paired": sorted(self.paired), "problem": self._problem,
         }

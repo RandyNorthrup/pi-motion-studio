@@ -70,10 +70,12 @@ def test_pi_home_tells_where_the_network_is(tmp_path, monkeypatch):
     assert auth_module.load_wifi_info()["ssid"] == "Old"
     monkeypatch.setenv("PI_HOME_NETWORK", str(told))
     assert not auth_module.load_wifi_info()["ap_enabled"], "Pi Home knows nothing yet"
-    facts = {"ssid": "Pi Home", "password": "EXAMPLE234", "portal_url": "http://192.168.4.1", "ap_enabled": False, "addresses": ["http://192.168.1.20", "http://10.0.0.2"], "wifi": "Home"}
+    assert auth_module.load_wifi_info()["bluetooth"] == "", "older versions of Pi Home do not tell about it"
+    facts = {"ssid": "Pi Home", "password": "EXAMPLE234", "portal_url": "http://192.168.4.1", "ap_enabled": False, "addresses": ["http://192.168.1.20", "http://10.0.0.2"], "wifi": "Home", "bluetooth": "http://192.168.5.1"}
     told.write_text(json.dumps(facts), encoding="utf-8")
     wifi = auth_module.load_wifi_info()
     assert (wifi["ssid"], wifi["ap_enabled"], wifi["eth_url"], wifi["wifi"]) == ("Pi Home", False, "http://192.168.1.20", "Home")
+    assert wifi["bluetooth"] == "http://192.168.5.1"
     told.write_text(json.dumps({**facts, "ap_enabled": True, "addresses": []}), encoding="utf-8")
     wifi = auth_module.load_wifi_info()
     assert wifi["ap_enabled"] and wifi["eth_url"].endswith(".local")

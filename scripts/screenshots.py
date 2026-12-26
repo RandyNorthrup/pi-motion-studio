@@ -447,7 +447,7 @@ def panels_on_a_phone(page):
     page.page.wait_for_timeout(700)
     page.snap("page-sequence", page.panel("Sequence"), 10)
     page.tab("system")
-    for name, title in (("audio", "Audio input"), ("bluetooth", "Music from a phone"), ("beat-from", "Beat from"), ("osc", "TouchOSC and other OSC"), ("strobe", "Strobe filter"),
+    for name, title in (("audio", "Audio input"), ("bluetooth", "Phones, with Bluetooth"), ("beat-from", "Beat from"), ("osc", "TouchOSC and other OSC"), ("strobe", "Strobe filter"),
                         ("hand", "Playing by hand"), ("connect", "Connect another device"), ("defaults", "Defaults"), ("pi", "Raspberry Pi")):
         page.snap(f"page-{name}", page.panel(title), 10)
     page.map(zone("z5"))

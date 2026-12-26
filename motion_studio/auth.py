@@ -86,6 +86,7 @@ def load_wifi_info() -> dict:
         "ap_enabled": False,
         "wifi": "",         # the name of the Wi-Fi that the Raspberry Pi has joined, if anybody knows it
         "addresses": [],    # of the controls in the networks of others
+        "bluetooth": "",    # the address of the controls for paired phones and tablets, if they can come in that way
     }
     managed = _from_pi_home()
     if managed is not None:

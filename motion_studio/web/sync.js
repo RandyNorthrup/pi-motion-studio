@@ -54,7 +54,7 @@ function listOf(id, options, chosen, act) {
   });
 }
 
-function showOsc({ mode, port, addresses, devices, asking, paired, problem }) {
+function showOsc({ mode, port, addresses, bluetooth, devices, asking, paired, problem }) {
   text("osc-help", problem || OSC_HELP[mode]);
   const lines = [
     ...asking.map((id) => ({ id, label: `${id} wants to take part`, action: "Let in", on: true })),
@@ -70,7 +70,8 @@ function showOsc({ mode, port, addresses, devices, asking, paired, problem }) {
       return line;
     }));
   }
-  rows("osc-facts", mode === "off" ? [] : [["Host", addresses.join(" or ") || "No network"], ["Send port", String(port)], ["Receive port", "9000"]]);
+  const hosts = [["Host", addresses.join(" or ") || "No network"], ...(bluetooth ? [["Host over Bluetooth", bluetooth]] : [])];
+  rows("osc-facts", mode === "off" ? [] : [...hosts, ["Send port", String(port)], ["Receive port", "9000"]]);
 }
 
 /* The lights count on by themselves between two looks at the state. */

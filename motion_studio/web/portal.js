@@ -130,6 +130,8 @@ async function ways() {
     : wifi.other ? `Already in ${wifi.other[0]}? Open ${wifi.other[1]}` : "";
   $("other-way").hidden = !other;
   text("other-way", other);
+  $("bluetooth-way").hidden = !wifi.bluetooth;
+  text("bluetooth-way", wifi.bluetooth && `Without any Wi-Fi: a paired phone or tablet also reaches these controls, and TouchOSC the studio, at ${wifi.bluetooth.replace("http://", "")}`);
   const now = encodeURIComponent(`${wifi.hotspot} ${wifi.address}`); // another picture for another way
   if (wifi.hotspot) $("code-wifi").src = `/api/qr/wifi.png?${now}`;
   $("code-address").src = `/api/qr/address.png?${now}`;
@@ -268,7 +270,7 @@ function showAudio({ now, wanted = "", inputs = [], bluetooth, visible, phones =
 
   text("bluetooth-help", !bluetooth ? "No Bluetooth found on this Raspberry Pi."
     : visible ? `Open the Bluetooth settings of the phone and choose Motion Studio. ${visible} seconds left.`
-      : "The studio works like a Bluetooth speaker.");
+      : "The studio works like a Bluetooth speaker: play music on the phone, and it moves the picture.");
   text("bluetooth", visible ? "Stop" : "Connect a phone");
   $("bluetooth").hidden = !bluetooth;
   $("bluetooth").classList.toggle("main", !visible);
