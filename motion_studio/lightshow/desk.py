@@ -24,6 +24,8 @@ from .helpsheet import Button, HelpSheet, buttons_of
 from .inputs import Inputs
 from .mapdesk import KEYS as MAP, PATIENCE as MAP_PATIENCE, MapDesk
 from .shapepicker import ShapePicker
+from .showdesk import ReadyDesk
+from .shows import CATALOG
 from .sounddesk import SoundDesk
 from .sync.clock import KINDS
 from .sync.hub import STEP
@@ -36,7 +38,7 @@ DIRECT = {
     "pad menu": "bar", "pad view": "blackout", "pad up": "bar", "pad down": "bar", "pad left": "bar", "pad right": "bar",
     "space": "next", "n": "next", "right": "next", "backspace": "back", "left": "back", "up": "wilder", "down": "calmer",
     "b": "splash", "f": "like", "delete": "hide", "o": "order", "l": "list", "return": "bar", "tab": "bar", "h": "help", "f1": "help", "i": "card", "m": "map",
-    "pad home": "help", ".": "blackout", "0": "blackout", "f3": "sound", "f4": "effects", "#": "number", **{digit: f"number {digit}" for digit in "123456789"}, "t": "tap", "[": "later", "]": "earlier",
+    "pad home": "help", ".": "blackout", "0": "blackout", "f3": "sound", "f4": "effects", "f5": "ready", "#": "number", **{digit: f"number {digit}" for digit in "123456789"}, "t": "tap", "[": "later", "]": "earlier",
     "mouse": "touch", "mouse middle": "next", "mouse right": "bar", "mouse back": "back", "mouse forward": "next",
 }
 MENU = {
@@ -52,7 +54,7 @@ ORDERS_ABOUT = {
     "shuffle": "What comes after this visual. Shuffle: any, and each comes once before any comes again.",
 }
 POOLS = {"all": "All", "best": "Best", "liked": "Favorites"}
-MENUS = {"bar", "list", "help", "card", "map", "sound", "number", "effects"}
+MENUS = {"bar", "ready", "list", "help", "card", "map", "sound", "number", "effects"}
 EDITORS = {"map", "shapes", "effects"}      # these are for setting up: they stay open for longer, and never while the show is live
 LONG, LONG_FOR = ("pad menu", "return", "mouse right"), 1.0  # what opens the bar while the show is live, and after how many seconds
 TIMES = 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600
@@ -63,7 +65,8 @@ SURE = 3.0              # seconds in which something has to be pressed again
 POINTER = 2.5           # seconds until the pointer of the mouse disappears
 COLUMNS, ROWS = 4, 3
 CARD, STEP_X, STEP_Y, TOP = (272, 153), 296, 194, 194
-BAR_Y, PLACE = 652, 97        # and the most room for one of its buttons
+BAR_Y, PLACE = 652, 97        # and the most room for one of its buttons,
+LEAST = 64                    # and the least
 EMPTY = {"all": "Nothing found", "best": "Nothing found", "liked": "No favorites yet. Y or F2 makes one."}
 
 
@@ -110,6 +113,8 @@ class Desk:
             Button("Sound", self._input, lambda: self.do("sound"), self._listen,
                    "What the show listens to. Press for all inputs, phones and outputs. Up and down: another input.", lambda: studio.choose_input("") or "Automatic"),
             Button("Library", lambda: "Browse", lambda: self.do("list"), None, "All visuals as pictures. Search by name or number, and choose one."),
+            Button("Shows", lambda: CATALOG[on].title if (on := studio.shows.on()) else "Choose", lambda: self.do("ready"), None,
+                   "Complete light shows for parties, weddings and concerts. Choose one, type a name, and make it yours."),
             Button("Mapping", lambda: "Locked" if studio.live else "Edit", lambda: self.do("map"), None,
                    lambda: "It can only be edited while Live is off." if studio.live else "Shapes, letters and surfaces in your room, what each of them shows, and how they move."),
             Button("Effects", lambda: "Locked" if studio.live else f"{count} on" if (count := self._effects_on()) else "None", lambda: self.do("effects"), None,
@@ -125,9 +130,9 @@ class Desk:
                                           "The beat of the music. Press it in time to set the tempo. Up and down: where the beat comes from.", "sync_source"))
         if studio.home:
             self.buttons.append(Button("Pi Home", lambda: "Leave", self._go_home, None, "Ends the show and goes back to the home screen."))
-        self.place = min(PLACE, (W - 10) / len(self.buttons))
         self.map, self.keys, self.sound, self.shapes, self.sheet = MapDesk(self), keypad.Keypad(gfx), SoundDesk(self), ShapePicker(self), HelpSheet(self)
         self.effects = EffectDesk(self)
+        self.ready = ReadyDesk(self)
 
     # -- what can be done -----------------------------------------------------------
     def _liked(self):
@@ -230,9 +235,9 @@ class Desk:
             if not studio.live:
                 self._show(what)
                 self.effects.begin()
-        elif what == "sound":
+        elif what in ("sound", "ready"):
             self._show(what)
-            self.sound.begin()
+            (self.sound if what == "sound" else self.ready).begin()
         elif what.startswith("number"):
             self.ask_number(what[7:])
         elif what == "help":
@@ -308,7 +313,7 @@ class Desk:
             self.open = self.keys.back
         elif self.open == "shapes":
             self.open = "map"
-        elif self.open == "effects" and self.effects.back():
+        elif self.open == "effects" and self.effects.back() or self.open == "ready" and self.ready.back():
             return
         elif self.open == "help":
             self.open, self.pick = self._behind
@@ -437,7 +442,7 @@ class Desk:
             self.to_default(button)
         elif what in ("page back", "page on", "search", "forward"):     # the shoulders and the triggers
             self.do("next" if what in ("page on", "forward") else "back")
-        elif what.split()[0] in ("number", "sound", "next"):
+        elif what.split()[0] in ("number", "sound", "next", "ready"):
             self.do(what)
         elif what in ("like", "hide"):
             self.do(what)
@@ -446,18 +451,27 @@ class Desk:
     def _under(self, x, y):
         """The number of the button or picture at a place, or None."""
         if self.open == "bar":
-            at = round((x - self._bar_x(0)) / self.place)
-            return at if abs(y - BAR_Y) < 46 and 0 <= at < len(self.buttons) else None
-        if self.open in ("map", "keys", "sound", "shapes", "effects"):
-            return {"map": self.map, "keys": self.keys, "sound": self.sound, "shapes": self.shapes, "effects": self.effects}[self.open].under(x, y)
+            return next((number for number, (middle, wide) in enumerate(self._bar_places()) if abs(x - middle) < wide / 2), None) if abs(y - BAR_Y) < 46 else None
+        if self.open in ("map", "keys", "sound", "shapes", "effects", "ready"):
+            return {"map": self.map, "keys": self.keys, "sound": self.sound, "shapes": self.shapes, "effects": self.effects, "ready": self.ready}[self.open].under(x, y)
         if self.open == "list":
             column, row = round((x - self._card_at(0)[0]) / STEP_X), round((y - TOP) / STEP_Y)
             at = row * COLUMNS + column
             return at if 0 <= column < COLUMNS and 0 <= row < ROWS and at < len(self.entries) else None
         return None
 
-    def _bar_x(self, number):
-        return W / 2 + (number - (len(self.buttons) - 1) / 2) * self.place
+    def _bar_places(self):
+        """(middle, width) of every button. When it gets narrow, those with short words leave more room to those with long ones."""
+        count = len(self.buttons)
+        if count * PLACE <= W - 10:
+            return [(W / 2 + (number - (count - 1) / 2) * PLACE, PLACE) for number in range(count)]
+        captions = [button.caption() if callable(button.caption) else button.caption for button in self.buttons]
+        wides = [max(LEAST, 9 + 0.86 * self.gfx.width(caption, 18)) for caption in captions]
+        more, left, places = (W - 6 - sum(wides)) / count, 3, []
+        for wide in wides:
+            places.append((left + (wide + more) / 2, wide + more))
+            left += wide + more
+        return places
 
     @staticmethod
     def _card_at(spot):
@@ -466,8 +480,8 @@ class Desk:
     def _touch(self):
         """A click with the left button."""
         x, y = self.inputs.pointer
-        if self.open in ("map", "shapes", "effects"):
-            {"map": self.map, "shapes": self.shapes, "effects": self.effects}[self.open].touch(x, y)
+        if self.open in ("map", "shapes", "effects", "ready"):
+            {"map": self.map, "shapes": self.shapes, "effects": self.effects, "ready": self.ready}[self.open].touch(x, y)
             return
         under = self._under(x, y)
         if self.open in ("keys", "sound"):
@@ -490,8 +504,8 @@ class Desk:
             self.map.focus = number
         elif self.open == "keys":
             self.keys.row, self.keys.at = number
-        elif self.open in ("sound", "effects"):
-            (self.sound if self.open == "sound" else self.effects).focus(number)
+        elif self.open in ("sound", "effects", "ready"):
+            {"sound": self.sound, "effects": self.effects, "ready": self.ready}[self.open].focus(number)
         elif self.open == "shapes":
             if not isinstance(number, str):
                 self.shapes.spot = number
@@ -518,6 +532,8 @@ class Desk:
             self.map.press("up" if wheel > 0 else "down")
         elif self.open == "effects":
             self.effects.roll(wheel)
+        elif self.open == "ready":
+            self.ready.press("up" if wheel > 0 else "down")
         elif self.open in ("sound", "shapes"):
             (self.sound if self.open == "sound" else self.shapes).press("up" if wheel > 0 else "down")
         elif not self.open:
@@ -534,7 +550,7 @@ class Desk:
             self.idle = 0.0
         under = self._behind[0] if self.open == "help" else self.open
         mapping = under in EDITORS or bool(self.pick) or under == "keys" and self.keys.back in EDITORS
-        if self.open and self.idle > (MAP_PATIENCE if mapping else LONG_PATIENCE if self.open in ("sound", "help") else PATIENCE) or self.studio.live and mapping:
+        if self.open and self.idle > (MAP_PATIENCE if mapping else LONG_PATIENCE if self.open in ("sound", "help", "ready") or under == "keys" and self.keys.back == "ready" else PATIENCE) or self.studio.live and mapping:
             self.open, self.pick = "", None
         if self.effects.tried and self.open not in ("effects", "help"):
             self.effects.forget()
@@ -603,7 +619,7 @@ class Desk:
             self.close_menu()
         else:
             {"bar": self._in_bar, "map": self.map.press, "list": self._in_list, "keys": self.keys.press, "sound": self.sound.press, "shapes": self.shapes.press,
-             "effects": self.effects.press}[self.open](what)
+             "effects": self.effects.press, "ready": self.ready.press}[self.open](what)
 
     def _steer(self, dt, drags):
         """Sticks, keys and the mouse move the picture, a zone of the mapping, or a knob."""
@@ -628,7 +644,7 @@ class Desk:
         self.shown = min(1.0, self.shown + dt * 6) if self.open else 0.0
         if self.lights.library is not None and self.open:
             {"bar": self._draw_bar, "list": self._draw_list, "help": self._draw_help, "map": self.map.draw, "keys": self._draw_keys,
-             "sound": self.sound.draw, "shapes": self.shapes.draw, "effects": self.effects.draw}[self.open](self.shown)
+             "sound": self.sound.draw, "shapes": self.shapes.draw, "effects": self.effects.draw, "ready": self.ready.draw}[self.open](self.shown)
         pointing = self.studio.pointing
         if pointing and not self.open and not self.studio.live and self.studio.plans.on:
             left = pointing[2] - monotonic()
@@ -655,28 +671,30 @@ class Desk:
         return f"{self.inputs.home}: help     Press right stick: default" if self.inputs.pads else "F1: help     Home: default"
 
     def _paint_bar(self, alpha, name, about, hint, live, blackout, focus, now, buttons):
-        gfx, y = self.gfx, BAR_Y + (1 - alpha) * 24
+        gfx, y, places = self.gfx, BAR_Y + (1 - alpha) * 24, self._bar_places()
         gfx.rect(0, y - 110, W, H, PANEL, 0.95 * alpha)
         gfx.text(name, 22, y - 86, 24, SOFT, align=0.0, alpha=alpha, fit=W - 520)
         gfx.text(hint, W - (104 if live else 22), y - 86, 20, SOFT, align=1.0, alpha=alpha, fit=420)
-        gfx.text(gfx.told(about, buttons[focus][1], 25, self.place - 12), 22, y - 53, 25, WHITE, align=0.0, alpha=alpha, fit=W - 44)
+        gfx.text(gfx.told(about, buttons[focus][1], 25, places[focus][1] - 12), 22, y - 53, 25, WHITE, align=0.0, alpha=alpha, fit=W - 44)
         if live:
             gfx.plate(W - 52, y - 86, 64, 28, RED, alpha, 4)
             gfx.text("LIVE", W - 52, y - 86, 20, WHITE, alpha=alpha)
         for number, (caption, value, ticks) in enumerate(buttons):
-            x, chosen = self._bar_x(number), number == focus
+            (x, wide), chosen = places[number], number == focus
             on = caption == "Blackout" and blackout or caption == "Live" and live
-            gfx.plate(x, y + 8, self.place - 4, 76, AMBER if chosen else RED if on else KEY, alpha, 6)
-            gfx.text(caption, x, y - 10, 18, BLACK if chosen else WHITE if on else SOFT, alpha=alpha, fit=self.place - 7)
-            gfx.text(value, x, y + 18, 25, BLACK if chosen else WHITE, alpha=alpha, fit=self.place - 12)
+            gfx.plate(x, y + 8, wide - 4, 76, AMBER if chosen else RED if on else KEY, alpha, 6)
+            gfx.text(caption, x, y - 10, 18, BLACK if chosen else WHITE if on else SOFT, alpha=alpha, fit=wide - 7)
+            gfx.text(value, x, y + 18, 25, BLACK if chosen else WHITE, alpha=alpha, fit=wide - 12)
             if ticks and now is not None:   # four little lights, one for each beat of the bar
                 for beat in range(4):
                     lit = now == beat
-                    gfx.rect(x + (beat - 1.5) * (self.place - 16) / 4 - 6, y + 36, 12, 4, (BLACK if chosen else AMBER) if lit else SOFT, alpha * (1.0 if lit else 0.35))
+                    gfx.rect(x + (beat - 1.5) * (wide - 16) / 4 - 6, y + 36, 12, 4, (BLACK if chosen else AMBER) if lit else SOFT, alpha * (1.0 if lit else 0.35))
 
     def _draw_keys(self, alpha):
         if self.keys.back == "list":
             self._draw_list(1.0)
+        elif self.keys.back == "ready":
+            self.ready.draw(1.0)
         self.keys.draw(alpha, self.inputs.playstation, bool(self.inputs.pads))
         if self.keys.preview:
             self._draw_peek(alpha)

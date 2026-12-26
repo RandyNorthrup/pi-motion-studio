@@ -31,6 +31,7 @@ SCREENS = {
     "effects": ("Effects", {
         "cross": "Choose. Left, right: change", "left": "The same", "a": "Open, or change", "b": "Back", "x": "On or off", "y": "Undo", "l1": "Layer before", "r1": "Next layer", "l2": "Work earlier",
         "r2": "Work later", "right": "Turn the knob", "r3": "Back to its default", "menu": "Close", "view": "Blackout"}),
+    "ready": ("In the ready shows", {"cross": "Choose. Left, right: change", "left": "The same", "a": "Open, or start", "b": "Back", "menu": "Back", "l1": "Page before", "r1": "Next page", "view": "Blackout"}),
     "shapes": ("On the wall of shapes", {"cross": "Choose", "left": "The same", "a": "Take it", "b": "Back", "l1": "Page before", "r1": "Next page", "view": "Blackout"}),
     "map 0": ("Mapping: zones", {**_MAP, "left": "Move zone or corner", "x": "Next corner"}),
     "map 1": ("Mapping: movement", {**_MAP, "left": "Move the point", "right": "Turn, stretch the path", "x": "Next point"}),
@@ -43,7 +44,7 @@ KEYBOARD = (    # what, keyboard, mouse
     ("Bar with everything", "Enter", "Right click, or lower edge"), ("Bar while live", "Hold Enter", "Hold the right button"), ("Blackout", "Period or 0", "In the bar"),
     ("Favorite", "F", "In the bar"), ("Never show this one again", "Delete", "In the bar"), ("React more or less to the music", "Up, down", "In the bar"),
     ("Hold, loop or shuffle", "O", "In the bar"), ("Library", "L, then type", "In the bar"), ("Sound", "F3", "In the bar"), ("Effects", "F4", "In the bar"),
-    ("Mapping", "M", "In the bar"),
+    ("Mapping", "M", "In the bar"), ("Ready shows", "F5", "In the bar"),
     ("Splash of light", "B", "Click"), ("Push the picture", "W A S D", "Drag"), ("Turn and zoom, swirl", "Q E and + -, Z X", "Wheel"),
     ("Tap the tempo, move the beat", "T, and [ or ]", "In the bar"), ("Setting back to its default", "Home, in the bar", ""),
 )

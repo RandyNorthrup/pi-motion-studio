@@ -96,12 +96,12 @@ def test_the_mouse_draws_and_points(stage, player):
     player.point(600, 710)
     assert desk.open == "bar"
     captions = [button.caption for button in desk.buttons]
-    player.point(round(desk._bar_x(captions.index("Sequence"))), 640, click=1)
+    player.point(round(desk._bar_places()[captions.index("Sequence")][0]), 640, click=1)
     assert studio.show_order == "loop" and desk.open == "bar"
     player.send(pygame.MOUSEWHEEL, y=1)
     stage.run(0.05)
     assert studio.show_order == "shuffle"
-    player.point(round(desk._bar_x(captions.index("Library"))), 640, click=1)
+    player.point(round(desk._bar_places()[captions.index("Library")][0]), 640, click=1)
     assert desk.open == "list" and stage.run(5, until=lambda: desk.entries)
     player.point(*desk._card_at(1), click=1)
     assert not desk.open and stage.run(5, until=lambda: lights.picture.id == desk.entries[1]["id"])
@@ -475,16 +475,22 @@ def test_any_button_ends_the_patterns(stage, player):
     assert not looking.state and looking._screen is None
 
 
+def fits(desk):
+    """Whether the buttons of the bar lie side by side on the display."""
+    edges = [(middle - wide / 2, middle + wide / 2) for middle, wide in desk._bar_places()]
+    return 0 < edges[0][0] and edges[-1][1] < 1280 and all(abs(end - begin) < 0.01 for (_, end), (begin, _) in zip(edges, edges[1:], strict=False))
+
+
 def test_the_bar_leads_to_the_home_screen_if_there_is_one(stage, player):
     assert player.desk.buttons[-1].caption == "Help"
     stage.studio.home = True
     desk = Desk(stage.studio, stage.gfx, stage.show.lights)
     desk._show("bar")
-    assert desk.buttons[-1].caption == "Pi Home" and 0 < desk._bar_x(0) - desk.place / 2 and desk._bar_x(len(desk.buttons) - 1) + desk.place / 2 < 1280
+    assert desk.buttons[-1].caption == "Pi Home" and fits(desk)
     stage.gfx.ren.clear()
     desk.draw(1)
     last = len(desk.buttons) - 1
-    assert desk._under(desk._bar_x(last), 652) == last
+    assert desk._under(desk._bar_places()[last][0], 652) == last
     desk.focus = last
     desk._in_bar("ok")
     assert not stage.studio.running
@@ -502,7 +508,7 @@ def test_the_bar_and_the_keys_tap_and_move_the_beat(stage, player):
     try:
         button = desk.buttons[8]
         assert (button.caption(), button.value()) == ("Tempo", "Tap")
-        assert 0 < desk._bar_x(0) - desk.place / 2 and desk._bar_x(len(desk.buttons) - 1) + desk.place / 2 < 1280
+        assert fits(desk)
         for beat in range(4):
             studio.clock.tick(100 + beat / 2)
             studio.clock.tap(100 + beat / 2)
@@ -798,7 +804,7 @@ def test_a_controller_finds_the_shapes_for_a_party(stage, player):
     player.type("m")
     player.desk.map.add()
     player.press("RIGHTSHOULDER", "DPAD_DOWN", "A")
-    assert player.desk.open == "map" and player.desk.map.zone.figure == shapepicker.PARTY[11]["figure"]
+    assert player.desk.open == "map" and player.desk.map.zone.figure == shapepicker.PARTY[10]["figure"]
     assert {facts["figure"] for facts in shapepicker.SHAPES[3:] + shapepicker.PARTY} == set(shapepicker.forms.FIGURES), "every figure is on the wall"
 
 

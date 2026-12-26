@@ -9,15 +9,17 @@ from layout import faults, watched
 from motion_studio.lightshow.drive import Drive
 from motion_studio.lightshow.effectdesk import OTHER
 from motion_studio.lightshow.effects import GROUPS, KINDS, read_all
-from motion_studio.lightshow import shapepicker
+from motion_studio.lightshow import keypad, shapepicker
 from motion_studio.lightshow.helpsheet import SCREENS
 from motion_studio.lightshow.mapdesk import FOUND, LAYERS, MAPPING, MOVEMENT, ZONES
 from motion_studio.lightshow.mapping import Content, sent, with_form
+from motion_studio.lightshow.shows import CATALOG
 from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.sync.hub import Sync
 
 LONG = "Geiss + Flexi + Martin - Bipolar Disorder Remix (Astral Projection Dub) nz+ textured shifter 3"
 ZONE, LAYER, PLACE, PHONE = "The big window above the bar on the left", "A layer with quite a long name", "Warehouse on the river, upper floor", "The telephone of somebody with a long name"
+COUPLE = "Maximiliana Zoë & Bartholomäus Jørgensen"
 CARD = "Focusrite Scarlett 18i20 3rd Generation USB Audio"
 NAMES = LONG[:12], ZONE[:12], LAYER[:12], PLACE[:12], PHONE[:12], CARD[:12]
 CONTROLLERS = {"xbox": "Xbox Series X Controller", "playstation": "DualSense Wireless Controller", "steam": "Steam Deck Controller", "keyboard": ""}
@@ -201,3 +203,42 @@ def test_the_editor_of_the_mapping(screen):
                 desk.map.focus = number
                 screen.check(f"page {desk.map.page}, {button.caption}")
 
+
+def test_the_gallery_of_ready_shows(screen):
+    desk, page = screen.desk, screen.desk.ready
+    desk.do("ready")
+    for page.group in 0, 1:
+        for spot in range(len(page._keys())):
+            page.spot = spot
+            screen.check(f"wall {spot}")
+    for key, show in CATALOG.items():
+        for on in False, True:
+            if on:
+                screen.studio.shows.start(key)
+            page._open(key)
+            for field in show.fields:
+                page.words[field.key] = max(field.options, key=lambda option: len(option[1]))[0] if field.options else "8" * field.most if field.digits else COUPLE[:field.most]
+            for row in range(len(list(page._rows()))):
+                page.row = row
+                screen.check(f"{key} {row}")
+        page.page = "strip"
+        for button in range(len(list(page._buttons()))):
+            page.row = button
+            screen.check(f"{key} is on, {button}")
+
+
+def test_the_keys_for_a_name(screen):
+    desk = screen.desk
+    for key, row in ("birthday", 1), ("graduation", 2), ("rock", 1):
+        desk.do("ready")
+        desk.ready._open(key)
+        desk.ready.row = row
+        desk.ready.press("ok")
+        assert desk.open == "keys" and desk.keys.back == "ready"
+        for desk.keys.small in False, True:
+            screen.check(f"{key} {desk.keys.title}")
+        if desk.keys.rows is keypad.NAMES:
+            desk.keys.press("ok")
+            desk.keys._use("accents")
+            screen.check("letters with accents")
+        desk.close_menu()
