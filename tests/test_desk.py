@@ -8,7 +8,7 @@ import numpy as np
 import pygame
 import pytest
 
-from motion_studio.engine.render import Texture
+from motion_studio.engine.render import SCREEN_H as H, SCREEN_W as W, Texture
 from motion_studio.lightshow import finder, keypad, shapepicker, shapes
 from motion_studio.lightshow.desk import Desk
 from motion_studio.lightshow.mapdesk import FOUND, LAYERS, MAPPING, MOVEMENT, ROW, STRIP, ZONES
@@ -84,6 +84,44 @@ def test_pictures_are_found_with_the_keyboard(stage, player):
     assert stage.run(5, until=lambda: desk.count == 0 and not desk.entries)
     player.type("RETURN", "RIGHT", "DOWN", "ESCAPE")
     assert not desk.open and stage.studio.running, "it only closes the list"
+
+
+def test_a_finger_draws_and_presses(stage, player):
+    lights, desk = stage.show.lights, player.desk
+
+    def finger(kind, x, y, number=7, **more):
+        player.send(getattr(pygame, f"FINGER{kind}"), x=x / W, y=y / H, finger_id=number, touch_id=1, **more)
+        stage.run(0.05)
+
+    finger("DOWN", 600, 300)
+    assert len(lights.steer._splashes) == 1 and not desk.inputs.arrow, "the visual feels it, and nobody needs a pointer"
+    finger("DOWN", 100, 100, number=8)
+    assert len(lights.steer._splashes) == 1 and round(desk.inputs.pointer[0]) == 600, "a second one waits"
+    finger("UP", 100, 100, number=8)
+    finger("UP", 600, 300)
+    assert "mouse" not in desk.inputs._down
+    finger("DOWN", 600, 710)
+    finger("UP", 600, 710)
+    assert desk.open == "bar", "like the mouse at the lower edge"
+    captions = [button.caption for button in desk.buttons]
+    finger("DOWN", desk._bar_x(captions.index("Sequence")), 640)
+    finger("UP", desk._bar_x(captions.index("Sequence")), 640)
+    assert stage.studio.show_order == "loop"
+    player.send(pygame.MOUSEBUTTONDOWN, pos=(300, 100), button=1, touch=True)
+    stage.run(0.05)
+    assert desk.open == "bar", "with a desktop the same finger comes again as a mouse, and that counts only once"
+
+
+def test_the_pointer_is_only_there_with_a_mouse(stage, player, monkeypatch):
+    inputs = player.desk.inputs
+    monkeypatch.setattr("motion_studio.lightshow.inputs.has_mouse", lambda: False)
+    inputs._checked = -1e9
+    player.point(300, 300, click=1)
+    assert inputs.pointer is None and not inputs.arrow, "the touchpad of a controller is no mouse"
+    monkeypatch.setattr("motion_studio.lightshow.inputs.has_mouse", lambda: True)
+    inputs._checked = -1e9
+    player.point(300, 300)
+    assert inputs.arrow
 
 
 def test_the_mouse_draws_and_points(stage, player):

@@ -71,6 +71,7 @@ def stage(gfx, studio, tmp_path, monkeypatch):
 @pytest.fixture()
 def player(stage, monkeypatch):
     monkeypatch.setattr(inputs.controller, "Controller", Pad)
+    monkeypatch.setattr(inputs, "has_mouse", lambda: True)
     begin(stage)
     found = Player(stage)
     found.send(pygame.CONTROLLERDEVICEADDED, device_index=0)

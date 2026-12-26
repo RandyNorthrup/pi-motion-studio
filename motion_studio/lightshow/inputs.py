@@ -1,4 +1,4 @@
-"""Game controllers, keyboard and mouse at the studio, for the light show.
+"""Game controllers, keyboard, mouse and touch screen at the studio, for the light show.
 
 SDL knows the buttons of Xbox, PlayStation and many other controllers and gives
 all of them the same names. Here they become words such as "pad a" or "space";
@@ -6,6 +6,10 @@ what they do is decided in ``desk``.
 """
 
 import logging
+from pathlib import Path
+import re
+import sys
+import time
 
 import pygame
 from pygame._sdl2 import controller
@@ -31,8 +35,25 @@ MOUSE = {1: "mouse", 2: "mouse middle", 3: "mouse right", 6: "mouse back", 7: "m
 HOLDS = {"up", "down", "left", "right", "pad up", "pad down", "pad left", "pad right", "stick up", "stick down", "stick left", "stick right", "backspace"}
 FIRST, AGAIN = 0.4, 0.11  # seconds until a held button counts again
 TAP = 0.8               # seconds until the button in the middle counts as held. That belongs to Pi Home, and a short press to the help
+DEVICES = Path("/proc/bus/input/devices")
+NOT_MICE = re.compile(r"controller|gamepad|joystick|dualsense|dualshock|playstation|xbox|valve|steam|nintendo|joy-?con", re.IGNORECASE)
 REST = 0.16             # how far a stick may be off its middle at rest
 FULL = 32767
+
+
+def has_mouse():
+    """Whether there is a real mouse. Some controllers have a touchpad, or say that they are a mouse as well."""
+    if sys.platform != "linux":
+        return True
+    try:
+        blocks = DEVICES.read_text(encoding="utf-8", errors="replace").split("\n\n")
+    except OSError:
+        return True
+    for block in blocks:
+        name, kinds = re.search(r'Name="(.*)"', block), re.search(r"EV=([0-9a-f]+)", block)
+        if re.search(r"Handlers=.*\bmouse\d", block) and kinds and int(kinds[1], 16) & 4 and not (name and NOT_MICE.search(name[1])):     # 4: it tells how far it has moved
+            return True
+    return False
 
 
 def _stick(pad, axis):
@@ -49,6 +70,9 @@ class Inputs:
         self.typed = ""                 # the text since then
         self.pointer = None             # place of the mouse, once it has moved
         self.moved = 0.0                # seconds since then
+        self.arrow = False              # whether that was a mouse. A finger needs no pointer
+        self._finger = None             # the one that counts as the mouse
+        self._mouse, self._checked = False, -1e9
         self.drags = []                 # x, y, dx, dy of the mouse while its button was held
         self.wheel = 0
         self._held, self._down = {}, {}         # names and seconds: until they count again, and since they were pressed
@@ -72,6 +96,10 @@ class Inputs:
             self._press(KEYS.get(event.key) or pygame.key.name(event.key))
         elif kind == pygame.KEYUP:
             self._release(KEYS.get(event.key) or pygame.key.name(event.key))
+        elif kind in (pygame.FINGERDOWN, pygame.FINGERMOTION, pygame.FINGERUP):
+            self._touch(event)
+        elif kind in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP) and (getattr(event, "touch", False) or not self._has_mouse()):
+            return                      # with a desktop, a finger comes a second time as a mouse
         elif kind == pygame.MOUSEMOTION:
             self._point(event.pos)
             if event.buttons[0]:
@@ -92,9 +120,30 @@ class Inputs:
                 self._held.clear()
                 self.pressed.append("pad gone")
 
-    def _point(self, place):
+    def _point(self, place, arrow=True):
         self.pointer = min(SCREEN_W - 1, max(0, place[0])), min(SCREEN_H - 1, max(0, place[1]))
-        self.moved = 0.0
+        self.moved, self.arrow = 0.0, arrow
+
+    def _touch(self, event):
+        """The first finger on a touch screen, or on the page of Pi Home that shows the display, is a mouse with its button held."""
+        if event.type == pygame.FINGERDOWN and self._finger is None:
+            self._finger = event.finger_id
+        if event.finger_id != self._finger:
+            return
+        self._point((event.x * SCREEN_W, event.y * SCREEN_H), arrow=False)
+        if event.type == pygame.FINGERDOWN:
+            self._press("mouse")
+        elif event.type == pygame.FINGERMOTION:
+            self.drags.append((*self.pointer, event.dx * SCREEN_W, event.dy * SCREEN_H))
+        else:
+            self._finger = None
+            self._release("mouse")
+
+    def _has_mouse(self):
+        now = time.monotonic()
+        if now - self._checked > 2:
+            self._mouse, self._checked = has_mouse(), now
+        return self._mouse
 
     def _press(self, name):
         if name:

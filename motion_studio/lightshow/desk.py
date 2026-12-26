@@ -618,7 +618,7 @@ class Desk:
                 self.map.mark(*pointing[:2], min(1.0, left * 3))
             else:
                 self.studio.pointing = None
-        if self.inputs.pointer and self.inputs.moved < POINTER and (self.open or not self.studio.live):
+        if self.inputs.arrow and self.inputs.moved < POINTER and (self.open or not self.studio.live):
             x, y = self.inputs.pointer
             alpha = min(1.0, (POINTER - self.inputs.moved) * 3)
             self.gfx.draw(self.gfx.disc, x, y, 18, color=BLACK, alpha=0.8 * alpha)
