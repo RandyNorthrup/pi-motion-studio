@@ -703,7 +703,7 @@ def sound(stage, player, monkeypatch):
     ears.found = [Input("line", "TASCAM DR Series", "line"), Input("webcam", "Webcam", "camera")]
     ears.speakers = [("jack", "Headphones"), ("hdmi", "HDMI")]
     done = []
-    ears.bluetooth = SimpleNamespace(ready=True, visible=0, paired=[("AA:BB", "Phone", True)], close=lambda: None,
+    ears.bluetooth = SimpleNamespace(ready=True, visible=0, paired=[("AA:BB", "Phone", True)], again=lambda: None, close=lambda: None,
                                      show=lambda on: done.append(("show", on)) or True, forget=lambda address: done.append(("forget", address)) or True)
     monkeypatch.setattr(ears, "look", lambda *, again=False: done.append(("look", again)))
     monkeypatch.setattr(ears, "test", lambda: done.append(("test",)) or False)

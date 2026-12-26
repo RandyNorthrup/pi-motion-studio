@@ -19,6 +19,9 @@ log = logging.getLogger(__name__)
 NAME = "Motion Studio"
 ADAPTER, DEVICE, PCM = "org.bluez.Adapter1", "org.bluez.Device1", "org.bluealsa.PCM1"
 VISIBLE = 120           # seconds in which new phones can connect
+RADIOS = Path("/sys/class/bluetooth")
+SETTLES = 10.0          # seconds after a change in which each look asks: the name of a phone and its music come a moment later than its connection
+UNSURE, CALM = 10.0, 60.0       # seconds between two questions while a phone is connected or the radio does not work, and otherwise
 
 
 def _change(path, interface, name, kind, value):
@@ -30,6 +33,14 @@ def _built_in(adapter):
     return "/usb" not in str(Path(f"/sys/class/bluetooth/{adapter.rsplit('/', 1)[-1]}/device").resolve())
 
 
+def _connections():
+    """The radios, and what is connected to them. Each connection is a folder of its own, so the kernel tells this without any program."""
+    try:
+        return sorted((place.name, place.stat().st_ino) for place in RADIOS.iterdir())
+    except OSError:
+        return []
+
+
 class Bluetooth:
     """``look`` is called every few seconds by the thread that searches for inputs."""
 
@@ -39,6 +50,8 @@ class Bluetooth:
         self.paired = []                        # all phones that know the studio, as (address, name, whether it is connected)
         self._helper, self._until, self._lock = None, 0.0, threading.Lock()
         self._loud = set()                      # phones whose volume buttons have been connected
+        self._links, self._powered = None, False        # what was connected at the last look, and whether the radio was on
+        self._asked, self._settled = -CALM, 0.0         # when BlueZ was asked, and until when each look asks
 
     @property
     def ready(self):
@@ -49,16 +62,30 @@ class Bluetooth:
         """For how many more seconds new phones can connect."""
         return max(0, round(self._until - time.monotonic())) if self._helper else 0
 
+    def again(self):
+        """Something may have changed that the kernel does not tell."""
+        self._settled = time.monotonic() + SETTLES
+
+    def _is_due(self, now):
+        """Whether there may be something new. Two programs start for each question, and that takes a Raspberry Pi longer than a frame."""
+        links = _connections()
+        if links != self._links:
+            self._links = links
+            self.again()
+        unsure = bool(links) and not self._powered or any(on for _, _, on in self.paired)
+        return self._helper is not None or now < self._settled or now - self._asked >= (UNSURE if unsure else CALM)
+
     def look(self):
-        """Find out which radios and phones there are."""
-        if not self.present:
+        """Find out which radios and phones there are, if that can have changed."""
+        now = time.monotonic()
+        if not self.present or not self._is_due(now):
             return
-        known = objects("org.bluez", "/")
+        self._asked, known = now, objects("org.bluez", "/")
         adapters = sorted((path for path, its in known.items() if ADAPTER in its), key=lambda path: (_built_in(path), path))
         best = adapters[0] if adapters else ""
         if best and (best != self.adapter or not known[best][ADAPTER].get("Powered")):
             self._use(best, adapters[1:])
-        self.adapter = best
+        self.adapter, self._powered = best, bool(best and known[best][ADAPTER].get("Powered"))
         phones = {path: its[DEVICE] for path, its in known.items() if path.startswith(f"{best}/") and DEVICE in its and its[DEVICE].get("Paired")
                   and not its[DEVICE].get("Icon", "").startswith("input-")}     # a controller or a keyboard plays no music
         for path, phone in phones.items():
@@ -93,6 +120,7 @@ class Bluetooth:
                 self._helper.wait()
                 self._helper.stdin.close()
                 self._helper = None
+            self.again()
             if not self.adapter:
                 return False
             for name in ("Pairable", "Discoverable"):
@@ -127,6 +155,7 @@ class Bluetooth:
         """Remove a phone."""
         if address not in (known for known, _, _ in self.paired):
             return False
+        self.again()
         return ask("call", "org.bluez", self.adapter, ADAPTER, "RemoveDevice", "o", f"{self.adapter}/dev_{address.replace(':', '_')}") is not None
 
     def close(self):

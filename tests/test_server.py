@@ -285,7 +285,7 @@ def test_searching_for_inputs_and_playing_a_test_sound(artist, studio, monkeypat
 def test_phones_connect_and_are_forgotten(artist, studio):
     assert artist.post("/api/audio", {"action": "visible", "on": True}).code == 409, "there is no Bluetooth here"
     done = []
-    studio.ears.bluetooth = SimpleNamespace(show=lambda on: done.append(on) or True, forget=lambda address: address == "AA:BB", ready=True, visible=9, paired=[],
+    studio.ears.bluetooth = SimpleNamespace(show=lambda on: done.append(on) or True, forget=lambda address: address == "AA:BB", again=lambda: None, ready=True, visible=9, paired=[],
                                             close=lambda: None)
     assert artist.post("/api/audio", {"action": "visible", "on": True}).code == 200 and done == [True]
     assert artist.post("/api/audio", {"action": "visible", "on": "yes"}).code == 400
