@@ -442,6 +442,18 @@ def test_a_mapping_that_is_turned_on_does_not_stop_the_show(gfx, work):
         np.testing.assert_array_equal(gfx.ren.read(mask.image), gfx.ren.read(at_once.image), "nobody sees that it was painted in parts")
 
 
+def test_a_zone_that_is_wider_than_the_display(gfx):
+    points, box = star(24, (900, 200), (900, 200)), (0.0, 0.0, 1800.0, 400.0)
+    in_parts, at_once = masks.Mask(points, box, 0, False), masks.Mask(points, box, 0, False)
+    at_once.begin(gfx.ren, math.inf)
+    in_parts.begin(gfx.ren, 0)
+    while not in_parts.done:
+        in_parts.improve(gfx.ren, masks.SPARE)
+    gfx.ren.flush()
+    assert in_parts.image.tex.width == 1800
+    np.testing.assert_array_equal(gfx.ren.read(in_parts.image), gfx.ren.read(at_once.image), "also at the right end, which no display would show")
+
+
 def test_a_corner_that_is_dragged(gfx, work):
     points = star()
     for _ in range(20):
@@ -611,6 +623,23 @@ def test_a_setlist_on_a_layer(play):
     assert player.runner.entry.id == "e2" and play.studio.parameters.get("/layer/1/pause").get() is True and play.studio.stage_report["layers"]["s"]["paused"]
     play.studio.parameters.set("/layer/1/pause", 0)
     assert play.run(6, until=lambda: player.runner.entry.id == "e3") and play.studio.parameters.get("/layer/1/pause").get() is False
+
+
+def test_what_somebody_chose_is_missing_on_this_device(play):
+    play.plans.put_setlist("Set", Setlist((Entry("e1", "shuffle", pool="picks", picks=(("gone", "gone"), ("also gone", "gone")), hold=True),)))
+    play.plans.change(Mapping((Layer("s", content=Content("setlist", "Set")),), (Zone("z", layers=("s",)),)))
+    assert play.run(20, until=lambda: "s" in play.stage.streams and play.stage.streams["s"].player.picture), "one of the best visuals comes instead"
+
+
+def test_two_setlists_do_not_share_what_they_shuffle(play):
+    a, b, c, *_ = keys(play)
+    play.plans.put_setlist("One", Setlist((Entry("e1", "shuffle", pool="picks", picks=((a, "a"), (b, "b")), hold=True),)))
+    play.plans.put_setlist("Two", Setlist((Entry("e1", "shuffle", pool="picks", picks=((c, "c"),), hold=True),)))
+    zones = (Zone("z", layers=("s",)),)
+    play.plans.change(Mapping((Layer("s", content=Content("setlist", "One")),), zones))
+    assert play.run(20, until=lambda: "s" in play.stage.streams and play.stage.streams["s"].player.picture)
+    play.plans.change(Mapping((Layer("s", content=Content("setlist", "Two")),), zones))
+    assert play.run(20, until=lambda: play.stage.streams["s"].player.picture.key == c), "the entries of both have the same number"
 
 
 def test_changes_of_a_setlist_look_as_they_are_called(play):

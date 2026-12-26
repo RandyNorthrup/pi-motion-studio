@@ -33,6 +33,7 @@ from . import gl as G
 log = logging.getLogger(__name__)
 
 SCREEN_W, SCREEN_H = 1280, 720
+WIDEST = 1 << 14         # no image is wider. An offscreen image may well be wider than the display.
 READ_W, READ_H = 160, 90
 MAX_QUADS = 16000        # in one frame; 16-bit indices allow 16384 quads
 UNITS = 8                # images that a shader can use at once, as t0 to t7
@@ -633,7 +634,7 @@ class Renderer:
             gl.glBlendEquation(G.MIN)
         if rows:
             gl.glEnable(G.SCISSOR_TEST)
-            gl.glScissor(0, rows[0], SCREEN_W, rows[1] - rows[0])
+            gl.glScissor(0, rows[0], WIDEST, rows[1] - rows[0])
         gl.glBindBuffer(G.ARRAY_BUFFER, self._shapes)
         gl.glBufferData(G.ARRAY_BUFFER, corners.nbytes, _pointer(corners), G.STREAM_DRAW)
         self._arrays(0b011)
