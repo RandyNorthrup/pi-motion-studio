@@ -17,7 +17,7 @@ from ..lightshow.touchosc import layout
 from ..overlays import other_way, portal_address
 from ..qr_util import build_wifi_qr_payload, make_qr_png
 from ..studio import SETTINGS
-from . import mapping
+from . import mapping, shows
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +34,8 @@ PAGES = {
     "/setlist.js": (WEB_DIR / "setlist.js", "text/javascript; charset=utf-8"),
     "/sync.js": (WEB_DIR / "sync.js", "text/javascript; charset=utf-8"),
     "/sync.css": (WEB_DIR / "sync.css", "text/css; charset=utf-8"),
+    "/shows.js": (WEB_DIR / "shows.js", "text/javascript; charset=utf-8"),
+    "/shows.css": (WEB_DIR / "shows.css", "text/css; charset=utf-8"),
     "/medium.ttf": (ASSETS_DIR / "fonts" / "BarlowSemiCondensed-Medium.ttf", "font/ttf"),
     "/semibold.ttf": (ASSETS_DIR / "fonts" / "BarlowSemiCondensed-SemiBold.ttf", "font/ttf"),
     "/icon.svg": (WEB_DIR / "icon.svg", "image/svg+xml"),
@@ -158,6 +160,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(picture, "image/jpeg", cache="max-age=3600")
         elif url.path.startswith("/media/") and self.session():
             mapping.get_media(self, url.path[7:])
+        elif url.path.startswith("/ready/") and self.session():
+            shows.get_picture(self, url.path)
         elif url.path in self.GET:
             answer, open_to_all = self.GET[url.path]
             if open_to_all or self.allowed():
@@ -364,12 +368,12 @@ class Handler(BaseHTTPRequestHandler):
         "/api/qr/wifi.png": (get_wifi_code, False), "/api/qr/address.png": (get_address_code, False), "/api/qr/other.png": (get_other_code, False),
         "/api/mapping": (mapping.get_mapping, False), "/api/found.jpg": (mapping.get_found, False),
         "/api/effects": (mapping.get_effects, False), "/api/forms": (mapping.get_forms, False), "/api/word": (mapping.get_word, False),
-        "/api/touchosc": (get_touchosc, False),
+        "/api/touchosc": (get_touchosc, False), "/api/ready": (shows.get_ready, False),
     }
     POST = {
         "/api/login": (post_login, True), "/api/logout": (post_logout, True), "/api/password": (post_password, False),
         "/api/config": (post_config, False), "/api/reset": (post_reset, False), "/api/lights": (post_lights, False), "/api/audio": (post_audio, False), "/api/home": (post_home, False),
-        "/api/mapping": (mapping.post_mapping, False),
+        "/api/mapping": (mapping.post_mapping, False), "/api/ready": (shows.post_ready, False),
         "/api/sync": (post_sync, False),
     }
 

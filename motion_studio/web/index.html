@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/mapping.css">
 <link rel="stylesheet" href="/effects.css">
 <link rel="stylesheet" href="/sync.css">
+<link rel="stylesheet" href="/shows.css">
 </head>
 <body data-tab="show">
 
@@ -51,6 +52,8 @@
         <button id="hide">Hide</button>
       </div>
 
+      <div id="ready-now" class="panel stack ready-now"></div>
+
       <div class="panel stack">
         <div class="line"><h3>Audio in</h3><span id="ear"></span></div>
         <div class="meter" aria-hidden="true"><i id="level"></i></div>
@@ -83,6 +86,12 @@
           <button data-value="melt">Melt</button><button data-value="fade">Fade</button><button data-value="cut">Cut</button><button data-value="black">Black</button>
         </div>
       </div>
+    </section>
+
+    <section data-page="ready" class="stack ready">
+      <div class="line ready-top"><button id="ready-back">Back</button><h2>Ready shows</h2></div>
+      <div class="panel stack ready-now"></div>
+      <div id="ready-wall" class="stack"></div>
     </section>
 
     <section data-page="library" class="stack">
@@ -244,5 +253,6 @@
 <script src="/setlist.js"></script>
 <script src="/effects.js"></script>
 <script src="/mapping.js"></script>
+<script src="/shows.js"></script>
 </body>
 </html>

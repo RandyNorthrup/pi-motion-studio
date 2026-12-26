@@ -94,12 +94,23 @@ class ReadyShows:
         fresh = replace(fresh, layers=tuple(replace(layer, content=there) if layer.content.kind == there.kind == "setlist" else layer for layer, there in zip(fresh.layers, names, strict=False)))
         return _resting(fresh) == _resting(mapping)
 
-    def parts(self):
-        """The names of the parts that Next leads through: the entries of the lowest setlist."""
+    def _lowest(self):
+        """(the number of the lowest layer that plays a setlist, its entries): the parts that Next leads through."""
         with self.plans.lock:
-            setlists = (self.plans.setlists.get(layer.content.key) for layer in self.plans.mapping.layers if layer.on and layer.content.kind == "setlist")
-            first = next((setlist for setlist in setlists if setlist), None)
-        return tuple(entry.name for entry in first.entries) if first else ()
+            found = ((layer.id, self.plans.setlists.get(layer.content.key)) for layer in self.plans.mapping.layers if layer.on and layer.content.kind == "setlist")
+            return next(((number, setlist.entries) for number, setlist in found if setlist), ("", ()))
+
+    def parts(self):
+        """The names of the parts of the show that is on."""
+        return tuple(entry.name for entry in self._lowest()[1])
+
+    def state(self):
+        """What the controls show about it."""
+        on = self.on()
+        if not on:
+            return {"on": "", "parts": []}
+        layer, entries = self._lowest()
+        return {"on": on, "title": CATALOG[on].title, "words": bool(CATALOG[on].fields), "layer": layer, "parts": [(entry.id, entry.name) for entry in entries], "undo": self.can_go_back, "kept": self.kept}
 
     def words(self, key):
         """What the fields of a show hold now: what somebody typed the last time, or what is usual."""

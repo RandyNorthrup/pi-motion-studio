@@ -319,7 +319,8 @@ class ReadyDesk:
                 gfx.text(value, ROW_X + ROW_W / 2 - 20, y, 26, BLACK if chosen else WHITE, align=1.0, alpha=alpha, fit=360)
         if typing:
             return
-        for number, line in enumerate(self._wrapped(show.about, 23, LARGE[0])):
+        examples = " The words in the picture are examples." if any(field.key.startswith("name") for field in show.fields) else ""
+        for number, line in enumerate(self._wrapped(show.about + examples, 23, LARGE[0])):
             gfx.text(line, left, 446 + number * 30, 23, SOFT, align=0.0, alpha=alpha)
         gfx.text(rows[self.row][3], ROW_X - ROW_W / 2, ROWS_TOP + len(rows) * ROW + 4, 22, WHITE, align=0.0, alpha=alpha, fit=ROW_W)
         gfx.text(f"{names['b']}: all shows     {names['l1']}, {names['r1']}: the next one" if names else "Escape: all shows     Page up, page down: the next one", W - 58, H - 36, 22, SOFT, align=1.0, alpha=alpha)
