@@ -103,7 +103,7 @@ class Rig:
         self.dt, self.time, self.beats = dt, time, beats
         self.passed = min(16.0, max(0.0, beats - before))
         self.most = STEADY * 60 / (clock is not None and clock.tempo or 120.0) if calm else FREE
-        self.mover.tick(time, beats, lambda: heard(listen(), loud))
+        self.mover.tick(time, beats, lambda: heard(listen(), loud), (1 / self.most, 1 / STEADY) if calm else (0.0, 0.0))
 
 
 class _Pass:
