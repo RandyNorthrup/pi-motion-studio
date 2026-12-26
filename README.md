@@ -25,7 +25,7 @@ Motion Studio turns a Raspberry Pi and a projector into a light show for perform
 
 ## What it does
 
-| | |
+| Feature | What you get |
 |---|---|
 | **83,000 visuals** | Six come with the studio, the rest is one download. Each has a picture, a name and a number to jump to. Every visual grows out of the one before. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Library-and-Numbers) |
 | **Shapes, letters, numbers** | Add a star, a heart or a name, drag it where you want it, and give it a visual of its own. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Shapes-Letters-and-Numbers) |
@@ -125,7 +125,7 @@ Fast flashes can cause seizures. The studio leaves out visuals that flash more t
 
 ## Related projects
 
-| | |
+| Project | What it is |
 |---|---|
 | [Pi Home](https://github.com/RandyNorthrup/pi-home) | The home screen for the Raspberry Pi, with Wi-Fi, the store and updates |
 | [Pi Store](https://github.com/RandyNorthrup/pi-store) | The list of apps for it |
