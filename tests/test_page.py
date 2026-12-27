@@ -41,6 +41,15 @@ def test_every_script_and_style_is_served_and_used():
         assert f"/{path.name}" in PAGES and f'"/{path.name}"' in page, path.name
 
 
+def test_the_help_names_nothing_that_is_not_in_the_page():
+    page, help_ = ((WEB / name).read_text(encoding="utf-8") for name in ("index.html", "help.js"))
+    ids, settings = set(re.findall(r'\bid="([\w-]+)"', page)), set(re.findall(r'\bdata-setting="([\w-]+)"', page))
+    parts = re.findall(r'\["[^"]+", "([^"]+)", "', help_)
+    assert len(parts) > 40
+    for part in parts:
+        assert set(re.findall(r"#([\w-]+)", part)) <= ids and set(re.findall(r"data-setting=([\w-]+)", part)) <= settings, part
+
+
 def test_every_part_that_the_scripts_ask_for_is_in_the_page():
     page = (WEB / "index.html").read_text(encoding="utf-8")
     there = set(re.findall(r'\bid="([\w-]+)"', page))

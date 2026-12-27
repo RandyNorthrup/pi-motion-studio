@@ -120,6 +120,8 @@ class Show:
             gfx.screen((0, 0, 0), 1 - light)
         self.desk.draw(dt)
         if studio.show_qr_overlay:
+            if studio.card_page is not None:
+                self.connect.wanted, studio.card_page = studio.card_page, None
             if studio.card_wish:
                 self.connect.turn(studio.card_wish)
                 studio.card_wish = 0

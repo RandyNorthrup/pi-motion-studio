@@ -301,6 +301,38 @@ def test_work_that_nobody_has_saved_is_saved(shows):
     assert shows.kept and plans.saved[shows.kept] == changed, "a show that somebody has changed is their work"
 
 
+def test_a_show_ends_also_after_somebody_has_changed_it(shows):
+    plans = shows.plans
+    assert not shows.end(), "there is none"
+    plans.change(OWN)
+    plans.save_as("Stage left")
+    shows.start("rock")
+    assert shows.end() and (plans.mapping, plans.on, plans.name) == (OWN, False, "Stage left") and set(plans.saved) == {"Stage left"}
+    shows.start("rock")
+    plans.change(plans.mapping.with_zone(plans.mapping.zones[0].id, name="Changed"))
+    changed = plans.mapping
+    assert not shows.can_go_back and shows.end()
+    assert (plans.mapping, plans.on, plans.name) == (OWN, False, "Stage left") and plans.saved[shows.kept] == changed, "what somebody has changed is their work"
+    assert plans.undo() and plans.mapping == changed and plans.on and shows.on() == "rock", "and one step back it is there again"
+
+
+def test_the_end_of_the_second_show_is_not_the_first_one_again(shows):
+    plans = shows.plans
+    plans.change(OWN)
+    shows.start("rock")
+    plans.change(plans.mapping.with_zone(plans.mapping.zones[0].id, name="Changed"))
+    shows.start("jazz")
+    assert shows.can_go_back and shows.end() and plans.mapping == OWN and not shows.on()
+
+
+def test_a_show_that_was_on_before_the_studio_began_ends_as_well(shows):
+    shows.start("house")
+    again = ReadyShows(Plans())
+    again.plans.mapping, again.plans.setlists, again.plans.on = shows.plans.mapping, shows.plans.setlists, True
+    assert again.on() == "house" and not again.can_go_back and again.end()
+    assert again.plans.mapping == Mapping() and not again.plans.on and not again.kept
+
+
 def test_an_empty_studio_has_nothing_to_save(shows):
     shows.start("house")
     assert not shows.kept and not shows.plans.saved
@@ -373,6 +405,19 @@ def test_a_show_begins_at_its_beginning(shows):
     def there(layer, time):
         return wave(layer.move.shape, time / layer.move.length + layer.move.lead)
     assert there(names, 1234.5) == there(names, 1260) == 1 and there(rings, 1234.5) == there(rings, 1260) == 0
+
+
+def test_a_wish_that_no_layer_can_fulfill_is_no_note_for_the_audience(stage):
+    """A phone and a control surface tell it. The projection only has the show."""
+    studio, shown = stage.studio, []
+    assert stage.run(60, until=lambda: stage.show.lights.picture is not None)
+    stage.show.messages._note = lambda text, *_: shown.append(text)
+    studio.shows.start("birthday")
+    assert stage.run(20, until=lambda: any(stream.moving and stream.player.picture for stream in stage.show.stage.streams.values()))
+    notes, studio.show_wish = studio.notes, stage.show.lights.picture.id
+    stage.run(0.2)
+    assert studio.notes == notes + 1 and "visuals of its own" in studio.toast[0] and not shown
+    assert studio.board.line() == studio.toast[0]
 
 
 # -- with the few visuals of the app itself, as on a device without the collection ----------------------------------

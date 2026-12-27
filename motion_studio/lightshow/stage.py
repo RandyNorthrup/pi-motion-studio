@@ -299,7 +299,7 @@ class Stage:
         if wish in ("next", "back") and first is not None:
             first.player.runner.go(1 if wish == "next" else -1)
         else:
-            self.studio.set_toast("No zone of the mapping shows the show. Choose visuals for its layers instead.", "bad", 4.0)
+            self.studio.set_toast("The mapping has visuals of its own. Choose them on the Mapping page, under Layers.", "bad", 4.0, quiet=True)
 
     # -- frames -------------------------------------------------------------------------------------
     def frame(self, dt):

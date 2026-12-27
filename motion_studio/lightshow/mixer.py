@@ -38,6 +38,23 @@ class Crossfader:
         return found
 
 
+DARKENING = {"multiply": "Multiply", "darken": "Darken", "subtract": "Subtract"}        # blends that take light away from what is below
+
+
+def why_dark(mapping, mix):
+    """Why nobody can see anything of a mapping, for people. Nothing if there is something to see, as far as the mapping tells. ``mix`` is the place of the crossfader, from 0 to 100."""
+    shown = {number for zone in mapping.zones if zone.on and zone.opacity > 0 for number in zone.layers}
+    layers = [layer for layer in mapping.layers if layer.on and layer.id in shown and (layer.opacity > 0 or layer.move)]
+    seen = [layer for layer in layers if layer.side != ("b" if mix <= 0 else "a" if mix >= 100 else None)]
+    if not layers:
+        return "No zone of the mapping shows a layer that is on."
+    if not seen:
+        return f"The crossfader is at {'A' if mix <= 0 else 'B'}, and no layer is on that side. Move it on the Effects page."
+    if all(layer.blend in DARKENING for layer in seen):
+        return f"The layer {seen[0].name} is set to {DARKENING[seen[0].blend]}. That only takes light away from the layers below, and nothing is below."
+    return ""
+
+
 def covers(layer, zone):
     """Whether nothing of what is below a layer can be seen in a zone."""
     return (layer.blend == "normal" and layer.opacity >= 1 and layer.move is None and layer.content.kind != "picture" and zone.fit != "contain"

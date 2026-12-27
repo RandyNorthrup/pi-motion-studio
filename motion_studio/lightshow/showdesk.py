@@ -74,7 +74,7 @@ class ReadyDesk:
     def _rows(self):
         """What can be done on a card: (what, caption, value, explanation)."""
         on = self.shows.on() == self.key
-        yield "start", "Start again" if on else "Start", "", "The show begins at once. What you have now is not lost: Undo brings it back."
+        yield "start", "Start again" if on else "Start", "", "The show begins at once. What you have now is not lost: it comes back when the show ends."
         for field in CATALOG[self.key].fields:
             value = self.words[field.key]
             if field.options:
@@ -83,8 +83,8 @@ class ReadyDesk:
                 yield field.key, field.label, value or "None", "Press to type. Empty is fine too." if not field.usual() else "Press to type something else."
         if on:
             yield "map", "Make it yours", "", "Opens the editor. Move, change or delete everything, and save it under a name."
-        if on and self.shows.can_go_back:
-            yield "undo", "Undo", "", "Takes the show away and brings back what was there before."
+        if on:
+            yield "end", "End this show", "", "What was there before comes back."
 
     def _change(self, field, by):
         """Another one of the things that a field offers."""
@@ -125,9 +125,10 @@ class ReadyDesk:
             if studio.live:
                 studio.set_toast("The editor is locked while Live is on")
             desk.do("map")
-        elif what == "undo":
-            if self.shows.back():
-                studio.set_toast("It is as it was before", "good")
+        elif what == "end":
+            title = CATALOG[self.shows.on()].title if self.shows.on() else ""
+            if self.shows.end():
+                studio.set_toast(f"{title} has ended. {f'Your changes are saved as {self.shows.kept}.' if self.shows.kept else 'It is as it was before.'}", "good")
             desk.open = ""
         elif what == "done":
             desk.open = ""
@@ -154,8 +155,7 @@ class ReadyDesk:
         if show and show.fields:
             yield "words", "Words", "Change the name and the other words of this show."
         yield "map", "Make it yours", "Opens the editor. Move, change or delete everything, and save it under a name."
-        if self.shows.can_go_back:
-            yield "undo", "Undo", f"Brings back what was there before. It is also saved as {self.shows.kept}." if self.shows.kept else "Takes the show away and brings back what was there before."
+        yield "end", "End this show", f"What was there before comes back. It is also saved as {self.shows.kept}." if self.shows.kept and self.shows.can_go_back else "What was there before comes back."
 
     # -- what people do -----------------------------------------------------------------------------
     def press(self, what):
@@ -267,7 +267,7 @@ class ReadyDesk:
         gfx, on = self.gfx, self.shows.on()
         gfx.screen(BLACK, 0.93 * alpha)
         gfx.text("Ready shows", 58, 48, 40, WHITE, align=0.0, alpha=alpha)
-        gfx.text("Nothing is lost: Undo brings back what you have now, and what you saved stays.", W - 58, 48, 22, SOFT, align=1.0, alpha=alpha)
+        gfx.text("Nothing is lost: when a show ends, what you have now comes back.", W - 58, 48, 22, SOFT, align=1.0, alpha=alpha)
         for number, name in enumerate(GROUPS.values()):
             gfx.text(name, TABS[number], 96, 28, AMBER if number == self.group else SOFT, align=0.0, alpha=alpha)
         gfx.text(f"{names['l1']}, {names['r1']}: the other page" if names else "Page up, page down: the other page", W - 58, 96, 20, SOFT, align=1.0, alpha=alpha)

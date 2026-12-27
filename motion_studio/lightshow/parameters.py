@@ -156,7 +156,7 @@ def controls(studio):
 
     # The ready shows, by their number or their name
     add("/ready/show", "choice", "Ready show", lambda: studio.shows.on() or "none", lambda key: key != "none" and studio.shows.start(key), choices=("none", *CATALOG))
-    press("/ready/undo", "Undo the ready show", studio.shows.back)
+    press("/ready/undo", "End the ready show", studio.shows.end)
 
     # The mapping
     add("/mapping/on", "bool", "Mapping", lambda: plans.on, plans.switch)

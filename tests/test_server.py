@@ -14,7 +14,7 @@ from motion_studio.auth import AuthManager
 from motion_studio.lightshow import finder, media
 from motion_studio.lightshow.library import Library
 from motion_studio.lightshow.drive import Drive
-from motion_studio.lightshow.mapping import Mapping
+from motion_studio.lightshow.mapping import Content, Layer, Mapping, Zone
 from motion_studio.lightshow.native import engine
 from motion_studio.lightshow.shows import CATALOG
 from motion_studio.lightshow.sources import Input
@@ -220,6 +220,14 @@ def test_effects_and_the_crossfader_go_back_as_well(artist, studio, files):
     assert studio.plans.mapping == before
 
 
+def test_a_ready_show_ends_with_all_settings_at_their_defaults(artist, studio):
+    before = studio.plans.mapping
+    studio.shows.start("birthday")
+    studio.plans.change(studio.plans.mapping.with_zone(studio.plans.mapping.zones[0].id, name="Changed"))
+    assert artist.post("/api/reset").code == 200
+    assert not artist.get("/api/status").json["ready"]["on"] and studio.plans.mapping == before and not studio.plans.on, "nothing without colors stays on the wall"
+
+
 def test_the_ways_to_connect_come_one_after_the_other(artist, phone):
     answer = artist.get("/api/ways").json
     assert [(way["line"], way["detail"], way["joins"]) for way in answer["ways"]] == [("TestNet", "Password  example-password", True), ("192.168.4.1", "", False)] and answer["bluetooth"] == ""
@@ -228,6 +236,12 @@ def test_the_ways_to_connect_come_one_after_the_other(artist, phone):
     for number in "2", "-1", "x", "9" * 9:
         assert artist.get(f"/api/way.png?n={number}").code == 404
     assert phone().get("/api/ways").code == phone().get("/api/way.png?n=0").code == 401
+
+
+def test_the_projection_shows_the_code_of_the_page(artist, studio):
+    assert studio.card_page is None and artist.post("/api/way", {"n": 1}).code == 200 and studio.card_page == 1
+    for number in 2, -1, "1", True, None:
+        assert artist.post("/api/way", {"n": number}).code == 404 and studio.card_page == 1
 
 
 def test_the_code_of_the_page_signs_a_device_in(artist, phone, auth):
@@ -644,7 +658,7 @@ def test_choosing_a_ready_show(artist, studio):
     assert list(found["groups"].values()) == ["Occasions", "Festival and concert"] and [show["number"] for show in found["shows"]] == list(range(1, len(CATALOG) + 1))
     wedding = next(show for show in found["shows"] if show["key"] == "wedding")
     assert (wedding["title"], [field["key"] for field in wedding["fields"]]) == ("Wedding", ["names", "date"]) and wedding["about"]
-    assert artist.get("/api/status").json["ready"] == {"on": "", "parts": []}
+    assert artist.get("/api/status").json["ready"] == {"on": "", "parts": [], "redo": ""}
 
     before = studio.plans.mapping
     answer = artist.post("/api/ready", {"action": "start", "show": "wedding", "words": {"names": "Zo\u00eb & \u00c1ngel", "nothing": 1}})
@@ -655,9 +669,24 @@ def test_choosing_a_ready_show(artist, studio):
     fields = next(show for show in artist.get("/api/ready").json["shows"] if show["key"] == "wedding")["fields"]
     assert [field["value"] for field in fields] == ["Zo\u00eb & \u00c1ngel", ""], "the words are there again"
 
-    assert artist.post("/api/ready", {"action": "undo"}).code == 200 and studio.plans.mapping == before and not studio.plans.on
-    refused = artist.post("/api/ready", {"action": "undo"})
-    assert refused.code == 409 and "Mapping page" in refused.json["error"]
+    assert artist.post("/api/ready", {"action": "end"}).json["kept"] == "" and studio.plans.mapping == before and not studio.plans.on
+    assert artist.post("/api/ready", {"action": "end"}).code == 409, "there is none"
+    artist.post("/api/ready", {"action": "start", "show": "techno"})
+    studio.plans.change(studio.plans.mapping.with_zone(studio.plans.mapping.zones[0].id, name="Changed"))
+    assert artist.post("/api/ready", {"action": "end"}).json["kept"] in studio.plans.saved and studio.plans.mapping == before, "also after somebody has changed it"
+
+
+def test_undo_and_redo_tell_when_a_whole_show_goes_or_comes(artist, studio, files):
+    act(artist, "effect", layer="", do="add", kind="hue")
+    act(artist, "undo")
+    assert not studio.toast[0] and artist.get("/api/status").json["ready"]["redo"] == "", "a usual step needs no words"
+    studio.shows.start("birthday")
+    artist.post("/api/ready", {"action": "end"})
+    assert artist.get("/api/status").json["ready"]["redo"] == "Birthday"
+    act(artist, "redo")
+    assert artist.get("/api/status").json["note"][1] == "Birthday is on again" and studio.shows.on() == "birthday"
+    act(artist, "undo")
+    assert "Birthday has ended. Redo" in artist.get("/api/status").json["note"][1] and studio.toast[2] == 0, "the audience does not have to read it"
 
 
 def test_what_a_ready_show_refuses(artist, studio):
@@ -669,13 +698,43 @@ def test_what_a_ready_show_refuses(artist, studio):
     assert studio.plans.mapping == before
 
 
+def test_a_visual_that_nobody_would_see_is_asked_about(artist, studio):
+    number = studio.library.ids("all")[0]
+    wish = {"action": "show", "id": number}
+    studio.shows.start("wedding")
+    question = artist.post("/api/lights", wish).json["ask"]
+    assert question["title"] == "End Wedding and play this?" and "Wedding" in question["yes"] and studio.show_wish is None and studio.shows.on() == "wedding"
+    assert artist.post("/api/lights", {**wish, "sure": True}).json == {"ok": True} and studio.show_wish == number and not studio.shows.on() and not studio.plans.on
+    # A mapping of somebody, with nothing but a color
+    studio.show_wish = None
+    studio.plans.change(Mapping((Layer("mine", "Mine", Content("color", color=(1, 2, 3))),), (Zone("z", "Window", layers=("mine",)),)))
+    studio.plans.switch(True)
+    mine = studio.plans.mapping
+    assert "mapping off" in artist.post("/api/lights", wish).json["ask"]["title"] and studio.show_wish is None
+    assert artist.post("/api/lights", {**wish, "sure": True}).code == 200 and studio.show_wish == number and studio.plans.mapping == mine and not studio.plans.on, "it stays as it is"
+    assert "ask" not in artist.post("/api/lights", wish).json
+
+
+def test_a_visual_that_strobes_is_asked_about_while_the_filter_is_on(artist, studio, monkeypatch):
+    number = studio.library.ids("all")[0]
+    monkeypatch.setattr(studio.library, "strobes", lambda _number: True)
+    question = artist.post("/api/lights", {"action": "show", "id": number}).json["ask"]
+    assert "seizures" in question["text"] and studio.show_wish is None
+    studio.shows.start("jazz")
+    question = artist.post("/api/lights", {"action": "show", "id": number}).json["ask"]
+    assert question["title"].startswith("End Jazz") and "seizures" in question["text"], "both in one question"
+    studio.shows.end()
+    studio.apply({"show_calm": False})
+    assert artist.post("/api/lights", {"action": "show", "id": number}).json == {"ok": True} and studio.show_wish == number
+
+
 def test_the_pictures_of_the_ready_shows(artist, phone):
     for key in CATALOG:
         answer = artist.get(f"/ready/{key}.jpg")
         assert answer.code == 200 and answer.headers["Content-Type"] == "image/jpeg" and answer.content[:2] == b"\xff\xd8"
     assert artist.get("/ready/../forms.json").code == artist.get("/ready/nothing.jpg").code == 404
     stranger = phone("127.0.0.3")
-    assert stranger.get("/ready/wedding.jpg").code == 404 and stranger.get("/api/ready").code == 401 and stranger.post("/api/ready", {"action": "undo"}).code == 401
+    assert stranger.get("/ready/wedding.jpg").code == 404 and stranger.get("/api/ready").code == 401 and stranger.post("/api/ready", {"action": "end"}).code == 401
 
 
 # -- the projection as a video ---------------------------------------------------------------------

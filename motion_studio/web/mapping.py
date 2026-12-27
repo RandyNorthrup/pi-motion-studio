@@ -101,8 +101,12 @@ def _switch(studio, data):
 
 
 def _undo(studio, data):
-    if not studio.plans.undo(data["action"] == "undo"):
+    """One step back or on. If a whole ready show comes or goes with it, all phones are told."""
+    said = studio.shows.step(data["action"] == "undo")
+    if said is None:
         raise Mistake("there is nothing left to undo" if data["action"] == "undo" else "there is nothing to do again")
+    if said:
+        studio.set_toast(said, quiet=True)
 
 
 def _setlist(studio, data):

@@ -66,6 +66,16 @@ def test_one_setting_or_all_go_back_to_their_defaults(studio):
     assert Studio().show_seconds == DEFAULTS["show_seconds"]
 
 
+def test_the_codes_leave_the_projection_when_only_the_show_may_be_there(studio):
+    studio.apply({"show_qr_overlay": True})
+    studio.apply({"live": True})
+    assert not studio.show_qr_overlay
+    studio.apply({"live": False})
+    studio.first_password, studio.show_qr_overlay = "abc-def", True
+    studio.apply({"live": True})
+    assert studio.show_qr_overlay, "without it nobody could sign in for the first time"
+
+
 def test_computers_that_were_chosen_are_known_again(studio):
     for number in range(MOST_COMPUTERS + 3):
         studio.choose_input(f"computer:{number}", f"Laptop {number}")
