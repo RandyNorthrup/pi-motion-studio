@@ -231,7 +231,7 @@ def row(what, *facts):
 class Canned:
     """An audio input that repeats two seconds of drums."""
 
-    works = heard = True
+    works, heard, ahead = True, True, None
 
     def __init__(self):
         self.input, self.at = Input("line", "Invented", "line"), 0
@@ -239,7 +239,7 @@ class Canned:
         drum = np.sin(2 * np.pi * 60 * t) * np.exp(-(t % 0.46875) * 14) + 0.15 * np.random.default_rng(1).normal(size=len(t)) * np.exp(-(t % 0.234375) * 40)
         self.sound = np.repeat((drum * 9000).astype("<i2")[:, None], 2, 1).tobytes()
 
-    def listen(self, dt):
+    def listen(self, dt, _ago=0.0):
         self.at = (self.at + round(dt * 44100)) % 88200
         return self.sound[self.at * 4:(self.at + native.WINDOW) * 4]
 

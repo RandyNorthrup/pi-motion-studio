@@ -499,6 +499,43 @@ def test_a_shape_that_is_moved_takes_its_image_along_and_gets_a_new_one_when_it_
     assert not compositor._places["z1"].lent
 
 
+@pytest.mark.parametrize("facts", [{"shape": "rectangle"}, {"shape": "ellipse"}, {"shape": "figure", "figure": "star", "soft": 0.1}, {"shape": "text", "text": "8"},
+                                   {"shape": "ellipse", "path": ((0.3, 0.3), (0.6, 0.3))}])
+def test_a_shape_that_is_turned_and_sized_takes_its_image_along_too(gfx, work, facts):
+    corners = shapes.pixels(shapes.rectangle(0.4, 0.4, 0.55, 0.65))
+
+    def zone(step, stretched=0.0):
+        turned, size, middle = 0.2 + step * 0.031, 1 + 0.6 * math.sin(step / 25), corners.mean(0)
+        way = np.array(((math.cos(turned), -math.sin(turned)), (math.sin(turned), math.cos(turned)))) * size
+        places = (corners - middle) @ way.T + middle + (step * 1.7, step * 0.9)
+        places[0, 0] += stretched
+        return Zone("z1", "", points=tuple((round(x / 1280, 5), round(y / 720, 5)) for x, y in places.tolist()), fit="cover", **facts)
+
+    def look(compositor, zone):
+        places = compositor.places([zone])
+        gfx.ren.clear()
+        for zone, place in places:
+            compositor.draw(place, (255, 255, 255), shift=(math.cos(0.2), math.sin(0.2), 40.0, -90.0) if zone.path else (1.0, 0.0, 0.0, 0.0))
+        seen = gfx.ren.screenshot().astype(int)[:, :, 0]
+        gfx.ren.present()
+        return seen
+
+    _, (mask,) = work([zone(0)])
+    for step in range(1, 45):
+        assert work([zone(step)]) == (0, [mask]), "nothing is painted meanwhile"
+    compositor = Compositor(gfx.ren)
+    settled(compositor, [zone(0)])
+    for step in 7, 23, 44, 60:
+        settled(fresh := Compositor(gfx.ren), [zone(step)])
+        far = np.abs(look(compositor, zone(step)) - look(fresh, zone(step)))
+        assert far.mean() < 0.5 and compositor._places["z1"].mask is not fresh._places["z1"].mask, "it is where it belongs"
+    for _ in range(masks.REST + 3):
+        look(compositor, zone(60))
+    np.testing.assert_array_equal(look(compositor, zone(60)), look(Compositor(gfx.ren), zone(60)), "as if it had always been there")
+    painted, (other,) = work([zone(44, stretched=4)])
+    assert painted > 0 and other is not mask, "one corner alone makes another outline"
+
+
 def test_a_shape_that_comes_from_outside_of_the_display_gets_the_rest_of_its_outline(work):
     def zone(left, **facts):
         return Zone("z1", "", "ellipse", shapes.rectangle(left, 0.3, left + 0.1, 0.5), **facts)
