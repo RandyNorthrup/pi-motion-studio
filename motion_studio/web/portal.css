@@ -68,8 +68,9 @@ label { display: block; }
 #tabs [aria-current=true] { color: var(--bone); background: var(--key); }
 [data-page] { display: none; }
 [data-tab=show] [data-page=show], [data-tab=library] [data-page=library] { display: grid; }
-[data-tab=system] [data-page=system] { display: block; columns: 360px; column-gap: 12px; }
-[data-page=system] > * { break-inside: avoid; margin-bottom: 12px; }
+[data-tab=system] [data-page=system] { display: grid; gap: 12px; align-items: start; grid-template-columns: minmax(0, 1fr); }      /* each panel keeps its column, so that nothing jumps away while somebody opens a part of it */
+@media (min-width: 740px) { [data-tab=system] [data-page=system] { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto 1fr; } [data-page=system] > :first-child { grid-row: span 2; } }
+@media (min-width: 1100px) { [data-tab=system] [data-page=system] { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .problem { background: var(--panel); border-left: 5px solid var(--amber); color: var(--bone); border-radius: 6px; padding: 10px 14px; }
 #stranger button { min-height: 44px; }
 .lost { position: sticky; top: 0; z-index: 4; margin: 0 -12px; padding: 10px 16px; background: var(--amber); color: var(--black); }

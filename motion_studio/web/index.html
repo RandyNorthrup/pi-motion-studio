@@ -160,6 +160,7 @@
     </section>
 
     <section data-page="system">
+      <div class="stack">
       <div class="panel stack">
         <h3>In front of people</h3>
         <label class="switch">Only the show on the projection <input type="checkbox" data-setting="live"></label>
@@ -204,6 +205,8 @@
         <label class="fader">Show ahead of the music <output></output><input type="range" min="-500" max="500" step="10" data-setting="sync_offset" data-unit=" ms"></label>
         <p>Projectors take a moment. Raise this if the picture comes after the beat.</p>
       </div>
+      </div>
+      <div class="stack">
       <div id="osc-box" class="panel stack" hidden>
         <h3>TouchOSC and other OSC</h3>
         <div class="choice" data-setting="osc">
@@ -235,6 +238,8 @@
         </div>
         <details><summary>What each button does</summary><dl id="keys"></dl></details>
       </div>
+      </div>
+      <div class="stack">
       <div class="panel stack">
         <h3>Connect another device</h3>
         <figure class="code">
@@ -261,6 +266,7 @@
         <h3>Raspberry Pi</h3>
         <dl id="facts"></dl>
         <div class="line"><button id="home" hidden>Back to the home screen</button><button id="sign-out">Sign out</button></div>
+      </div>
       </div>
     </section>
   </div>

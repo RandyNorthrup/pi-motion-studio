@@ -216,6 +216,19 @@ def test_every_page_tells_why_the_projection_is_dark(guest):
     page.until("document.querySelector('[data-page=mapping] .why').hidden")
 
 
+@pytest.mark.parametrize("size", [PHONE, WIDE_PHONE, TABLET], ids=lambda size: f"{size[0]}x{size[1]}")
+def test_opening_a_part_of_the_system_page_moves_nothing_away(guest, size):
+    page = guest(size, tab="system")
+    places = "[...document.querySelectorAll('[data-page=system] .panel')].filter((each) => each.getClientRects().length).map((each) => { const { x, y } = each.getBoundingClientRect(); return [x, y + scrollY]; })"
+    before, box = page.js(places), page.page.locator("summary", has_text="What each button does")
+    box.tap()
+    page.until("document.querySelector('#keys').getClientRects().length")
+    after = page.js(places)
+    own = page.js("[...document.querySelectorAll('[data-page=system] .panel')].filter((each) => each.getClientRects().length).findIndex((each) => each.querySelector('#keys'))")
+    assert len(before) == len(after) and before[own] == after[own] and [x for x, _ in before] == [x for x, _ in after]
+    assert page.js("document.documentElement.scrollWidth <= innerWidth")
+
+
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
     page = guest()
     page.tap("Choose a show")
