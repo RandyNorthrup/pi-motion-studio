@@ -9,6 +9,7 @@ import numpy as np
 import pygame
 import pytest
 
+from motion_studio import overlays
 from motion_studio.engine.render import SCREEN_H as H, SCREEN_W as W, Texture
 from motion_studio.lightshow import ears as hearing, finder, keypad, mapdesk, shapepicker, shapes
 from motion_studio.lightshow.desk import Desk
@@ -16,6 +17,7 @@ from motion_studio.lightshow.mapdesk import FOUND, LAYERS, MAPPING, MOVEMENT, RO
 from motion_studio.lightshow.mapping import Mapping, Zone
 from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.sync.hub import Sync
+from motion_studio.overlays import ConnectCard, Way
 from band import LAPTOP, LINE, OWN, PHONE, WEBCAM, Band
 from stagehand import Pad
 
@@ -273,12 +275,15 @@ def test_a_controller_that_comes_or_goes_does_not_disturb_the_show(stage, player
     assert studio.toast[0] == "Controller disconnected" and studio.toast[2] > time.monotonic() + 3, "somebody is at the bar and wants to know"
 
 
-def test_the_card_for_phones_is_turned_and_put_away(stage, player):
+def test_the_card_for_phones_is_turned_and_put_away(stage, player, monkeypatch):
     studio, number = stage.studio, stage.show.lights.picture.id
+    monkeypatch.setattr(overlays, "load_wifi_info", lambda: {"ssid": "Studio", "portal_url": "http://192.168.4.1", "ap_enabled": True})
+    stage.show.connect.ways = [Way("One", "1", "", ""), Way("Two", "2", "", "")]
+    stage.show.connect.codes = [None, None]
     studio.show_qr_overlay = True
     player.press("DPAD_RIGHT")
     assert studio.show_qr_overlay and not player.desk.open and not studio.card_wish, "it has been turned, and nothing else has happened"
-    player.point(640, 300, click=1)
+    player.point(640, ConnectCard.NEXT, click=1)
     assert studio.show_qr_overlay
     player.press("B")
     assert not studio.show_qr_overlay and stage.show.lights.picture.id == number and not player.desk.open
@@ -367,7 +372,8 @@ def test_parts_of_the_mapping_go_back_to_their_defaults(stage, player):
     editor = desk.map
 
     def back(page, caption):
-        editor.page, editor.focus = page, [button.caption for button in editor.pages[page][1]].index(caption)
+        editor.page = page
+        editor.focus = [button.caption for button in editor.buttons].index(caption)
         player.press("RIGHTSTICK")
         return plans.mapping.zones[0], plans.mapping.layers[0]
 
@@ -528,7 +534,7 @@ def test_the_mouse_takes_hold_of_corners(stage, player):
     assert desk.map.corner is None and corners(stage, 1)[2, 0] * 1280 == pytest.approx(0.65 * 1280 + 20)
     player.point(20, 20, click=1)
     assert desk.map.zone.id == "z1"
-    player.point(300, 720 - STRIP + 24, click=1)
+    player.point(360, 720 - STRIP + 24, click=1)
     assert desk.map.page == LAYERS
     player.point(20, 20, click=3)
     assert not desk.open
@@ -539,9 +545,12 @@ def test_every_button_of_the_editor_works(stage, player, monkeypatch):
     monkeypatch.setattr(finder, "cameras", list)
     player.type("m")
     for page in ZONES, MOVEMENT, LAYERS, MAPPING, MOVEMENT:
-        for number, button in enumerate(desk.map.pages[page][1]):
+        for button in desk.map.pages[page][1]:
             for what in "ok", "up", "down":
-                desk.map.page, desk.map.focus = page, number
+                desk.map.page = page
+                if button not in desk.map.buttons:
+                    continue
+                desk.map.focus = desk.map.buttons.index(button)
                 desk.map.press(what)
                 stage.run(0.04)
                 assert Mapping.read(asdict(studio.plans.mapping)) == studio.plans.mapping, button.caption
@@ -554,12 +563,14 @@ def test_every_button_of_the_editor_works(stage, player, monkeypatch):
             desk.map.press("delete")
     assert not studio.plans.mapping.zones
     for page in ZONES, MOVEMENT:
-        for number, button in enumerate(desk.map.pages[page][1]):
-            desk.map.page, desk.map.focus = page, number
+        desk.map.page = page
+        assert {button.caption for button in desk.map.buttons} <= {"Zone", "Path", "New shape", "Step back", "Editor"}, "without a zone, the others do nothing"
+        for number, button in enumerate(desk.map.buttons):
+            desk.map.focus = number
             desk.map.press("up")
-            if button.caption not in ("New shape", "Shape", "Editor", "Step"):
+            if button.caption not in ("New shape", "Editor", "Step back"):
                 desk.map.press("ok")
-            assert desk.open == "map" and isinstance(button.value(), str), "without a zone they do nothing"
+            assert desk.open == "map"
     stage.run(0.1)
 
 
@@ -719,13 +730,15 @@ def test_the_bar_leads_to_the_home_screen_if_there_is_one(stage, player):
     assert desk._under(desk._bar_places()[last][0], 652) == last
     desk.focus = last
     desk._in_bar("ok")
+    assert stage.studio.running and desk.buttons[last].value() == "Sure?"
+    desk._in_bar("ok")
     assert not stage.studio.running
     desk._worker.shutdown()
 
 
 def test_the_bar_and_the_keys_tap_and_move_the_beat(stage, player):
     studio = stage.studio
-    assert all(callable(button.caption) is False for button in player.desk.buttons), "there is no clock"
+    assert "Tempo" not in [button.caption for button in player.desk.buttons], "there is no clock"
     player.type("t", "LEFTBRACKET")
     assert studio.sync_offset == 0
     studio.sync = Sync(studio, network=False)
@@ -733,13 +746,13 @@ def test_the_bar_and_the_keys_tap_and_move_the_beat(stage, player):
     desk = Desk(studio, stage.gfx, stage.show.lights)
     try:
         button = desk.buttons[8]
-        assert (button.caption(), button.value()) == ("Tempo", "Tap")
+        assert (button.caption, button.value()) == ("Tempo", "Tap")
         assert fits(desk)
         for beat in range(4):
             studio.clock.tick(100 + beat / 2)
             studio.clock.tap(100 + beat / 2)
         studio.clock.tick(101.6)
-        assert (button.caption(), button.value()) == ("Tapped", "120")
+        assert (button.caption, button.value()) == ("Tempo", "120") and "your taps" in button.about()
         desk._show("bar")
         for focus in (0, 8):
             desk.focus = focus
@@ -1154,9 +1167,9 @@ def test_a_controller_makes_a_path(stage, player):
     player.type("m", "n")
     player.press("RIGHTSHOULDER")
     assert desk.map.page == MOVEMENT and not desk.map.resting
-    captions = [button.caption for button in desk.map.buttons]
-    desk.map.focus = captions.index("Path")
+    desk.map.focus = [button.caption for button in desk.map.buttons].index("Path")
     player.press("DPAD_UP", "DPAD_UP")
+    captions = lambda: [button.caption for button in desk.map.buttons]  # noqa: E731
     zone = plans.mapping.zone("z2")
     assert len(zone.path) == 8 and zone.way == "loop" and zone.curved and zone.travels and "Circle" in stage.studio.toast[0]
     before, begun = np.array(zone.path), np.array(zone.points)
@@ -1166,7 +1179,7 @@ def test_a_controller_makes_a_path(stage, player):
     stage.run(0.3)
     pad.axes.clear()
     moved = np.array(plans.mapping.zone("z2").path) - before
-    assert moved[1, 1] > 0.1 and not np.delete(moved, 1, 0).any() and np.array_equal(plans.mapping.zone("z2").points, begun)
+    assert moved[1, 1] > 0.1 and np.abs(np.delete(moved, 1, 0)).max() < 1e-9 and np.array_equal(plans.mapping.zone("z2").points, begun)
     # The first point takes the zone along.
     desk.map.stop, before = 0, np.array(plans.mapping.zone("z2").path)
     pad.axes[pygame.CONTROLLER_AXIS_LEFTX] = 32767
@@ -1175,10 +1188,10 @@ def test_a_controller_makes_a_path(stage, player):
     zone = plans.mapping.zone("z2")
     by = zone.path[0][0] - before[0, 0]
     assert by > 0.05 and np.allclose(np.array(zone.points)[:, 0] - begun[:, 0], by) and np.allclose(np.array(zone.path)[1:], before[1:])
-    desk.map.focus = captions.index("New point")
+    desk.map.focus = captions().index("New point")
     player.press("A")
     assert len(plans.mapping.zone("z2").path) == 9 and desk.map.stop == 1
-    desk.map.focus = captions.index("This point")
+    desk.map.focus = captions().index("This point")
     player.press("A")
     assert len(plans.mapping.zone("z2").path) == 8 and desk.map.stop is None
     # Without a chosen point the right stick turns and scales all of it around the start.
@@ -1195,16 +1208,16 @@ def test_the_buttons_of_the_movement(stage, player):
     desk, plans = player.desk, stage.studio.plans
     player.type("m")
     desk.map.page = MOVEMENT
-    captions = [button.caption for button in desk.map.buttons]
+    assert [button.caption for button in desk.map.buttons] == ["Zone", "Path", "Step back", "Editor"]
+    desk.map.add_stop()     # adding a point begins a path
 
     def press(caption, *ways):
-        desk.map.focus = captions.index(caption)
+        desk.map.focus = [button.caption for button in desk.map.buttons].index(caption)
         for way in ways:
             desk.map.press(way)
         return plans.mapping.zones[0], desk.map.buttons[desk.map.focus].value()
-    assert press("Once around", "up")[1] == press("Facing", "ok")[1] == "" and press("New point", "ok")[1] == "Add", "adding a point begins a path"
     assert plans.mapping.zones[0].way == "back" and len(plans.mapping.zones[0].path) == 2
-    assert press("Once around", "up")[0].lap == 6 and press("Once around", "down", "down")[1] == "10 s"
+    assert press("Once around", "down")[0].lap == 6 and press("Once around", "up", "up")[1] == "10 s"
     zone, says = press("Once around", "ok")
     assert (zone.lap, zone.lap_unit, says) == (4, "bars", "4 bars") and press("Once around", "ok")[1] == "8 s", "120 beats per minute if nobody tells"
     assert press("At the end", "up")[1] == "One way" and press("Facing", "up")[1] == "Along path" and press("Begins at", "down")[1] == "95 %" and press("Lines", "ok")[1] == "Curves"

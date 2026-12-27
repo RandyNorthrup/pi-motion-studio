@@ -19,7 +19,7 @@ const NOTHING = {
   hidden: "No visual is hidden.",
 };
 const KEYS = [  // what, and how: controller, keyboard, mouse
-  ["Next visual", "RT or A / R2 or Cross", "Space or →", "Wheel button"],
+  ["Another visual", "RT or A / R2 or Cross", "Space or →", "Wheel button"],
   ["Previous visual", "LT or B / L2 or Circle", "Backspace or ←", "Side button"],
   ["Go to a number", "In the bar: Visual", "Type the number", "In the bar: Visual"],
   ["Blackout", "View / Create", ". or 0", ""],
@@ -242,7 +242,7 @@ function show() {
   const now = status.show || {};
   picture($("now-picture"), now.id);
   const coming = now.coming || asked.id === now.id && asked.until > Date.now();
-  text("now-name", !now.name ? "Loading visuals…" : coming ? "The visual that you want is loading…" : `#${now.id}  ${now.name}`);
+  text("now-name", !now.name ? "Loading visuals…" : coming ? `${now.loading || "The visual that you want"} is loading…` : `#${now.id}  ${now.name}`);
   const away = status.mapping?.show === false;        // the mapping or a ready show has visuals of its own, so nobody sees this one
   for (const id of ["back", "next", "like", "hide"]) $(id).disabled = !now.id || id === "back" && now.first && !coming && !away || away && (id === "like" || id === "hide");
   $("like").setAttribute("aria-pressed", String(Boolean(now.liked)));

@@ -132,7 +132,7 @@ def test_no_menu_and_no_editor_while_the_show_is_live(stage, player, gallery):
     player.type("F5")
     assert not player.desk.open, "a wrong key opens nothing in front of people, but the bar leads here"
     player.desk.do("ready")
-    player.press("A")
+    gallery._do("words")
     assert "map" in [what for what, *_ in gallery._rows()]
     gallery._do("map")
     assert player.desk.open == "ready" and "Live" in studio.toast[0]

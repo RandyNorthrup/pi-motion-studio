@@ -50,6 +50,25 @@ def crossing(points):
     return False
 
 
+def on_stage(points):
+    """Which share of an outline is on the stage, from 0 to 1. ``points`` lie between 0 and 1 there. For one that is larger than the stage, the share of the stage that it covers."""
+    size = min(1.0, abs(area(points)))
+    rest = [(float(x), float(y)) for x, y in points]
+    for axis, edge, side in (0, 0.0, 1), (0, 1.0, -1), (1, 0.0, 1), (1, 1.0, -1):      # what is beyond each edge goes
+        kept = []
+        for before, here in zip((rest[-1:] + rest[:-1]), rest, strict=True):
+            was, now = (before[axis] - edge) * side, (here[axis] - edge) * side
+            if (was < 0) != (now < 0):
+                part = was / (was - now)
+                kept.append(tuple(a + (b - a) * part for a, b in zip(before, here, strict=True)))
+            if now >= 0:
+                kept.append(here)
+        rest = kept
+        if len(rest) < 3:
+            return 0.0
+    return abs(area(rest)) / size if size else 1.0
+
+
 def perspective(corners):
     """The matrix that leads from the unit square to four corners."""
     (x0, y0), (x1, y1), (x2, y2), (x3, y3) = np.asarray(corners, np.float64)

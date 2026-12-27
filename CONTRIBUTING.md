@@ -45,7 +45,9 @@ cargo test
 
 A new setting is one line in `SETTINGS` of `studio.py`. The server accepts it from there, saves it, and knows its default.
 
-A new button of the controller or the keyboard also gets its line in `helpsheet.py`, so that the help stays true.
+A new button of the controller or the keyboard, or a new gesture of a finger, also gets its line in `helpsheet.py`, so that the help stays true. Hints on the projection come from `Inputs.say`, which knows what somebody has used last.
+
+Names of visuals go through `polite.py` before anybody sees them. Its two lists are the only place for rude words.
 
 ## Screens and pictures
 

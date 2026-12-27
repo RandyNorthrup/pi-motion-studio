@@ -98,6 +98,7 @@ class Act:
         else:
             sheet, took, self._next = self._sheet, self._next.result(), None
             sheet.lay(address, room)
+        self.canvas.hand = steer
         if steer is not None:
             steer.bend(sheet.grid, 1 / fps)
         self.canvas.draw(sheet, sheet.time, age=self.age, fps=fps, frame=self.frames, progress=progress)
@@ -120,6 +121,8 @@ class Player:
         self.now = self.old = self.melt = None          # the visual that is on, the one that is leaving, and how
         self.change, self._length, self._turn, self._way = 1.0, SHORT, 0.0, "melt"
         self._coming, self._chosen = None, False        # a visual on its way, and whether it was chosen by a function
+        self._asks = 0                                  # how many times somebody has asked for one
+        self.ahead = None                               # the number and the name of the one on its way, as soon as it has been chosen
         self._getting_ready = None                      # the next picture and its shaders while they are compiled
         self._broken = set()                            # numbers of visuals
         self._mixed, self._peek = None, None
@@ -136,14 +139,16 @@ class Player:
     def _ask(self, what):
         """Fetch a visual. ``what`` is its number, or a function that chooses one."""
         self._chosen = callable(what)
-        self._coming = self.house.worker.submit(self._fetch, what)
+        self._asks += 1
+        self._coming = self.house.worker.submit(self._fetch, what, self._asks)
 
-    def _fetch(self, what):
-        """(number, picture or None, what is wrong with it or None)"""
+    def _fetch(self, what, ask):
+        """(number, picture or None, what is wrong with it or None). If somebody has asked again meanwhile, nobody takes this one, and it is only chosen."""
         number = None if callable(what) else what
         try:
             number = what() if callable(what) else what
-            picture = self.house.library.picture(number) if number is not None else None
+            self.ahead = None if number is None else (number, self.house.library.name(number))
+            picture = self.house.library.picture(number) if number is not None and ask == self._asks else None
         except sqlite3.Error as error:
             # Perhaps somebody has just copied another collection over this one.
             log.error("cannot read the collection: %s", error)
@@ -206,6 +211,8 @@ class Player:
         elif picture.thumb is not None:
             fresh.canvas.feed(Texture.from_array(self.ren, picture.thumb))
         self.old, self.now, self.melt = self.now, fresh, Melt(self.ren, plain=way != "melt")
+        if self.ahead and self.ahead[0] == picture.id:
+            self.ahead = None
         self.change, self._turn, self._length, self._way = 1.0 if way == "cut" else 0.0, 1.0, max(seconds, 1e-3), way
         self._dark, self._help = 0, None
 

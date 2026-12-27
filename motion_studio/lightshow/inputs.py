@@ -38,6 +38,8 @@ FIRST, AGAIN = 0.4, 0.11  # seconds until a held button counts again
 TAP = 0.8               # seconds until the button in the middle counts as held. That belongs to Pi Home, and a short press to the help
 DEVICES = Path("/proc/bus/input/devices")
 NOT_MICE = re.compile(r"controller|gamepad|joystick|dualsense|dualshock|playstation|xbox|valve|steam|nintendo|joy-?con", re.IGNORECASE)
+# An explanation is written for buttons. A finger does the same things in other words.
+FINGER = ("Up and down:", "< and >:"), ("Left and right change", "A tap changes"), ("Press", "Tap"), ("press", "tap")
 REST = 0.16             # how far a stick may be off its middle at rest
 FULL = 32767
 
@@ -73,7 +75,7 @@ class Inputs:
         self.moved = 0.0                # seconds since then
         self.arrow = False              # whether that was a mouse. A finger needs no pointer
         self.began = 0, 0               # where its button went down, or the finger
-        self.touched = False            # whether a finger was the last that did something
+        self.used = "keys"              # what somebody has worked with last: "pad", "keys" (or the mouse) or "finger". The hints on the projection follow that
         self._finger = None             # the one that counts as the mouse
         self._fingers = {}              # all of them: seconds since each did something, and where
         self.touches, self._touches = [], []            # "down", "move" or "up", number, x, y of every finger before the last ``take``, and since then
@@ -127,7 +129,9 @@ class Inputs:
 
     def _point(self, place, arrow=True):
         self.pointer = min(SCREEN_W - 1, max(0, place[0])), min(SCREEN_H - 1, max(0, place[1]))
-        self.moved, self.arrow, self.touched = 0.0, arrow, not arrow
+        self.moved, self.arrow = 0.0, arrow
+        if self.touched != (not arrow):
+            self.used = "finger" if not arrow else "keys"
 
     def _touch(self, event):
         """All fingers on a touch screen, or on the page of Pi Home that shows the display. The first one is a mouse with its button held as well."""
@@ -168,7 +172,7 @@ class Inputs:
 
     def _press(self, name, *, finger=False):
         if name:
-            self.touched = finger
+            self.used = "finger" if finger else "pad" if name.startswith(("pad", "stick")) else "keys"
             if name == "mouse":
                 self.began = self.pointer
             self.pressed.append(name)
@@ -188,7 +192,7 @@ class Inputs:
             log.warning("cannot use a controller: %s", error)
             return
         if number not in self.pads:
-            self.pads[number] = pad
+            self.pads[number], self.used = pad, "pad"
             log.info("controller: %s", pad.name)
             self.pressed.append("pad new")
 
@@ -235,6 +239,26 @@ class Inputs:
         news = self.pressed, self.typed, self.drags, self.wheel
         self.pressed, self.typed, self.drags, self.wheel = [], "", [], 0
         return news
+
+    @property
+    def touched(self):
+        """Whether a finger was the last that did something."""
+        return self.used == "finger"
+
+    @property
+    def by_pad(self):
+        """Whether hints name the buttons of a controller."""
+        return self.used == "pad" and bool(self.pads)
+
+    def say(self, pad, keys, finger=""):
+        """Of three hints, the one for what somebody works with."""
+        return finger if self.touched else pad if self.by_pad else keys
+
+    def told(self, about):
+        """An explanation in the words for what somebody works with."""
+        for said, instead in FINGER if self.touched else ():
+            about = about.replace(said, instead)
+        return about
 
     @property
     def playstation(self):

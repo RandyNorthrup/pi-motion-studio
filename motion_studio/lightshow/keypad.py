@@ -2,6 +2,7 @@
 
 from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, KEY, PANEL, SOFT, WHITE
+from .helpsheet import buttons_of
 
 WORDS = {
     "pad a": "ok", "pad b": "close", "pad x": "erase", "pad y": "shift", "pad menu": "done", "pad view": "blackout", "pad home": "help", "f1": "help",
@@ -109,19 +110,23 @@ class Keypad:
         return None
 
     # -- how it looks -------------------------------------------------------------------------
-    def draw(self, alpha, playstation, pads):
-        shown = self.title, self.rows, self.text, self.small, self.row, self.at, playstation, pads, self.preview
-        self.gfx.keep("keypad", shown, lambda: self._paint(1.0, playstation, pads), alpha)
+    def _ways(self, inputs):
+        """What the other buttons do."""
+        names, button = buttons_of(inputs.playstation), self.button.lower()
+        letters = "" if self.rows is NUMBER else f"{names['y']}: {'large' if self.small else 'small'} letters   "
+        return inputs.say(f"{names['x']}: delete   {letters}{names['menu']}: {button}   {names['b']}: cancel", f"Enter: {button}   Esc: cancel", "Tap the picture: cancel")
 
-    def _paint(self, alpha, playstation, pads):
+    def draw(self, alpha, inputs):
+        shown = self.title, self.rows, self.text, self.small, self.row, self.at, self._ways(inputs), self.preview
+        self.gfx.keep("keypad", shown, lambda: self._paint(1.0, shown[-2]), alpha)
+
+    def _paint(self, alpha, ways):
         gfx, top = self.gfx, H - self.high
         wide = 3 * (KEY_W * 1.5 + GAP) + 40 if self.rows is NUMBER else 10 * (KEY_W + GAP) + 40
         left = self.middle - wide / 2
         gfx.rect(0, top, W, self.high, PANEL, alpha)
         gfx.text(self.text or self.title, left + 22, top + 28, 30, WHITE if self.text else SOFT, align=0.0, alpha=alpha, fit=wide - 44)
-        if pads and self.rows is not NUMBER:
-            x, y, menu = ("Square", "Triangle", "Options") if playstation else ("X", "Y", "Menu")
-            gfx.text(f"{x}: delete   {y}: small letters   {menu}: {self.button.lower()}", left + 22, top + 58, 18, SOFT, align=0.0, alpha=alpha, fit=wide - 44)
+        gfx.text(ways, left + 22, top + 58, 18, SOFT, align=0.0, alpha=alpha, fit=wide - 44)
         for row in range(len(self.rows)):
             for at, (key, x, width) in enumerate(self._keys(row)):
                 here = (row, at) == (self.row, self.at)

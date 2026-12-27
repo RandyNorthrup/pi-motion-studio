@@ -324,7 +324,7 @@ class Stage:
         self.active = [stream for stream in dict.fromkeys(shown.values()) if stream.moving]
         if self._show is None or self._show not in self.active:
             lights._tell(now)
-        if not with_show:
+        if not with_show or not plans.show_is_on:
             self._without_show(shown)
         self._move(mapping, shown)
         self._compose(mapping, shown)

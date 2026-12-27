@@ -11,7 +11,7 @@ from motion_studio.lightshow.drive import Drive
 from motion_studio.lightshow.effectdesk import OTHER
 from motion_studio.lightshow.effects import GROUPS, KINDS, read_all
 from motion_studio.lightshow import ears as hearing, keypad, shapepicker
-from motion_studio.lightshow.helpsheet import SCREENS
+from motion_studio.lightshow.helpsheet import SCREENS, SHEETS
 from motion_studio.lightshow.mapdesk import FOUND, LAYERS, MAPPING, MOVEMENT, ZONES
 from motion_studio.lightshow.mapping import Content, sent, with_form
 from motion_studio.lightshow.shows import CATALOG
@@ -23,7 +23,7 @@ ZONE, LAYER, PLACE, PHONE = "The big window above the bar on the left", "A layer
 COUPLE = "Maximiliana Zoë & Bartholomäus Jørgensen"
 CARD = "Focusrite Scarlett 18i20 3rd Generation USB Audio"
 NAMES = LONG[:12], ZONE[:12], LAYER[:12], PLACE[:12], PHONE[:12], CARD[:12]
-CONTROLLERS = {"xbox": "Xbox Series X Controller", "playstation": "DualSense Wireless Controller", "steam": "Steam Deck Controller", "keyboard": ""}
+CONTROLLERS = {"xbox": "Xbox Series X Controller", "playstation": "DualSense Wireless Controller", "steam": "Steam Deck Controller", "keyboard": "", "finger": ""}
 
 
 class Longest:
@@ -51,7 +51,8 @@ def studio(studio):
 def screen(request, stage, player, monkeypatch):
     """A function that checks what is open now."""
     desk = player.desk
-    desk.inputs.pads = {1: SimpleNamespace(name=CONTROLLERS[request.param], get_axis=lambda _axis: 0)} if request.param != "keyboard" else {}
+    desk.inputs.pads = {1: SimpleNamespace(name=CONTROLLERS[request.param], get_axis=lambda _axis: 0)} if CONTROLLERS[request.param] else {}
+    desk.inputs.used = "pad" if desk.inputs.pads else "finger" if request.param == "finger" else "keys"
     monkeypatch.setattr(desk, "lights", Longest(desk.lights))
 
     def check(what):
@@ -90,7 +91,7 @@ def test_the_help_for_every_screen(screen, monkeypatch):
     screen.desk.open = "help"
     for name in SCREENS:
         monkeypatch.setattr(screen.desk, "_draw_help", lambda alpha, name=name: screen.desk.sheet.draw(alpha, name))
-        for screen.desk.sheet.table in False, True:
+        for screen.desk.sheet.sheet in SHEETS:
             screen.check(name)
 
 

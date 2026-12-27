@@ -41,8 +41,9 @@ class ReadyDesk:
         self._pictures, self._large, self._asked = {}, None, False
 
     def begin(self):
-        """Open the wall, at the show that is on."""
-        self.page, on = "wall", self.shows.on()
+        """Open the line of the show that is on, or else the wall."""
+        on = self.shows.on()
+        self.page, self.row = "strip" if on else "wall", 0
         if on:
             self.group = tuple(GROUPS).index(CATALOG[on].group)
             self.spot = self._keys().index(on)
@@ -56,7 +57,7 @@ class ReadyDesk:
         return [key for key, show in CATALOG.items() if show.group == group]
 
     def back(self):
-        """From a card back to the wall. Returns whether there was a way back."""
+        """From a card back to the wall. The line closes. Returns whether there was a way back."""
         if self.page != "card":
             return False
         self.page = "wall"
@@ -81,7 +82,7 @@ class ReadyDesk:
             if field.options:
                 yield field.key, field.label, dict(field.options)[value], "Left and right change it."
             else:
-                yield field.key, field.label, value or "None", "Press to type. Empty is fine too." if not field.usual() else "Press to type something else."
+                yield field.key, field.label, value or "Empty", "Press to type. Empty is fine too." if not field.usual() else "Press to type something else."
         if on:
             yield "map", "Make it yours", "", "Opens the editor. Move, change or delete everything, and save it under a name."
         if on:
@@ -118,8 +119,10 @@ class ReadyDesk:
         elif what == "start":
             self._start()
         elif what == "words":
-            desk.open = "ready"
             self._open(self.shows.on())
+            self.row = 1        # the first of the words
+        elif what == "wall":
+            self.page = "wall"
         elif what == "next":
             studio.show_wish = "next"
         elif what == "map":
@@ -151,11 +154,13 @@ class ReadyDesk:
     def _buttons(self):
         """(what, caption, explanation) of the line."""
         parts, show = self.shows.parts(), CATALOG.get(self.shows.on())
-        yield "done", "Done", "Closes this menu. The show goes on. The button Shows in the bar opens it again."
-        yield "next", "Next part" if len(parts) > 1 else "Next visual", f"The parts of this show: {', '.join(parts)}. Next goes on, also without this line." if len(parts) > 1 else "Another visual. Next does the same, also without this line."
+        yield "done", "Done", "Closes this line. The show goes on. The button Shows in the bar opens the line again."
+        key = self.desk.inputs.say(buttons_of(self.desk.inputs.playstation)["r2"], "Space", "A quick stroke to the left")
+        yield "next", "Next part" if len(parts) > 1 else "Another visual", f"{'Goes on through ' + ', '.join(parts) if len(parts) > 1 else 'Brings another visual'}. {key} does that too while no menu is open."
         if show and show.fields:
             yield "words", "Words", "Change the name and the other words of this show."
         yield "map", "Make it yours", "Opens the editor. Move, change or delete everything, and save it under a name."
+        yield "wall", "All shows", "The wall with all shows, to start another one."
         yield "end", "End this show", f"What was there before comes back. It is also saved as {self.shows.kept}." if self.shows.kept and self.shows.can_go_back else "What was there before comes back."
 
     # -- what people do -----------------------------------------------------------------------------
@@ -209,14 +214,19 @@ class ReadyDesk:
     def _card_at(self, spot):
         return W / 2 + (spot % COLUMNS - (COLUMNS - 1) / 2) * STEP_X, TOP + spot // COLUMNS * STEP_Y
 
+    @staticmethod
+    def _place(count):
+        """How much room each of so many buttons has."""
+        return min(PLACE, (W - 20) / count)
+
     def _button_at(self, number, count):
-        return W / 2 + (number - (count - 1) / 2) * PLACE
+        return W / 2 + (number - (count - 1) / 2) * self._place(count)
 
     def under(self, x, y):
         """What is at a place: a number, "tab 0" or "tab 1", or None."""
         if self.page == "strip":
             count = len(list(self._buttons()))
-            at = round((x - self._button_at(0, count)) / PLACE)
+            at = round((x - self._button_at(0, count)) / self._place(count))
             return at if abs(y - STRIP_Y) < 30 and 0 <= at < count else None
         if self.page == "card":
             at = round((y - ROWS_TOP) / ROW)
@@ -254,24 +264,24 @@ class ReadyDesk:
         if self.page == "strip" and self.desk.idle > PATIENCE:
             self.desk.open = ""
             return
-        inputs = self.desk.inputs
-        names = buttons_of(inputs.playstation) if inputs.pads else None
-        {"wall": self._draw_wall, "card": self._draw_card, "strip": self._draw_strip}[self.page](alpha, names)
+        {"wall": self._draw_wall, "card": self._draw_card, "strip": self._draw_strip}[self.page](alpha)
 
-    def _draw_wall(self, alpha, names):
+    def _draw_wall(self, alpha):
         keys = self._keys()
         pictures = {key: picture for key in keys if isinstance(picture := self._pictures.get(key), Texture)}
-        shown = alpha, self.group, self.spot, self.shows.on(), names and names["r1"], tuple(pictures.values())
-        self.gfx.keep("ready", ("wall", *shown), lambda: self._paint_wall(alpha, keys, pictures, names))
+        names = buttons_of(self.desk.inputs.playstation)
+        ways = self.desk.inputs.say(f"{names['l1']}, {names['r1']}: the other page     {names['b']}: close", "Page up, page down: the other page     Esc: close", "Tap beside the shows: close")
+        shown = alpha, self.group, self.spot, self.shows.on(), ways, tuple(pictures.values())
+        self.gfx.keep("ready", ("wall", *shown), lambda: self._paint_wall(alpha, keys, pictures, ways))
 
-    def _paint_wall(self, alpha, keys, pictures, names):
+    def _paint_wall(self, alpha, keys, pictures, ways):
         gfx, on = self.gfx, self.shows.on()
         gfx.screen(BLACK, 0.93 * alpha)
         gfx.text("Ready shows", 58, 48, 40, WHITE, align=0.0, alpha=alpha)
         gfx.text("Nothing is lost: when a show ends, what you have now comes back.", W - 58, 48, 22, SOFT, align=1.0, alpha=alpha)
         for number, name in enumerate(GROUPS.values()):
             gfx.text(name, TABS[number], 96, 28, AMBER if number == self.group else SOFT, align=0.0, alpha=alpha)
-        gfx.text(f"{names['l1']}, {names['r1']}: the other page" if names else "Page up, page down: the other page", W - 58, 96, 20, SOFT, align=1.0, alpha=alpha)
+        gfx.text(ways, W - 58, 96, 20, SOFT, align=1.0, alpha=alpha)
         for spot, key in enumerate(keys):
             x, y = self._card_at(spot)
             chosen = spot == self.spot
@@ -297,14 +307,15 @@ class ReadyDesk:
                 lines[-1] = longer
         return lines
 
-    def _draw_card(self, alpha, names):
-        rows = list(self._rows())
+    def _draw_card(self, alpha):
+        rows, names = list(self._rows()), buttons_of(self.desk.inputs.playstation)
         self.row = min(self.row, len(rows) - 1)
-        typing = self.desk.open == "keys"
-        shown = alpha, self.key, self.row, tuple(rows), names and names["b"], self._large, typing
-        self.gfx.keep("ready", ("card", *shown), lambda: self._paint_card(alpha, rows, names, typing))
+        ways = self.desk.inputs.say(f"{names['b']}: all shows     {names['l1']}, {names['r1']}: the next one", "Esc: all shows     Page up, page down: the next one", "Tap beside the rows: all shows")
+        about, typing = self.desk.inputs.told(rows[self.row][3]), self.desk.open == "keys"
+        shown = alpha, self.key, self.row, tuple(rows), about, ways, self._large, typing
+        self.gfx.keep("ready", ("card", *shown), lambda: self._paint_card(alpha, rows, about, ways, typing))
 
-    def _paint_card(self, alpha, rows, names, typing):
+    def _paint_card(self, alpha, rows, about, ways, typing):
         gfx, show, left = self.gfx, CATALOG[self.key], 58
         gfx.screen(BLACK, 0.93 * alpha)
         gfx.text(show.title, left, 72, 46, WHITE, align=0.0, alpha=alpha, fit=1000)
@@ -323,10 +334,10 @@ class ReadyDesk:
         examples = " The words in the picture are examples." if any(field.key.startswith("name") for field in show.fields) else ""
         for number, line in enumerate(self._wrapped(show.about + examples, 23, LARGE[0])):
             gfx.text(line, left, 446 + number * 30, 23, SOFT, align=0.0, alpha=alpha)
-        gfx.text(rows[self.row][3], ROW_X - ROW_W / 2, ROWS_TOP + len(rows) * ROW + 4, 22, WHITE, align=0.0, alpha=alpha, fit=ROW_W)
-        gfx.text(f"{names['b']}: all shows     {names['l1']}, {names['r1']}: the next one" if names else "Escape: all shows     Page up, page down: the next one", W - 58, H - 36, 22, SOFT, align=1.0, alpha=alpha)
+        gfx.text(about, ROW_X - ROW_W / 2, ROWS_TOP + len(rows) * ROW + 4, 22, WHITE, align=0.0, alpha=alpha, fit=ROW_W)
+        gfx.text(ways, W - 58, H - 36, 22, SOFT, align=1.0, alpha=alpha)
 
-    def _draw_strip(self, alpha, _names):
+    def _draw_strip(self, alpha):
         buttons = list(self._buttons())
         self.row = min(self.row, len(buttons) - 1)
         show = CATALOG.get(self.shows.on())
@@ -340,5 +351,5 @@ class ReadyDesk:
         gfx.text(buttons[chosen][2], 28, STRIP_Y - 52, 24, WHITE, align=0.0, alpha=alpha, fit=W - 56)
         for number, (_, caption, _about) in enumerate(buttons):
             x = self._button_at(number, len(buttons))
-            gfx.plate(x, STRIP_Y + 4, PLACE - 10, 52, AMBER if number == chosen else KEY, alpha, 6)
-            gfx.text(caption, x, STRIP_Y + 4, 26, BLACK if number == chosen else WHITE, alpha=alpha, fit=PLACE - 30)
+            gfx.plate(x, STRIP_Y + 4, self._place(len(buttons)) - 10, 52, AMBER if number == chosen else KEY, alpha, 6)
+            gfx.text(caption, x, STRIP_Y + 4, 26, BLACK if number == chosen else WHITE, alpha=alpha, fit=self._place(len(buttons)) - 30)

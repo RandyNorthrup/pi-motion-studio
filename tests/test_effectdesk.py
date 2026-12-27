@@ -188,7 +188,7 @@ def test_without_a_mapping_only_everything_has_effects(player, stage):
     assert not stage.studio.plans.on and effects.layer == "" and [row.label for row in effects.rows] == ["Add an effect", "Layers"]
     go(player, effects, "Layers")
     player.press("A")
-    assert stage.studio.plans.on and "Crossfader" in [row.label for row in effects.rows]
+    assert stage.studio.plans.on and effects.owners == ("", "l1")
 
 
 def test_what_somebody_else_deletes_is_not_open_any_more(effects, player, stage):
@@ -252,7 +252,7 @@ def test_a_finger_works_the_effects(effects, player, stage):
 
 def test_a_finger_goes_through_more_rows_than_have_room(effects, player, stage):
     plans = stage.studio.plans
-    plans.change(plans.mapping.with_effects("l1", read_all([{"id": f"e{number}", "kind": "hue"} for number in range(MOST)])))
+    plans.change(plans.mapping.with_effects("l1", read_all([{"id": f"e{number}", "kind": "hue"} for number in range(MOST)])).with_layer("l1", side="a"))
     player.swipe(EDGE + 300, FIRST + 200, -200, 0)
     assert effects.layer == "l1" and len(effects.rows) > MOST_ROWS and effects._seen()[0][0] is effects.rows[0]
     player.swipe(EDGE + 60, FIRST + 300, 0, -90)

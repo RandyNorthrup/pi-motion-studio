@@ -131,7 +131,7 @@ class Studio:
 
         What somebody has made or allowed stays: favorites, mappings, setlists, the password, phones and computers. So does
         ``live``, because the audience may be there. All of them end a ready show, which would not be itself without its effects,
-        and take the effects and the sides of the crossfader away as well. Undo brings those back.
+        take the effects and the sides of the crossfader away as well, which Undo brings back, and switch the mapping off.
         """
         self.apply({name: DEFAULTS[name] for name in names or DEFAULTS if names or name != "live"})
         if "mix" in names or not names:
@@ -140,6 +140,7 @@ class Studio:
             with self.plans.lock:
                 self.shows.end()
                 self.plans.change(self.plans.mapping.without_effects())
+                self.plans.switch(False)
             self.sounds.reset()
 
     def stay(self):
@@ -221,10 +222,10 @@ class Studio:
             config.update(**entries)
 
     def set_toast(self, text, kind="info", seconds=2.4, *, quiet=False):
-        """A short note on the projection, on the phones and on control surfaces. A ``quiet`` one never covers a running show: the projection has it only while a menu is open."""
+        """A short note on the projection, on the phones and on control surfaces. A ``quiet`` one never covers a running show, nor the card with the code: the projection has it only while a menu is open."""
         now = time.monotonic()
         with self.lock:
-            self.toast = text, TOAST_COLORS[kind], 0.0 if quiet and not self.menu and not self.show_qr_overlay else now + seconds
+            self.toast = text, TOAST_COLORS[kind], 0.0 if quiet and (not self.menu or self.show_qr_overlay) else now + seconds
             self.told = text, now + seconds
             self.notes += bool(text)
 
