@@ -1,5 +1,5 @@
 /* Runs the examples of gestures.json through the code of the page. test_gestures.py calls it and compares. */
-const { change, carried, Hands } = require("../motion_studio/web/gestures.js");
+const { motion, carried, Hands } = require("../motion_studio/web/gestures.js");
 const { changes, hands } = require("./gestures.json");
 
 const name = ({ kind, zone, place, fingers }) => [kind + (place >= 0 ? place : ""), zone || "-", ...fingers].join(" ");
@@ -18,6 +18,6 @@ function play({ steps, slack = 0 }) {
 }
 
 process.stdout.write(JSON.stringify({
-  changes: changes.map(({ before, now, limits, places }) => { const how = change(before, now, limits); return { places: carried(how, places), turn: how[4] }; }),
+  changes: changes.map(({ before, now, limits, places }) => { const how = motion(before, now, limits); return { places: carried(how, places), turn: how[4] }; }),
   hands: hands.map(play),
 }));

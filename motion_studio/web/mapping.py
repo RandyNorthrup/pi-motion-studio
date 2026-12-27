@@ -128,7 +128,7 @@ def _find(studio, data):
     if not finder.works():
         raise Mistake(finder.NO_OPENCV)
     if studio.live:
-        raise Mistake("the show is live. Switch to Setup first, because the projection has to show patterns")
+        raise Mistake("the search needs patterns on the projection, and only the show may appear there now. Change that first: System, In front of people")
     if how == "camera":
         if data.get("camera") not in {camera["id"] for camera in finder.cameras()}:
             raise Mistake("this camera is not there any more")

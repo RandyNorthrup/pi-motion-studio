@@ -30,9 +30,6 @@
     <nav id="tabs" aria-label="Sections">
       <button data-tab="show">Show</button><button data-tab="library">Library</button><button data-tab="mapping">Mapping</button><button data-tab="effects">Effects</button><button data-tab="system">System</button>
     </nav>
-    <div id="live" class="choice" role="group" aria-label="Projection">
-      <button data-live="false">Setup</button><button data-live="true">Live</button>
-    </div>
   </header>
 
   <div class="pages">
@@ -40,12 +37,13 @@
       <p id="problem" class="problem" role="status" hidden></p>
       <div id="stranger" class="problem line" role="status" hidden><span id="stranger-name"></span><button id="stranger-use" class="main">Use it</button></div>
       <article class="monitor">
-        <div class="screen"><img id="now-picture" alt=""><b id="black" hidden>Blackout</b><i id="left" aria-hidden="true"></i></div>
+        <div class="screen" data-eye><img id="now-picture" alt=""><video id="eye" muted playsinline aria-label="What is on the projection now"></video><b id="black" hidden>Blackout</b><i id="left" aria-hidden="true"></i></div>
         <h2 id="now-name"></h2>
       </article>
       <div class="transport">
         <button id="back">Back</button>
         <button id="next" class="main">Next</button>
+        <button id="stay" aria-pressed="false"><span id="stay-name">Stay on this one</span><small id="stay-help"></small></button>
         <button id="blackout" aria-pressed="false">Blackout</button>
         <button id="fade" aria-pressed="false">Fade out</button>
         <button id="like" aria-pressed="false">Favorite</button>
@@ -91,6 +89,7 @@
     <section data-page="ready" class="stack ready">
       <div class="line ready-top"><button id="ready-back">Back</button><h2>Ready shows</h2></div>
       <div class="panel stack ready-now"></div>
+      <div class="screen only-eye" data-eye></div>
       <div id="ready-wall" class="stack"></div>
     </section>
 
@@ -115,7 +114,7 @@
       </div>
       <p id="map-off" class="problem" hidden>The projection shows one visual on the whole surface. Press Zones to use this mapping.</p>
       <p id="map-crowded" class="problem" role="status" hidden>These layers are more than the Raspberry Pi can move in time. They are already as small as they can be. Turn one off, or let it show a picture or a color.</p>
-      <div class="map-stage">
+      <div class="map-stage" data-eye>
         <svg id="map-canvas" tabindex="0" role="application" aria-label="Zones on the projection. Arrow keys move the chosen zone or corner."></svg>
         <div class="map-tools">
           <button id="map-zoom">Zoom</button>
@@ -134,6 +133,7 @@
 
     <section data-page="effects" class="effects">
       <div id="fx-off" class="problem line" hidden><span>The projection shows one visual on the whole surface, so only the effects of everything work. Layers and the crossfader need Zones.</span><button id="fx-zones">Turn on Zones</button></div>
+      <div class="screen only-eye" data-eye></div>
       <div class="panel stack fx-cross">
         <div class="line"><h3>Crossfader</h3><span id="fx-sides"></span></div>
         <div class="cross"><button id="fx-a">To A</button><input id="fx-mix" type="range" min="0" max="100" step="1" aria-label="Crossfader, from A to B"><button id="fx-b">To B</button></div>
@@ -153,6 +153,11 @@
     </section>
 
     <section data-page="system">
+      <div class="panel stack">
+        <h3>In front of people</h3>
+        <label class="switch">Only the show on the projection <input type="checkbox" data-setting="live"></label>
+        <p>Keeps menus, notes and the outlines of the mapping off the projection. Nothing else changes, and this page works as always. At the projection, this is called Live, and the bar with the menus then opens when somebody holds the Menu button, Enter or the right mouse button.</p>
+      </div>
       <div id="collection" class="panel stack" hidden>
         <h3 id="collection-title"></h3>
         <p id="collection-help"></p>
@@ -258,6 +263,7 @@
 <dialog id="map-dialog"></dialog>
 <div id="toast" class="toast" role="status"></div>
 <script src="/portal.js"></script>
+<script src="/eye.js"></script>
 <script src="/sync.js"></script>
 <script src="/setlist.js"></script>
 <script src="/gestures.js"></script>

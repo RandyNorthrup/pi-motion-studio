@@ -63,10 +63,10 @@ SOUNDS = [Input("line", "USB Audio Interface", "line"), Input("webcam", "HD Webc
 class Cable:
     """An audio input that made-up music comes out of."""
 
-    works = heard = True
+    works, heard, ahead = True, True, None
 
     def __init__(self, sound):
-        self.input, self.listen, self.close = sound, Music().listen, lambda: None
+        self.input, self.listen, self.close = sound, lambda dt, _ago=0.0, music=Music(): music.listen(dt), lambda: None
 
 
 class Scene:

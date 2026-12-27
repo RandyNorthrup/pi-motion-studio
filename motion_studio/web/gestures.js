@@ -10,7 +10,7 @@ const TOGETHER = 0.5;       // seconds in which a finger beside a shape and one 
 /* What brings the old places of one or two fingers to the new ones: [a, b, x, y, turn], for carried.
    Two fingers move, turn and size at once, around the point between them. slack are the degrees that they turn without meaning it,
    least and most the limits of the size, and near is the turn of the last time, so that it may go on after half a circle. */
-function change(before, now, { slack = 0, least = 0, most = Infinity, near = 0 } = {}) {
+function motion(before, now, { slack = 0, least = 0, most = Infinity, near = 0 } = {}) {
   let [[ox, oy]] = before, [[nx, ny]] = now, size = 1, turn = 0;
   if (before.length > 1) {
     const [[across, down], [wide, high]] = [before, now].map(([first, second]) => [second[0] - first[0], second[1] - first[1]]), far = Math.hypot(across, down);
@@ -92,7 +92,7 @@ class Hands {
   change(grip, limits = {}) {
     const fingers = grip.fingers.map((number) => this.fingers.get(number));
     if (fingers.length < 2 && !fingers[0].moved) return null;
-    const how = change(fingers.map((finger) => finger.began), fingers.map((finger) => finger.at), { near: grip.turn, ...limits });
+    const how = motion(fingers.map((finger) => finger.began), fingers.map((finger) => finger.at), { near: grip.turn, ...limits });
     [,,,, grip.turn] = how;
     return how;
   }
@@ -131,4 +131,4 @@ class Hands {
   }
 }
 
-if (typeof module !== "undefined") module.exports = { change, carried, Hands };
+if (typeof module !== "undefined") module.exports = { motion, carried, Hands };

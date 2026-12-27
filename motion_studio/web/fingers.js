@@ -75,14 +75,14 @@ function pointerDown(e) {
   const id = kind ? near.id : !touch ? zones[0] || "" : zones.includes(zoneId) ? zoneId : topOf(zones);
   const grip = hands.down(e.pointerId, at, e.timeStamp / 1000, { zone: id, zones, chosen: zoneId, corner: kind === "corner" ? place : null, stop: kind === "stop" ? place : null });
   hands.fingers.get(e.pointerId).touch = touch;
-  if (grip.zone || !touch && grip.kind === "ground") choose(grip.zone, grip.kind === "corner" ? grip.place : null, grip.kind === "stop" ? grip.place : null);
+  if (grip.zone || !touch && grip.kind === "ground") chooseZone(grip.zone, grip.kind === "corner" ? grip.place : null, grip.kind === "stop" ? grip.place : null);
   canvas.focus({ preventScroll: true });
   try { canvas.setPointerCapture(e.pointerId); } catch { /* the pointer is gone already */ }
   if (grip.zone && grip.kind !== "stop") act("point", { zone: zoneId, corner });
   drawMapping();
 }
 
-function choose(id, place = null, point = null) {
+function chooseZone(id, place = null, point = null) {
   if (id !== zoneId) part = "zones";
   [zoneId, corner, stop] = [id, place, point];
 }
@@ -123,14 +123,14 @@ function letGo() {
 function tapOn(grip, { landed, zones }, now) {
   const top = topOf(zones), beside = !top && ["zone", "ground"].includes(grip.kind);
   if (beside && tapped && now - tapped.now < TWICE && apart(landed, tapped.landed) < 2 * CORNER * fullScale()) {
-    choose(tapped.before);
+    chooseZone(tapped.before);
     look({ x: 0, y: 0, k: 1 });
     tapped = null;
     return;
   }
   tapped = beside ? { now, landed, before: zoneId } : null;
-  if (beside) choose(grip.kind === "zone" ? grip.zone : zones[0] || "");
-  else if (grip.kind === "zone") choose(top || grip.zone);
+  if (beside) chooseZone(grip.kind === "zone" ? grip.zone : zones[0] || "");
+  else if (grip.kind === "zone") chooseZone(top || grip.zone);
 }
 
 /* ---------- moving ---------- */

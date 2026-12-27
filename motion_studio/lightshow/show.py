@@ -126,6 +126,7 @@ class LightShow(Player):
             self._ask(lambda: self._next(self._random))
         elif wish is not None:
             self._ask(wish)
+            studio.stay()
         elif self._coming is None and self._getting_ready is None and not self.failed:
             if self.now is None:
                 self._ask(self._next if self.past else self._first)

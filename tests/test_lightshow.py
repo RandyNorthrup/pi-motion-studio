@@ -506,6 +506,18 @@ def test_one_visual_stays_for_good_and_after_a_restart(stage):
     assert begin(stage).picture.id == number
 
 
+def test_a_visual_that_somebody_chooses_stays(stage):
+    lights, studio = begin(stage), stage.studio
+    studio.apply({"show_order": "loop", "show_seconds": 5})
+    studio.show_wish = "next"
+    stage.run(1)
+    assert studio.show_order == "loop", "going on is no choice"
+    studio.show_wish = number = next(number for number in lights.library.ids() if number != lights.picture.id)
+    assert stage.run(5, until=lambda: lights.picture.id == number) and studio.show_order == "one"
+    stage.run(12)
+    assert lights.picture.id == number and studio.moving == "loop"
+
+
 def test_blackout_is_black_and_the_show_goes_on_behind_it(stage):
     lights = begin(stage)
     stage.studio.set_toast("A note", seconds=60)

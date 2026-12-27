@@ -112,6 +112,7 @@ class Studio:
         self.show_key = str(saved.get("show_key", ""))  # of the visual that was on last, to go on with it after a restart
         # What is on, what the controls ask for ("next", "back" or the number of a visual), and the collection.
         self.show, self.show_wish, self.library = {}, None, None
+        self.moving = self.show_order if self.show_order != "one" else "loop"  # how the visuals follow each other, once somebody wants that again
         self.ears = None
         # The mapping, what it has to say about its layers, and what somebody wants from them, see ``Stage._wishes``.
         self.plans, self.stage_report, self.layer_wishes = Plans(), {}, deque(maxlen=50)
@@ -150,6 +151,8 @@ class Studio:
             with self.lock:
                 if getattr(self, name) != value:
                     setattr(self, name, value)
+                    if name == "show_order" and value != "one":
+                        self.moving = value
                     self._dirty = self._dirty or setting.keep
         return refused
 
@@ -168,6 +171,12 @@ class Studio:
                 self.plans.change(self.plans.mapping.without_effects())
             self.choose_input("")
             self.choose_speaker("")
+
+    def stay(self):
+        """Somebody has chosen a visual, so it stays until they choose something else."""
+        if self.show_order != "one":
+            self.apply({"show_order": "one"})
+            self.set_toast("This visual stays until you change it", quiet=True)
 
     def remember_visual(self, key):
         with self.lock:
@@ -240,7 +249,7 @@ class Studio:
         with self.lock:
             return {
                 **{name: getattr(self, name) for name in SETTINGS}, "defaults": DEFAULTS, "show": self.show, "audio": self.ears.status() if self.ears else {}, "download": self.download.report(),
-                "problem": self.problem, "note": [self.notes, self.toast[0]], "fps": round(self.fps, 1), "temperature": self.temperature,
+                "moving": self.moving, "problem": self.problem, "note": [self.notes, self.toast[0]], "fps": round(self.fps, 1), "temperature": self.temperature,
                 "power_ok": self.power_ok, "home": self.home, "sync": self.sync.status() if self.sync else None,
                 "mapping": {"revision": self.plans.revision, "on": self.plans.on, **self.stage_report}, "ready": ready,
             }

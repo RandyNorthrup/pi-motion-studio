@@ -137,3 +137,12 @@ def test_uninstalling_takes_nothing_that_motion_games_needs():
     assert {auth.AUTH_FILE, library.PATH.parent, native.CACHE} < own
     assert auth.LOCAL_WIFI_META_FILE not in own, "the hotspot belongs to both"
     assert all("motion_studio" in path for path in manifest["data"]), "Pi Home refuses names of others"
+
+
+def test_a_chosen_visual_stays_and_the_way_back_is_known(studio):
+    assert studio.moving == "loop" and studio.status()["moving"] == "loop"
+    studio.stay()
+    assert studio.show_order == "one" and not studio.notes, "it stayed already, so there is nothing to tell"
+    studio.apply({"show_order": "shuffle"})
+    studio.stay()
+    assert (studio.show_order, studio.moving, studio.notes) == ("one", "shuffle", 1)

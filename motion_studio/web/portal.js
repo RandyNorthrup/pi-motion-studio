@@ -4,7 +4,7 @@ const $ = (id) => document.getElementById(id);
 const all = (query, root = document) => [...root.querySelectorAll(query)];
 
 const ORDER_HELP = {
-  one: "The visual stays until you change it, also after a restart.",
+  one: "The visual stays until you change it, also after a restart. So does one that you choose in the library.",
   loop: "The visuals follow each other in the order of the library.",
   shuffle: "Random order. Each visual comes once before any comes twice.",
 };
@@ -107,6 +107,7 @@ function signedOut() {
   csrf = "";
   $("gate").hidden = false;
   $("studio").hidden = true;
+  showEye();
 }
 
 let word = new URLSearchParams(location.search).get("in");       // from the code on the projection
@@ -195,7 +196,10 @@ function show() {
   text("ear", sound.now ? sound.now.name : now.id ? "No input: made-up music" : "");
   text("order-help", ORDER_HELP[status.show_order] || "");
   $("cycle").hidden = status.show_order === "one";
-  all("[data-live]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.live === String(status.live))));
+  const staying = status.show_order === "one";
+  $("stay").setAttribute("aria-pressed", String(staying));
+  text("stay-name", staying ? "Staying on this one" : "Stay on this one");
+  text("stay-help", staying ? "Tap to let the visuals change by themselves again" : now.left === null || now.left === undefined ? "" : `The next one comes in ${withUnit(now.left, " s")}`);
   $("problem").hidden = !status.problem;
   text("problem", status.problem || "");
   if ($("home").hidden === Boolean(status.home)) { $("home").hidden = !status.home; showKeys(showKeys.device); }
@@ -217,6 +221,7 @@ function show() {
   showFacts();
   showMapping(status.mapping);
   showReady();
+  showEye();
 
   // What the studio has to say appears here as well, because the projection is silent while it is live.
   const [count, note] = status.note || [0, ""];
@@ -369,7 +374,7 @@ async function loadVisuals(fresh) {
 async function choose(visual) {
   if (list.pool === "hidden") {
     if (await lights({ action: "hide", id: visual.id, on: false })) { toast(`${visual.name} is back`); loadVisuals(true); }
-  } else if (await lights({ action: "show", id: visual.id })) toast("Coming up");
+  } else if (await lights({ action: "show", id: visual.id })) toast("Coming up. It stays until you change it.");
 }
 
 async function judge(action, on) {
@@ -381,13 +386,13 @@ function openTab(name) {
   document.body.dataset.tab = name;
   all("#tabs button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.tab === (name === "ready" ? "show" : name))));      // the ready shows belong to the show
   scrollTo(0, 0);
+  if (csrf) showEye();
   if (name === "ready" && csrf) loadReady();
   if (name === "mapping" && csrf) loadMapping();
   if (name === "effects" && csrf) loadEffects();
   if (name === "system" && csrf) loadWays();
 }
 all("#tabs button").forEach((b) => { b.onclick = () => openTab(b.dataset.tab); });
-all("[data-live]").forEach((b) => { b.onclick = () => change({ live: b.dataset.live === "true" }); });
 all("[data-device]").forEach((b) => { b.onclick = () => showKeys(b.dataset.device); });
 for (const box of all("[data-setting]")) {
   const name = box.dataset.setting;
@@ -402,6 +407,7 @@ for (const box of all("[data-setting]")) {
     };
   } else box.onclick = (e) => { if (e.target.dataset.value) change({ [name]: e.target.dataset.value }); };
 }
+$("stay").onclick = () => change({ show_order: status.show_order === "one" ? status.moving : "one" });
 $("next").onclick = () => lights({ action: "next" });
 $("back").onclick = () => lights({ action: "back" });
 $("blackout").onclick = () => change({ blackout: !status.blackout });

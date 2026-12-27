@@ -291,7 +291,7 @@ def test_a_corner_can_be_set_exactly_while_the_view_is_zoomed(tablet):
     page = tablet(PHONE)
     page.tap(320, 320)
     assert page.js("zoneId") == "z2"
-    page.js("choose('z2', 0)")
+    page.js("chooseZone('z2', 0)")
     page.page.locator("#map-zoom").tap()
     x, y, k = page.view()
     assert k == 3 and page.page.locator("#map-zoom").text_content() == "Whole picture"

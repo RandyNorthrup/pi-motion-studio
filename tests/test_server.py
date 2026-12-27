@@ -496,7 +496,7 @@ def test_finding_zones_over_the_network(artist, studio, files, monkeypatch):
     pytest.importorskip("cv2")
     assert artist.get("/api/found.jpg").code == 404 and artist.post("/api/photo", b"early").code == 409
     studio.live = True
-    assert "Switch to Setup" in act(artist, "find", 409, how="phone")["error"]
+    assert "In front of people" in act(artist, "find", 409, how="phone")["error"]
     studio.live = False
     assert act(artist, "find", how="phone")["finder"]["state"] == "photo" and act(artist, "find", 409, how="phone")
     assert artist.post("/api/photo", b"this is no photo").code == 200
@@ -666,3 +666,56 @@ def test_the_pictures_of_the_ready_shows(artist, phone):
     assert artist.get("/ready/../forms.json").code == artist.get("/ready/nothing.jpg").code == 404
     stranger = phone("127.0.0.3")
     assert stranger.get("/ready/wedding.jpg").code == 404 and stranger.get("/api/ready").code == 401 and stranger.post("/api/ready", {"action": "undo"}).code == 401
+
+
+# -- the projection as a video ---------------------------------------------------------------------
+class Line:
+    """What Pi Home sends: a line about the video, and then the video in pieces."""
+
+    def __init__(self, *pieces):
+        self.pieces, self.closed = list(pieces), 0
+
+    def recv(self, _most):
+        if not self.pieces:
+            return b""
+        piece = self.pieces.pop(0)
+        if isinstance(piece, Exception):
+            raise piece
+        return piece
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.closed += 1
+
+
+@pytest.mark.parametrize("pieces", [
+    [b'{"codecs": "avc1.42C028"}\n', b"moov", b"moof"], [b'{"codecs": "avc1', b'.42C028"}\nmoo', b"vmoof"], [b'{"codecs": "avc1.42C028"}\nmoovmoof'],
+], ids=["the line alone", "in the middle of a word", "all at once"])
+def test_the_video_of_the_projection_is_handed_on(artist, monkeypatch, pieces):
+    line = Line(*pieces)
+    monkeypatch.setattr(web.eye, "look", lambda: line)
+    answer = artist.get("/live.mp4")
+    assert answer.code == 200 and answer.content == b"moovmoof" and answer.headers["Content-Type"] == 'video/mp4; codecs="avc1.42C028"'
+    assert answer.headers["Connection"] == "close" and line.closed == 1
+
+
+@pytest.mark.parametrize("line", [Line(), Line(b"no facts\n"), Line(b"{}\n"), Line(TimeoutError("too late"))], ids=["nothing", "nonsense", "no format", "too late"])
+def test_without_a_video_the_page_is_told_so(artist, monkeypatch, line):
+    monkeypatch.setattr(web.eye, "look", lambda: line)
+    answer = artist.get("/live.mp4")
+    assert answer.code == 503 and "no video" in answer.json["error"] and line.closed == 1
+
+
+def test_only_who_has_signed_in_sees_the_projection(phone, artist, monkeypatch, tmp_path):
+    monkeypatch.setattr(web.eye, "look", lambda: pytest.fail("nobody may look"))
+    assert phone().get("/live.mp4").code == 401 and artist.ask("HEAD", "/live.mp4").code == 405
+    monkeypatch.setattr(web.eye, "EYE", tmp_path / "eye.sock")
+    assert artist.get("/api/status").json["eye"] is False
+    (tmp_path / "eye.sock").touch()
+    assert artist.get("/api/status").json["eye"] is True
+
+
+def test_no_video_without_the_service(artist):
+    assert artist.get("/live.mp4").code == 503

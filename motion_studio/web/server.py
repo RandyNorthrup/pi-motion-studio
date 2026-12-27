@@ -17,7 +17,7 @@ from ..lightshow.touchosc import kept
 from ..overlays import other_way
 from ..qr_util import build_wifi_qr_payload, make_qr_png
 from ..studio import SETTINGS
-from . import mapping, shows
+from . import eye, mapping, shows
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +34,7 @@ PAGES = {
     "/effects.css": (WEB_DIR / "effects.css", "text/css; charset=utf-8"),
     "/effects.js": (WEB_DIR / "effects.js", "text/javascript; charset=utf-8"),
     "/setlist.js": (WEB_DIR / "setlist.js", "text/javascript; charset=utf-8"),
+    "/eye.js": (WEB_DIR / "eye.js", "text/javascript; charset=utf-8"),
     "/sync.js": (WEB_DIR / "sync.js", "text/javascript; charset=utf-8"),
     "/sync.css": (WEB_DIR / "sync.css", "text/css; charset=utf-8"),
     "/shows.js": (WEB_DIR / "shows.js", "text/javascript; charset=utf-8"),
@@ -44,7 +45,7 @@ PAGES = {
 }
 SECURITY_HEADERS = (
     ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"),
-    ("Content-Security-Policy", "default-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
+    ("Content-Security-Policy", "default-src 'self'; img-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
 )
 # Addresses phones and computers open to find out whether a network has a portal.
 PROBES = {
@@ -200,7 +201,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_status(self, _query):
         self.seen[self.client] = time.monotonic()
-        self.json(self.studio.status())
+        self.json(self.studio.status() | {"eye": eye.there()})
 
     def get_wifi(self, _query):
         wifi = load_wifi_info()
@@ -383,7 +384,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/qr/wifi.png": (get_wifi_code, False), "/api/qr/address.png": (get_address_code, False), "/api/qr/other.png": (get_other_code, False),
         "/api/mapping": (mapping.get_mapping, False), "/api/found.jpg": (mapping.get_found, False),
         "/api/effects": (mapping.get_effects, False), "/api/forms": (mapping.get_forms, False), "/api/word": (mapping.get_word, False),
-        "/api/touchosc": (get_touchosc, False), "/api/ready": (shows.get_ready, False),
+        "/live.mp4": (eye.get_eye, False), "/api/touchosc": (get_touchosc, False), "/api/ready": (shows.get_ready, False),
     }
     POST = {
         "/api/login": (post_login, True), "/api/link": (post_link, True), "/api/logout": (post_logout, True), "/api/password": (post_password, False),
