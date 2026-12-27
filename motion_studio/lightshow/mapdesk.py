@@ -232,7 +232,10 @@ class MapDesk:
     @property
     def focus(self):
         """The place of the chosen button. It stays the same button if others come or go."""
-        buttons = self.buttons
+        return self._among(self.buttons)
+
+    def _among(self, buttons):
+        """Which of these buttons is the chosen one."""
         return next((at for at, button in enumerate(buttons) if button is self._chosen), min(self._place, len(buttons) - 1))
 
     @focus.setter
@@ -241,12 +244,15 @@ class MapDesk:
         buttons = self.buttons
         self._chosen = buttons[at] if at < len(buttons) else None
 
-    @property
-    def place(self):
-        return min(120, (W - 18) / len(self.buttons))
+    @staticmethod
+    def _room(count):
+        """How much of the strip each of so many buttons gets."""
+        return min(120, (W - 18) / count)
 
-    def _at(self, number):
-        return W / 2 + (number - (len(self.buttons) - 1) / 2) * self.place
+    def _at(self, number, count=0):
+        """The middle of a button of this page, or of ``count`` buttons if somebody knows already how many there are."""
+        count = count or len(self.buttons)
+        return W / 2 + (number - (count - 1) / 2) * self._room(count)
 
     @staticmethod
     def _percent(thing, name):
@@ -874,8 +880,11 @@ class MapDesk:
 
     def under(self, x, y):
         """The number of the button at a place, or None."""
-        at = round((x - self._at(0)) / self.place)
-        return at if abs(y - self.top - ROW) < 46 and 0 <= at < len(self.buttons) else None
+        if abs(y - self.top - ROW) >= 46:
+            return None
+        count = len(self.buttons)
+        at = round((x - self._at(0, count)) / self._room(count))
+        return at if 0 <= at < count else None
 
     def touch(self, x, y):
         """A click: a button, a page, a handle, or a zone."""
@@ -883,7 +892,7 @@ class MapDesk:
         under = self.under(x, y)
         if under is not None:
             self.focus = under
-            self.press(self.desk.part(self.buttons[under], x, self._at(under), self.place))
+            self.press(self.desk.part(self.buttons[under], x, self._at(under), self._room(len(self.buttons))))
         elif 0 <= y - self.top <= STRIP:
             tab = int((x - TABS) // TAB)
             if 0 <= tab < self.count and y < self.top + 44:
@@ -968,10 +977,12 @@ class MapDesk:
         self._dodge()
         report, inputs = self.studio.stage_report, self.desk.inputs
         load = f"Pi load {report['load'] * 100:.0f} %" if report else ""
-        buttons, chosen = [(button.caption, button.value(), bool(button.change) and inputs.touched) for button in self.buttons], self.buttons[self.focus]
+        valued = [(button, value) for button in self.pages[self.page][1] if (value := button.value())]      # as ``buttons``, in one go
+        focus, buttons = self._among([button for button, _ in valued]), [(button.caption, value, bool(button.change) and inputs.touched) for button, value in valued]
+        chosen = valued[focus][0]
         about, names = inputs.told(chosen.about() if callable(chosen.about) else chosen.about), buttons_of(inputs.playstation)
         turns = inputs.say((names["l1"], names["r1"]), ("", "Tab"), ("", ""))
-        shown = self.top, self.page, self.count, self.focus, load, bool(report and report["crowded"]), about, self.desk.default_hint(chosen), turns, self._ways(), buttons
+        shown = self.top, self.page, self.count, focus, load, bool(report and report["crowded"]), about, self.desk.default_hint(chosen), turns, self._ways(), buttons
         self.gfx.keep("strip", shown, lambda: self._draw_strip(*shown), alpha)
 
     def _ways(self):
@@ -1038,7 +1049,7 @@ class MapDesk:
             self.top = 0 if above < below else H - STRIP
 
     def _draw_strip(self, top, page, count, focus, load, crowded, about, default, turns, ways, buttons):
-        gfx, end = self.gfx, TABS + TAB * count
+        gfx, end, room = self.gfx, TABS + TAB * count, self._room(len(buttons))
         gfx.rect(0, top, W, STRIP, PANEL, 0.95)
         for number, (title, _) in enumerate(self.pages[:count]):
             gfx.text(title, TABS + (number + 0.5) * TAB, top + 24, 26, AMBER if number == page else SOFT, fit=TAB - 8)
@@ -1048,11 +1059,11 @@ class MapDesk:
                 gfx.text(name, x, top + 24, 18, WHITE, fit=36)
         gfx.text(ways, W - 160, top + 24, 20, SOFT, align=1.0, fit=W - 160 - end - 56)
         gfx.text(load, W - 22, top + 24, 22, AMBER if crowded else WHITE, align=1.0)
-        self.desk.explain(top + 57, about, buttons[focus][1], self.place - 16, default)
+        self.desk.explain(top + 57, about, buttons[focus][1], room - 16, default)
         for number, (caption, value, finger) in enumerate(buttons):
-            x, here, up = self._at(number), number == focus, 7 * finger
-            gfx.plate(x, top + ROW + 4, self.place - 6, 76, AMBER if here else KEY, 1.0, 6)
-            gfx.text(caption, x, top + ROW - 14 - up, 18, BLACK if here else SOFT, fit=self.place - 11)
-            gfx.text(value, x, top + ROW + 14 - up, 25, BLACK if here else WHITE, fit=self.place - 16)
+            x, here, up = self._at(number, len(buttons)), number == focus, 7 * finger
+            gfx.plate(x, top + ROW + 4, room - 6, 76, AMBER if here else KEY, 1.0, 6)
+            gfx.text(caption, x, top + ROW - 14 - up, 18, BLACK if here else SOFT, fit=room - 11)
+            gfx.text(value, x, top + ROW + 14 - up, 25, BLACK if here else WHITE, fit=room - 16)
             for sign, side in (("<", -1), (">", 1)) if finger else ():      # where a finger goes back and on
-                gfx.text(sign, x + side * (self.place / 2 - 16), top + ROW + 30, 24, BLACK if here else WHITE)
+                gfx.text(sign, x + side * (room / 2 - 16), top + ROW + 30, 24, BLACK if here else WHITE)
