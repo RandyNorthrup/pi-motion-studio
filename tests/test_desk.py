@@ -43,8 +43,10 @@ def test_a_controller_changes_visuals_and_moves_them(stage, player):
     assert lights.steer._now[0] > 0.9 and not desk.open
     # The same controller plugged in again, and unplugged.
     player.send(pygame.CONTROLLERDEVICEADDED, device_index=0)
+    assert pad.open and desk.inputs.pads[7] is pad
     player.send(pygame.CONTROLLERDEVICEREMOVED, instance_id=7)
     stage.run(0.5)
+    assert not pad.open, "otherwise its file stays open for good"
     assert not desk.inputs.pads and abs(lights.steer._now[0]) < 0.05 and "disconnected" in studio.toast[0]
 
 

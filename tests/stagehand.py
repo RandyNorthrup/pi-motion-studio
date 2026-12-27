@@ -19,7 +19,10 @@ class Pad:
 
     def __init__(self, index):
         self.name, self.number = self.plugged[index]
-        self.axes = {}
+        self.axes, self.open = {}, True
+
+    def quit(self):
+        self.open = False
 
     def as_joystick(self):
         return SimpleNamespace(get_instance_id=lambda: self.number)
