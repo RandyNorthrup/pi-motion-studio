@@ -103,6 +103,19 @@ A Raspberry Pi 3 Model B+ shows about three demanding visuals at once. The studi
 
 [Mapping](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Mapping) · [Shapes, letters and numbers](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Shapes-Letters-and-Numbers) · [Movement](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Movement) · [Layers](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Layers) · [Setlists](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Setlists) · [Find shapes](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Find-Shapes)
 
+## Sound mixer
+
+![The sound mixer at the projection and on a phone](docs/screenshots/sound.jpg)
+
+Everything that gives sound has a strip of its own, and all of them play at once: a USB audio interface, a webcam, phones with Bluetooth, computers in the network, and other apps on the Raspberry Pi.
+
+- **Picture or speakers.** Choose for each input whether it moves the picture, comes out of the speakers, or both. With **Automatic**, the best input that has music moves the picture.
+- **A strip like on a real desk.** Fader, meter, mute and solo. Behind **More**: gain, low cut, three bands of tone, balance, mono and swapped sides, a gate against the noise of a room, and *Even out* for music that is loud and soft by turns. A microphone can make the music softer while somebody speaks.
+- **Several outputs.** HDMI, the round audio jack and USB, together or alone, each with its own volume and a delay of up to half a second, so that near and far speakers play in time. A limiter keeps the sum from distorting.
+- **From wherever you are.** The page **Sound** on a phone or a tablet, with several fingers at once, **Sound** in the bar at the projection (<kbd>F3</kbd>), and the page **Sound** in TouchOSC.
+
+The round jack of a Raspberry Pi only plays sound. To bring music in with a cable, plug in a USB adapter with a line input.
+
 ## Effects
 
 ![Effects at the projection and on a phone](docs/screenshots/effects.jpg)
@@ -180,13 +193,14 @@ flowchart LR
     Link["Computer<br>Motion Studio Link"]
   end
   subgraph Pi[Raspberry Pi]
-    Ears["Audio inputs"] --> Engine["Engine<br>C, built at the first start"] --> Show["Show<br>OpenGL ES 2, 60 frames per second"] --> Stage["Mapping<br>layers on zones"]
+    Ears["Sound mixer"] --> Engine["Engine<br>C, built at the first start"] --> Show["Show<br>OpenGL ES 2, 60 frames per second"] --> Stage["Mapping<br>layers on zones"]
     Web["Controls<br>port 8080"] <--> Show
   end
   Line --> Ears
   Bluetooth --> Ears
   Link -- "UDP, uncompressed" --> Ears
   Stage --> Projector
+  Ears -- "HDMI, jack, USB" --> Speakers
   Phone <-- "Wi-Fi hotspot" --> Web
 ```
 

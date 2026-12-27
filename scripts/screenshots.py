@@ -45,7 +45,7 @@ from motion_studio.lightshow.mapdesk import LAYERS, MAPPING, MOVEMENT, ZONES
 from motion_studio.lightshow.sync.hub import Sync
 from motion_studio.studio import Studio
 from motion_studio.web import mapping as actions, server as web
-from band import LINE, Band, two_phones
+from band import LAPTOP, LINE, Band, two_phones
 from stagehand import Pad, Player
 from test_finder import Room
 
@@ -488,11 +488,11 @@ def on_a_phone(page, scene):
     page.snap("page-map-phone")
     page.map("() => $('map-figure').click()")
     page.snap("page-shapes-phone")
-    computer = scene.studio.computers.pop("pc")
+    computer = scene.studio.computers.pop(LAPTOP.id)
     page.tab("show")
     page.page.wait_for_selector("#stranger:not([hidden])")
     page.snap("page-computer", "#stranger", 10)
-    scene.studio.computers["pc"] = computer
+    scene.studio.computers[LAPTOP.id] = computer
 
 
 def panels_on_a_phone(page):
