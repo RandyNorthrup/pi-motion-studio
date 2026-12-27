@@ -25,7 +25,7 @@ from motion_studio.lightshow.library import Entry, Library
 from motion_studio.lightshow.native import EngineError, Look, Sheet, engine
 from motion_studio.lightshow.player import SIZES, scaled
 from motion_studio.lightshow.show import LightShow
-from motion_studio.lightshow.steer import Steer
+from motion_studio.lightshow.steer import WAVE, Steer
 from scripts import import_presets
 from stagehand import begin
 
@@ -894,6 +894,91 @@ def test_the_picture_follows_the_hand(gfx, eng, hand, start, end):
     seen[seen < seen.max() * 0.6] = 0
     yy, xx = np.mgrid[:720, :1280]
     assert np.hypot((xx * seen).sum() / seen.sum() - end[0], (yy * seen).sum() / seen.sum() - end[1]) < 6
+
+
+class Painter:
+    """A visual that paints everything anew in each frame, so nothing that a hand does to the frame before can be seen."""
+
+    def __init__(self, gfx, eng, comp):
+        eng.start(5)
+        visual = presets.translate(preset(fWaveAlpha=0.0, comp_=f"shader_body {{\n{comp}\n}}"), eng.names, eng.operations)
+        effects = Effects(gfx.ren, SimpleNamespace(warp=None, comp=visual.comp, images={}), {})
+        while not effects.finish():
+            pass
+        self.ren, self.eng, self.running, self.steer = gfx.ren, eng, eng.open(visual.data), Steer()
+        self.canvas, self.calls = Canvas(gfx.ren, (640, 360), effects), 0
+        self.canvas.hand = self.steer
+
+    def run(self, frames=1):
+        """What is on the display after so many frames."""
+        for _ in range(frames):
+            self.ren.clear()
+            address, room = self.canvas.lend()
+            self.eng.frame(self.running, 1, 60, 0, address, room)
+            self.steer.advance(1 / 60)
+            self.steer.bend(self.eng.grid, 1 / 60)
+            self.canvas.draw(self.eng, 1)
+            self.canvas.show()
+            self.calls, seen = self.ren.draw_calls, self.ren.screenshot().astype(int)
+            self.ren.present()
+        return seen
+
+
+SPOT = "float2 far = (uv - float2(0.7, 0.4)) * float2(1, 0.5625);\nret = exp(dot(far, far) * -900);"
+
+
+@pytest.mark.parametrize(("hand", "end"), [
+    ({"push_x": 1}, (896 + 179, 288)), ({"push_y": -1}, (896, 288 - 179)), ({"zoom": 1}, (640 + 256 * 1.49, 360 - 72 * 1.49)), ({"turn": 1}, (904, 393)), ({"swirl": 1}, (868, 496)),
+    ({"push_x": 1, "zoom": 1}, None),
+])
+def test_the_finished_picture_goes_along_with_the_hand_on_every_visual(gfx, eng, hand, end):
+    painter = Painter(gfx, eng, SPOT)
+    before, calls = painter.run(), painter.calls
+    assert painter.steer.net() is None and np.array_equal(painter.run(), before), "nothing happens while nobody touches it"
+    painter.steer.__dict__.update(hand)
+    seen = painter.run(60)[:, :, 1].astype(float)
+    assert painter.calls == calls, "it takes no further pass"
+    seen[seen < 150] = 0
+    yy, xx = np.mgrid[:720, :1280]
+    x, y = (xx * seen).sum() / seen.sum(), (yy * seen).sum() / seen.sum()
+    assert end is None or np.hypot(x - end[0], y - end[1]) < 8, (x, y)
+    painter.steer.__dict__.update(dict.fromkeys(hand, 0))
+    assert np.array_equal(painter.run(90), before), "it comes back when the hand lets go"
+
+
+def test_a_stroke_takes_the_finished_picture_along(gfx, eng):
+    painter = Painter(gfx, eng, SPOT)
+    before = painter.run()
+    for _ in range(10):
+        painter.steer.stroke(896, 288, 10, 0)
+        seen = painter.run()
+    assert np.abs(seen - before)[288, 896:990].max() > 60 and np.array_equal(seen[:, :500], before[:, :500])
+    assert np.array_equal(painter.run(120), before)
+
+
+@pytest.mark.parametrize("paint", ["ret = 0;", "ret = 1;", "ret = 0.5;", SPOT])
+def test_a_splash_is_a_ring_of_light_on_every_picture(gfx, eng, paint):
+    painter = Painter(gfx, eng, paint)
+    before = painter.run()
+    painter.steer.splash(500, 300)
+    seen = np.abs(painter.run(18) - before).max(-1)
+    yy, xx = np.mgrid[:720, :1280]
+    far = np.hypot(xx - 500, yy - 300) / 1280
+    on = np.abs(far - 0.3 * WAVE) < 0.03
+    assert seen[on].max() > 70 and (seen[on] > 20).mean() > 0.4
+    if paint != SPOT:
+        assert not seen[far < 0.2].any() and not seen[far > 0.35].any()
+    assert np.array_equal(painter.run(40), before), "it runs out"
+
+
+def test_the_edge_of_a_picture_that_is_pushed_is_its_mirror_image():
+    steer = Steer()
+    steer.push_x, steer.push_y, steer.turn, steer.zoom = 1, 1, 1, -1
+    for _ in range(100):
+        steer.advance(1 / 60)
+    _, points = steer.net()
+    u, v = (points[:, 0] + 1) / 2 + points[:, 2], (1 - points[:, 1]) / 2 + points[:, 3]
+    assert min(u.min(), v.min()) >= -1e-6 and max(u.max(), v.max()) <= 1 + 1e-6 and np.ptp(u) > 0.7
 
 
 def test_strokes_and_splashes_stay_where_they_are():

@@ -53,7 +53,7 @@ _SIGNATURES = {
     "glUniform3f": (None, _i, _f, _f, _f), "glUniform4f": (None, _i, _f, _f, _f, _f),
     "glUniform4fv": (None, _i, _i, _p), "glUniformMatrix4fv": (None, _i, _i, _b, _p), "glDeleteProgram": (None, _u),
     "glEnableVertexAttribArray": (None, _u), "glDisableVertexAttribArray": (None, _u),
-    "glVertexAttribPointer": (None, _u, _i, _e, _b, _i, _p),
+    "glVertexAttribPointer": (None, _u, _i, _e, _b, _i, _p), "glVertexAttrib2f": (None, _u, _f, _f),
 }
 
 

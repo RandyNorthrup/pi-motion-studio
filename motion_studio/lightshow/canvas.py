@@ -259,6 +259,7 @@ class Canvas:
         self._blurs = []
         self._finished, self._stale = None, True  # the picture as people see it, if a shader makes it or somebody has asked for it
         self._look = None                   # how to show the last frame, unless a shader did it
+        self.hand = None                    # a ``Steer`` on which the finished picture hangs
         self.bend = [ren.grid_shader(_variant(BEND, WRAP=wrap)) for wrap in (False, True)]
         self.looks = {parts: ren.shader(_variant(SHOW, WRAP=parts[0], ECHO=parts[1], SHADE=parts[2], FILTER=parts[3]))
                       for parts in product((False, True), repeat=4) if parts[1] or not parts[0]}
@@ -311,10 +312,17 @@ class Canvas:
         if comp:
             compiled, shader = comp
             self._draw_to_finished()
-            ren.fullscreen(compiled, *self._images(shader), k=k, **effects.rotated(shader, time))
+            self._finish(compiled, *self._images(shader), k=k, **effects.rotated(shader, time))
         else:
             self._look, self._stale = (type(look).from_buffer_copy(look), time), True
         ren.draw_to(None)
+
+    def _finish(self, shader, *images, **values):
+        """Draw the picture as people see it, with whatever a hand does to it at the moment."""
+        hand = self.hand
+        self.ren.fullscreen(shader, *images, net=hand and hand.net(), **values)
+        if hand:
+            hand.light(self.ren)
 
     def _draw_to_finished(self):
         if self._finished is None or (self._finished.tex.width, self._finished.tex.height) != self.size:
@@ -372,7 +380,7 @@ class Canvas:
             values.update((f"u_c{i}", color) for i, color in enumerate(tints(time, look.shade)))
         if any(filters):
             values["u_filter"] = filters
-        self.ren.fullscreen(self.looks[echo and look.wrap > 0.5, echo, shade, any(filters)], self.last, **values)
+        self._finish(self.looks[echo and look.wrap > 0.5, echo, shade, any(filters)], self.last, **values)
 
 
 class Melt:

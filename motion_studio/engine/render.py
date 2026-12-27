@@ -63,13 +63,16 @@ _SPRITE_FS = """
 precision mediump float; varying vec2 uv; varying vec4 rgba; uniform sampler2D t0;
 void main() { gl_FragColor = texture2D(t0, uv) * rgba; }
 """
+# ``a_pull`` is 0 unless there is a net.
 _FULL_VS = """
-attribute vec2 a_pos; uniform float u_flip; uniform vec2 u_rows; varying vec2 uv;
+attribute vec2 a_pos; attribute vec2 a_pull; uniform float u_flip; uniform vec2 u_rows; varying vec2 uv;
 void main() {
   uv = vec2(a_pos.x * 0.5 + 0.5, mix(u_rows.x, u_rows.y, 0.5 - 0.5 * a_pos.y));
   gl_Position = vec4(a_pos.x, (1.0 - 2.0 * uv.y) * u_flip, 0.0, 1.0);
+  uv += a_pull;
 }
 """
+_FULL_IN, _PULL = ("a_pos", "a_uv", "a_rgba", "a_pull"), 3
 _GRID_VS = """
 attribute vec2 a_pos; attribute vec2 a_uv; uniform vec4 u_view; varying vec2 uv; varying vec2 spot;
 void main() { uv = a_uv; spot = a_pos / vec2(1280.0, 720.0); gl_Position = vec4(a_pos * u_view.xy + u_view.zw, 0.0, 1.0); }
@@ -314,7 +317,7 @@ class Renderer:
     def shader(self, fragment):
         """Compile a full-screen effect. It receives ``uv`` with v down, and t0..t3."""
         if fragment not in self._effects:
-            self._effects[fragment] = self._compile(_FULL_VS, fragment, ("a_pos",))
+            self._effects[fragment] = self._compile(_FULL_VS, fragment, _FULL_IN)
         return self._effects[fragment]
 
     def compiled(self, fragment):
@@ -341,7 +344,7 @@ class Renderer:
 
     def own_shader(self, fragment, *, grid=False):
         """Compile an effect for ``fullscreen`` or ``grid`` that is not kept for others. For a grid, ``spot`` is the place in the picture."""
-        return self._compile(_GRID_VS if grid else _FULL_VS, fragment, ("a_pos", "a_uv") if grid else ("a_pos",), owner=self)
+        return self._compile(_GRID_VS if grid else _FULL_VS, fragment, ("a_pos", "a_uv") if grid else _FULL_IN, owner=self)
 
     def bind(self, unit, name):
         if self._unit != unit:
@@ -492,9 +495,12 @@ class Renderer:
         """Draw a net of (rows + 1) x (columns + 1) points, each with x, y, u, v. It covers what was there."""
         self._note(_GRID, shader, points, columns, self._sources(textures), uniforms)
 
-    def fullscreen(self, shader, *textures, blend=False, rows=(0.0, 1.0), **uniforms):
-        """Run a full-screen effect over up to eight textures, or only between two ``rows`` (0 top, 1 bottom)."""
-        self._note(_FULL, shader, self._sources(textures), blend, {**uniforms, "u_rows": rows})
+    def fullscreen(self, shader, *textures, blend=False, rows=(0.0, 1.0), net=None, **uniforms):
+        """Run a full-screen effect over up to eight textures, or only between two ``rows`` (0 top, 1 bottom).
+
+        A ``net`` bends what it shows: the number of its columns, and for each of its points x and y from -1 to 1, with y up, and how much is added to ``uv`` there.
+        """
+        self._note(_FULL, shader, self._sources(textures), blend, net, {**uniforms, "u_rows": rows})
 
     def patch(self, shader, box, warp, *textures, blend="normal", **uniforms):
         """Draw the rectangle ``box`` (left, top, right, bottom).
@@ -590,17 +596,31 @@ class Renderer:
         gl.glVertexAttribPointer(2, 4, G.UNSIGNED_BYTE, 1, 20, 16)
         gl.glBindBuffer(G.ELEMENT_ARRAY_BUFFER, self._index)
 
-    def _run_fullscreen(self, shader, textures, blend, uniforms):
+    def _run_fullscreen(self, shader, textures, blend, net, uniforms):
         gl = self.gl
         self._use(shader)
         shader.set(u_flip=self._flip, **uniforms)
         for unit, texture in enumerate(textures):
             self.bind(unit, texture)
         (gl.glEnable if blend else gl.glDisable)(G.BLEND)
+        if net is not None:
+            self._run_net(*net)
+            return
         gl.glBindBuffer(G.ARRAY_BUFFER, self._full_vbo)
         self._arrays(0b001)
         gl.glVertexAttribPointer(0, 2, G.FLOAT, 0, 0, None)
         gl.glDrawArrays(G.TRIANGLE_STRIP, 0, 4)
+
+    def _run_net(self, columns, points):
+        """Draw with the effect that is set up, on a net instead of two triangles."""
+        gl, count = self.gl, self._send_net(points, columns)
+        self._arrays(0b001)
+        gl.glVertexAttribPointer(0, 2, G.FLOAT, 0, 16, None)
+        gl.glEnableVertexAttribArray(_PULL)
+        gl.glVertexAttribPointer(_PULL, 2, G.FLOAT, 0, 16, 8)
+        gl.glDrawElements(G.TRIANGLES, count, G.UNSIGNED_SHORT, None)
+        gl.glDisableVertexAttribArray(_PULL)
+        gl.glVertexAttrib2f(_PULL, 0.0, 0.0)    # nobody knows what is left of it otherwise
 
     def _run_patch(self, shader, textures, blend, uniforms):
         gl = self.gl
@@ -622,21 +642,27 @@ class Renderer:
 
     def _run_grid(self, shader, points, columns, textures, uniforms):
         gl = self.gl
-        if (len(points), columns) not in self._grids:
-            self._build_grid(len(points), columns)
         self._use(shader)
         shader.set(u_view=self._view, **uniforms)
         for unit, texture in enumerate(textures):
             self.bind(unit, texture)
         gl.glDisable(G.BLEND)
-        vertices, order, count = self._grids[len(points), columns]
-        gl.glBindBuffer(G.ARRAY_BUFFER, vertices)
-        gl.glBufferData(G.ARRAY_BUFFER, points.nbytes, _pointer(points), G.STREAM_DRAW)
+        count = self._send_net(points, columns)
         self._arrays(0b011)
         gl.glVertexAttribPointer(0, 2, G.FLOAT, 0, 16, None)
         gl.glVertexAttribPointer(1, 2, G.FLOAT, 0, 16, 8)
-        gl.glBindBuffer(G.ELEMENT_ARRAY_BUFFER, order)
         gl.glDrawElements(G.TRIANGLES, count, G.UNSIGNED_SHORT, None)
+
+    def _send_net(self, points, columns):
+        """Give the graphics chip the points of a net, each with four numbers, and what connects them. Returns the number of indices."""
+        gl = self.gl
+        if (len(points), columns) not in self._grids:
+            self._build_grid(len(points), columns)
+        vertices, order, count = self._grids[len(points), columns]
+        gl.glBindBuffer(G.ARRAY_BUFFER, vertices)
+        gl.glBufferData(G.ARRAY_BUFFER, points.nbytes, _pointer(points), G.STREAM_DRAW)
+        gl.glBindBuffer(G.ELEMENT_ARRAY_BUFFER, order)
+        return count
 
     def _run_shapes(self, shader, corners, textures, blend, rows, uniforms):
         gl, compare = self.gl, blend == "least" and self.compares

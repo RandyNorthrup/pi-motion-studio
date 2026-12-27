@@ -98,6 +98,7 @@ class Act:
         else:
             sheet, took, self._next = self._sheet, self._next.result(), None
             sheet.lay(address, room)
+        self.canvas.hand = steer
         if steer is not None:
             steer.bend(sheet.grid, 1 / fps)
         self.canvas.draw(sheet, sheet.time, age=self.age, fps=fps, frame=self.frames, progress=progress)
