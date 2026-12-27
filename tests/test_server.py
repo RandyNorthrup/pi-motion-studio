@@ -658,7 +658,7 @@ def test_choosing_a_ready_show(artist, studio):
     assert list(found["groups"].values()) == ["Occasions", "Festival and concert"] and [show["number"] for show in found["shows"]] == list(range(1, len(CATALOG) + 1))
     wedding = next(show for show in found["shows"] if show["key"] == "wedding")
     assert (wedding["title"], [field["key"] for field in wedding["fields"]]) == ("Wedding", ["names", "date"]) and wedding["about"]
-    assert artist.get("/api/status").json["ready"] == {"on": "", "parts": []}
+    assert artist.get("/api/status").json["ready"] == {"on": "", "parts": [], "redo": ""}
 
     before = studio.plans.mapping
     answer = artist.post("/api/ready", {"action": "start", "show": "wedding", "words": {"names": "Zo\u00eb & \u00c1ngel", "nothing": 1}})
@@ -674,6 +674,19 @@ def test_choosing_a_ready_show(artist, studio):
     artist.post("/api/ready", {"action": "start", "show": "techno"})
     studio.plans.change(studio.plans.mapping.with_zone(studio.plans.mapping.zones[0].id, name="Changed"))
     assert artist.post("/api/ready", {"action": "end"}).json["kept"] in studio.plans.saved and studio.plans.mapping == before, "also after somebody has changed it"
+
+
+def test_undo_and_redo_tell_when_a_whole_show_goes_or_comes(artist, studio, files):
+    act(artist, "effect", layer="", do="add", kind="hue")
+    act(artist, "undo")
+    assert not studio.toast[0] and artist.get("/api/status").json["ready"]["redo"] == "", "a usual step needs no words"
+    studio.shows.start("birthday")
+    artist.post("/api/ready", {"action": "end"})
+    assert artist.get("/api/status").json["ready"]["redo"] == "Birthday"
+    act(artist, "redo")
+    assert artist.get("/api/status").json["note"][1] == "Birthday is on again" and studio.shows.on() == "birthday"
+    act(artist, "undo")
+    assert "Birthday has ended. Redo" in artist.get("/api/status").json["note"][1] and studio.toast[2] == 0, "the audience does not have to read it"
 
 
 def test_what_a_ready_show_refuses(artist, studio):

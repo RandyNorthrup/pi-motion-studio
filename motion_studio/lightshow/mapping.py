@@ -502,6 +502,12 @@ class Plans:
             self.change(Mapping())
             self.name = ""
 
+    @property
+    def again(self):
+        """The mapping that a redo would bring, or None."""
+        after = self._past.after
+        return after[-1] if after else None
+
     def undo(self, back=True):
         """Take back the last step, or with ``back=False`` the last undo. Returns whether there was one."""
         with self.lock:

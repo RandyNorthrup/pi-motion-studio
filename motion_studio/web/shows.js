@@ -87,6 +87,7 @@ function showReady() {
   showReady.known = known;
   for (const box of all(".ready-now")) box.replaceChildren(...readyParts(now, entry, box.id === "ready-now"));
   drawReady();
+  if (plan && document.body.dataset.tab === "effects") drawEffects();     // Redo there names the show that it would begin
 }
 
 function readyParts(now, entry, small) {

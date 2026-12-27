@@ -109,7 +109,8 @@ class ReadyShows:
         """What the controls show about it."""
         on = self.on()
         if not on:
-            return {"on": "", "parts": []}
+            again = self.plans.again
+            return {"on": "", "parts": [], "redo": CATALOG[key].title if again and (key := self._from(again)) else ""}
         layer, entries = self._lowest()
         return {"on": on, "title": CATALOG[on].title, "words": bool(CATALOG[on].fields), "layer": layer, "parts": [(entry.id, entry.name) for entry in entries], "undo": self.can_go_back, "kept": self.kept}
 
@@ -175,6 +176,17 @@ class ReadyShows:
         return show is not None and setlist in show.build()[1].values()
 
     # -- and back
+    def step(self, back=True):
+        """Undo or redo anything. Returns what there is to tell if a show ends or begins with that, and None if there was no step to take."""
+        with self.plans.lock:
+            before = self.on()
+            if not self.plans.undo(back):
+                return None
+            after = self.on()
+        if after == before:
+            return ""
+        return f"{CATALOG[after].title} is on again" if after else f"{CATALOG[before].title} has ended. {'Redo' if back else 'Undo'} brings it back."
+
     @property
     def can_go_back(self):
         """Whether nothing has been changed since the show began, so that one step brings back what was there before."""

@@ -339,6 +339,17 @@ def test_a_note_can_be_read_in_front_of_a_dialog(guest):
     assert min(seen) > 220, "nothing dims it"
 
 
+def test_redo_says_that_it_would_begin_a_whole_show(guest):
+    page = guest(tab="effects")
+    page.studio.shows.start("birthday")
+    page.studio.shows.end()
+    page.until("[...document.querySelectorAll('#fx-head button')].some((each) => each.textContent === 'Redo: Birthday')")
+    page.tap("Redo: Birthday")
+    page.until("$('toast').textContent === 'Birthday is on again'")
+    page.tap("Undo", "#fx-head")
+    page.until("[...document.querySelectorAll('#fx-head button')].some((each) => each.textContent === 'Redo: Birthday')")
+
+
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
     page = guest()
     page.tap("Choose a show")
