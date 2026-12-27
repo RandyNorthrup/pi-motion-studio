@@ -25,6 +25,12 @@
 .ready-words label, .ready-words [role=group] { display: grid; gap: 6px; }
 .ready-words .main { position: static; }
 .ready-words select { width: 100%; min-height: 52px; padding: 8px 14px; font: inherit; color: inherit; background: var(--black); border: 1px solid var(--line); border-radius: 6px; }
+@media (min-width: 660px) and (max-height: 500px) {     /* a phone that lies on its side: the picture is beside the words, and Start is in view */
+  dialog[open]:has(.ready-large) { grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; gap: 12px 20px; }
+  dialog:has(.ready-large) > .head { grid-column: 1 / -1; }
+  dialog:has(.ready-large) > .ready-words { grid-area: 2 / 2 / span 3; }
+  .ready-words .main { position: sticky; box-shadow: 0 20px var(--panel); }
+}
 @media (max-width: 500px) {     /* four in a narrow column: two and two */
   .ready-now > :has(> :nth-child(4):last-child) { grid-template-columns: 1fr 1fr; }
 }

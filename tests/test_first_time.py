@@ -439,6 +439,26 @@ def test_the_help_can_show_every_part_that_it_names(guest, tab):
     assert not page.asked and "here" in page.js("(where) => all(where).find((part) => part.getClientRects().length).className", where)
 
 
+def test_a_phone_on_its_side_has_next_and_start_in_view(guest):
+    page = guest(WIDE_PHONE)
+    for words in "Back", "Next", "Stay on this one", "Staying on this one":
+        found = page.page.locator("[data-page=show] .transport button").filter(has_text=words)
+        if found.count():
+            box = found.first.bounding_box()
+            assert box["y"] + box["height"] <= WIDE_PHONE[1], words
+    page.js("openTab('ready')")
+    page.until("document.querySelectorAll('.ready-card').length > 20")
+    for card in "Birthday", "Wedding":
+        page.page.locator(".ready-card").filter(has_text=card).first.tap()
+        page.until("$('map-dialog').open")
+        page.rest()
+        box = page.button("Start", "#map-dialog").bounding_box()
+        last = page.page.locator("#map-dialog input").last.bounding_box()
+        assert last["y"] + last["height"] <= box["y"] and box["y"] + box["height"] <= WIDE_PHONE[1], card
+        page.tap("Close", "#map-dialog")
+        page.rest()
+
+
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
     page = guest()
     page.tap("Choose a show")
