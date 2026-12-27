@@ -721,7 +721,7 @@ def test_without_a_video_the_page_is_told_so(artist, monkeypatch, line):
 def test_only_who_has_signed_in_sees_the_projection(phone, artist, monkeypatch, tmp_path):
     monkeypatch.setattr(web.eye, "look", lambda: pytest.fail("nobody may look"))
     assert phone().get("/live.mp4").code == 401 and artist.ask("HEAD", "/live.mp4").code == 405
-    monkeypatch.setattr(web.eye, "EYE", tmp_path / "eye.sock")
+    monkeypatch.setattr(web.eye, "EYES", (tmp_path / "small.sock", tmp_path / "eye.sock"))
     assert artist.get("/api/status").json["eye"] is False
     (tmp_path / "eye.sock").touch()
     assert artist.get("/api/status").json["eye"] is True

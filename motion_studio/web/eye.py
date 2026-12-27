@@ -11,14 +11,14 @@ import socket
 
 log = logging.getLogger(__name__)
 
-EYE = Path("/run/pi-home-eye.sock")
+EYES = Path("/run/pi-home-eye-small.sock"), Path("/run/pi-home-eye.sock")        # the small picture leaves the graphics chip to the show. An older Pi Home only has the large one
 START = 15.0            # seconds that the video may take to begin
 CHUNK = 65_536
 KEPT = 96 * 1024        # bytes that the system may hold back for a slow device. More would only make the video late
 
 
 def there():
-    return EYE.exists()
+    return any(path.exists() for path in EYES)
 
 
 def look():
@@ -26,7 +26,7 @@ def look():
     line = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         line.settimeout(START)
-        line.connect(str(EYE))
+        line.connect(str(next((path for path in EYES if path.exists()), EYES[0])))
     except OSError:
         line.close()
         raise
