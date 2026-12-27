@@ -235,8 +235,7 @@ function show() {
   $("like").setAttribute("aria-pressed", String(Boolean(now.liked)));
   $("blackout").setAttribute("aria-pressed", String(Boolean(status.blackout)));
   $("fade").setAttribute("aria-pressed", String(Boolean(status.fade)));
-  $("black").hidden = !status.blackout && !status.fade;
-  text("black", status.blackout ? "Blackout" : "Faded out");
+  showWhy();
   $("left").style.width = away || now.left === null || now.left === undefined ? "0" : `${now.left / status.show_seconds * 100}%`;
   $("level").style.setProperty("--level", `${Math.round((now.level || 0) * 40) * 2.5}%`);
   const sound = status.audio || {};
@@ -279,6 +278,19 @@ function show() {
   const [count, note] = status.note || [0, ""];
   if (notes !== null && count > notes && note) toast(note);
   notes = count;
+}
+
+/* Why the projection is dark, in the picture of every page. Otherwise somebody looks for a fault that is not there. */
+function showWhy() {
+  const [what, how] = status.blackout ? ["Blackout", "Tap Blackout on the Show page to bring the light back."] : status.fade ? ["Faded out", "Tap Fade out on the Show page to bring the light back."]
+    : status.brightness === 0 ? ["Brightness is at 0 %", "Raise it on the Show page."] : status.mapping?.dark ? ["Nothing to see", status.mapping.dark] : [];
+  const known = `${what} ${how}`;
+  if (showWhy.known === known) return;
+  showWhy.known = known;
+  for (const box of all(".why")) {
+    box.hidden = !what;
+    box.replaceChildren(...(what ? [el("b", { textContent: what }), el("span", { textContent: how })] : []));
+  }
 }
 
 const withUnit = (value, unit) => (unit === " s" && value >= 60 ? `${Math.floor(value / 60)} min${value % 60 ? ` ${value % 60} s` : ""}` : `${value}${unit}`);

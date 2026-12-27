@@ -13,6 +13,7 @@ from .lightshow.board import Board
 from .lightshow.download import Download
 from .lightshow.finder import Finder
 from .lightshow.mapping import CHANGES, Plans
+from .lightshow.mixer import why_dark
 from .lightshow.parameters import controls
 from .lightshow.shows.start import ReadyShows
 from .lightshow.sync.clock import KINDS
@@ -253,5 +254,5 @@ class Studio:
                 **{name: getattr(self, name) for name in SETTINGS}, "defaults": DEFAULTS, "show": self.show, "audio": self.ears.status() if self.ears else {}, "download": self.download.report(),
                 "moving": self.moving, "problem": self.problem, "note": [self.notes, self.toast[0]], "fps": round(self.fps, 1), "temperature": self.temperature,
                 "power_ok": self.power_ok, "home": self.home, "sync": self.sync.status() if self.sync else None,
-                "mapping": {"revision": self.plans.revision, "on": self.plans.on, "show": self.plans.show_is_on, **self.stage_report}, "ready": ready,
+                "mapping": {"revision": self.plans.revision, "on": self.plans.on, "show": self.plans.show_is_on, "dark": why_dark(self.plans.mapping, self.mix) if self.plans.on else "", **self.stage_report}, "ready": ready,
             }

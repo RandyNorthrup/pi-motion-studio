@@ -40,7 +40,7 @@
       <p id="problem" class="problem" role="status" hidden></p>
       <div id="stranger" class="problem line" role="status" hidden><span id="stranger-name"></span><button id="stranger-use" class="main">Use it</button></div>
       <article class="monitor">
-        <div class="screen" data-eye><img id="now-picture" alt=""><video id="eye" muted playsinline aria-label="What is on the projection now"></video><b id="black" hidden>Blackout</b><i id="left" aria-hidden="true"></i></div>
+        <div class="screen" data-eye><img id="now-picture" alt=""><video id="eye" muted playsinline aria-label="What is on the projection now"></video><p class="why" hidden></p><i id="left" aria-hidden="true"></i></div>
         <h2 id="now-name"></h2>
       </article>
       <div class="transport">
@@ -93,7 +93,7 @@
 
     <section data-page="ready" class="stack ready">
       <div class="line ready-top"><button id="ready-back">Back</button><h2>Ready shows</h2></div>
-      <div class="ready-head"><div class="panel stack ready-now"></div><div class="screen only-eye" data-eye></div></div>
+      <div class="ready-head"><div class="panel stack ready-now"></div><div class="screen only-eye" data-eye><p class="why" hidden></p></div></div>
       <div id="ready-wall" class="stack"></div>
     </section>
 
@@ -119,6 +119,7 @@
       <div class="map-stage" data-eye>
         <svg id="map-canvas" tabindex="0" role="application" aria-label="Zones on the projection. Arrow keys move the chosen zone or corner."></svg>
         <div class="map-notes">
+          <p class="why" role="status" hidden></p>
           <p id="map-off" hidden></p>
           <p id="map-crowded" role="status" hidden>Too much for the Raspberry Pi. Turn a layer off, or let it show a picture or a color.</p>
         </div>
@@ -139,7 +140,7 @@
 
     <section data-page="effects" class="effects">
       <div id="fx-off" class="problem line" hidden><span id="fx-told"></span><button id="fx-zones">Mapping on</button></div>
-      <div class="screen only-eye" data-eye></div>
+      <div class="screen only-eye" data-eye><p class="why" hidden></p></div>
       <div class="fx-main">
         <div id="fx-whose" class="chips" role="group" aria-label="Whose effects"></div>
         <div id="fx-head" class="line"></div>

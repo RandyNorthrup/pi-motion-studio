@@ -6,6 +6,7 @@
 .ready-top button { min-height: 46px; }
 .ready-head { display: grid; gap: 12px; align-items: start; }      /* the live picture is small here, because the shows below are what somebody has come for */
 .ready-head .only-eye { width: min(100%, 210px); }
+.ready-head .why { font-size: .9rem; }
 @media (min-width: 660px) { .eyes .ready-head { grid-template-columns: minmax(0, 1fr) 210px; } }
 .ready-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(46%, 220px), 1fr)); gap: 10px; }
 .ready-card { padding: 0; background: var(--panel); text-align: left; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }

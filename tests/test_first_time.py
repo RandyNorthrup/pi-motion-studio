@@ -201,6 +201,21 @@ def test_what_next_takes_can_be_seen_and_changed_while_a_visual_stays(guest):
     page.until("$('pool-help').textContent.includes('the best visuals')")
 
 
+def test_every_page_tells_why_the_projection_is_dark(guest):
+    page = guest()
+    page.studio.apply({"blackout": True})
+    for tab in "show", "mapping":
+        page.js("(name) => openTab(name)", tab)
+        page.until(f"document.querySelector('[data-page={tab}] .why').getClientRects().length")
+        assert "bring the light back" in page.page.inner_text(f"[data-page={tab}] .why")
+    page.studio.apply({"blackout": False, "mix": 100})
+    page.studio.plans.change(Mapping((Layer("l1", "Left", side="a"),)))
+    page.studio.plans.switch(True)
+    page.until("document.querySelector('[data-page=mapping] .why').textContent.includes('crossfader is at B')")
+    page.studio.apply({"mix": 50})
+    page.until("document.querySelector('[data-page=mapping] .why').hidden")
+
+
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
     page = guest()
     page.tap("Choose a show")

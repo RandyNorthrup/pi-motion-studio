@@ -85,7 +85,10 @@ label { display: block; }
 .screen video { position: absolute; inset: 0; }
 body:not(.seeing) #eye, body:not(.eyes) .only-eye { display: none; }      /* the live picture of the projection, while there is one */
 .only-eye { border-radius: 8px; overflow: hidden; }
-.screen b { position: absolute; inset: 0; display: grid; place-items: center; background: #000; color: var(--red); font-size: 1.3rem; }
+.screen .why { position: absolute; inset: 0; display: grid; place-content: center; gap: 4px; padding: 8px 14px; background: #000; color: var(--bone); text-align: center; line-height: 1.25; }
+.seeing .screen .why { background: rgb(0 0 0 / .35); }
+.screen .why b { color: #ff6a5c; font-size: 1.3rem; }
+.map-notes .why b::after { content: ". "; }
 #left { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--amber); transition: width .3s linear; }
 .transport { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
 .transport button { grid-column: span 3; min-height: 60px; }
