@@ -3,11 +3,14 @@
 from dataclasses import replace
 import time
 
+import numpy as np
+import pygame
 import pytest
 
 from layout import watched
 from motion_studio import overlays
-from motion_studio.lightshow.mapping import Content, Layer, Mapping, Zone
+from motion_studio.lightshow import shapes
+from motion_studio.lightshow.mapping import Content, Layer, Mapping, Zone, sent, with_form
 
 
 def words(stage):
@@ -183,3 +186,46 @@ def test_the_card_leads_to_the_other_code_and_any_other_button_puts_it_away(stag
     studio.show_qr_overlay = True
     player.press("B")
     assert not studio.show_qr_overlay and not studio.toast[0]
+
+
+# -- a shape stays where somebody can see it ---------------------------------------------------------------
+@pytest.mark.parametrize("shape", [{"shape": "figure", "figure": "star"}, {"shape": "text", "text": "DJ"}, {"shape": "ellipse"}], ids=lambda facts: facts["shape"])
+def test_a_shape_cannot_be_pushed_off_the_wall_and_its_default_brings_it_to_the_middle(stage, player, shape):
+    desk, plans = player.desk, stage.studio.plans
+    mapping, star = with_form(plans.mapping, shape)
+    plans.change(sent(mapping.with_zone(star, soft=0.5), star, "line"))
+    player.type("m")
+    desk.map.number = star
+    pad = desk.inputs.pads[7]
+    for x, y in (-1, -1), (1, 0), (0, 1), (1, -1):
+        pad.axes[pygame.CONTROLLER_AXIS_LEFTX], pad.axes[pygame.CONTROLLER_AXIS_LEFTY] = x * 32767, y * 32767
+        stage.run(6)
+        left = shapes.on_stage(plans.mapping.zone(star).points)
+        assert 0.25 <= left < 1, (x, y, left)
+    pad.axes.clear()
+    desk.map.focus = to(desk.map.buttons, "Zone")
+    player.press("RIGHTSTICK")
+    zone = plans.mapping.zone(star)
+    assert np.allclose((np.min(zone.points, 0) + np.max(zone.points, 0)) / 2, 0.5, atol=1e-4) and not zone.soft
+    assert "in the middle" in stage.studio.toast[0]
+
+
+def test_fingers_leave_a_quarter_of_a_shape_on_the_wall_too(stage, player):
+    plans = stage.studio.plans
+    plans.change(Mapping(zones=(Zone("z1", "Box", points=shapes.rectangle(0.4, 0.4, 0.6, 0.6), layers=("l1",)),)))
+    player.type("m")
+    player.swipe(640, 360, -640, 0, steps=60)
+    assert shapes.on_stage(plans.mapping.zones[0].points) == pytest.approx(0.5, abs=0.04), "its middle is at the edge"
+    player.swipe(60, 360, -59, 0, steps=20)
+    assert 0.25 <= shapes.on_stage(plans.mapping.zones[0].points) < 0.35
+
+
+def test_a_shape_that_is_lost_already_can_come_back(stage, player):
+    desk, plans = player.desk, stage.studio.plans
+    plans.change(Mapping(zones=(Zone("z1", "Far", points=shapes.rectangle(1.2, 0.4, 1.4, 0.6), layers=("l1",)),)))
+    player.type("m")
+    desk.map._move(20, 0)
+    assert plans.mapping.zones[0].points[0][0] == pytest.approx(1.2 + 20 / 1280, abs=1e-4), "there it is as good as here"
+    for _ in range(40):
+        desk.map._move(-20, 0)
+    assert shapes.on_stage(plans.mapping.zones[0].points) == 1

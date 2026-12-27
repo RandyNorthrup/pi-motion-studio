@@ -18,7 +18,7 @@ from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, KEY, PANEL, SOFT, WHITE
 from . import finder, forms, paths, shapepicker, shapes
 from .effectdesk import BLENDS_ABOUT
-from .grasp import REACH, Grasp, Sight, hit, outlines, stands
+from .grasp import REACH, Grasp, Sight, hit, leaves, outlines, stands
 from .helpsheet import Button
 from .mapping import BLENDS, FAR, FITS, MOST_LAYERS, MOST_ZONES, ONLY_SHAPES, Content, Layer, Mistake, Zone, at_first, dressed, fresh_id, reformed, sent, with_form
 from .mixer import empty
@@ -121,7 +121,7 @@ class MapDesk:
         done = Button("Editor", lambda: "Done", self.desk.close_menu, None, "Closes the editor. Everything stays as it is, and is there again after a restart.")
         zone = Button("Zone", lambda: self.zone.name if self.zone else "None", lambda: self._other_zone(1), self._other_zone,
                       "A zone is one shape in the room that shows a picture. This one is chosen.",
-                      lambda: self._first("fit", "turn", "flip", "soft", "opacity", "outside", "on") or "its picture, edge and area")
+                      self._first_zone)
         self.pages = (("Zones", (
             zone,
             Button("Corner", self._corner_name, lambda: self._other_corner(1), self._other_corner, "What the left stick moves: one corner, or all of the zone. A click on a corner chooses it too.", self._straighten),
@@ -386,6 +386,20 @@ class MapDesk:
         if self.zone:
             self._set_zone(**at_first(self.zone, *names))
 
+    def _first_zone(self):
+        """The whole zone: in the middle of the wall, with its settings as in the beginning."""
+        zone = self.zone
+        if zone is None:
+            return False
+        low, high = np.min(zone.points, 0), np.max(zone.points, 0)
+        by = 0.5 - (low + high) / 2
+
+        def moved(points):
+            return tuple(map(tuple, np.clip(np.asarray(points) + by, -FAR, 1 + FAR).round(5).tolist()))
+        self.corner = self.stop = None
+        self._set_zone(**at_first(zone, "fit", "turn", "flip", "soft", "opacity", "outside", "on"), points=moved(zone.points), frame=moved(zone.frame) if zone.frame else None, path=moved(zone.path) if zone.path else ())
+        return "in the middle, its picture, edge and area"
+
     def _first_of_layer(self, *names):
         if self.level:
             self._set_layer(**at_first(self.level, *names))
@@ -524,7 +538,7 @@ class MapDesk:
             changes = {name: tuple(map(tuple, ((shapes.pixels(points) + (x, y)) / shapes.STAGE).tolist())) for name, points in (("points", zone.points), ("frame", zone.frame)) if points}
         places = places / shapes.STAGE
         every = np.concatenate((places, *(changes.values())))
-        if every.min() >= -FAR and every.max() <= 1 + FAR:
+        if every.min() >= -FAR and every.max() <= 1 + FAR and not leaves(zone.points, changes.get("points", zone.points)):
             self._set_zone(self._stroke(), path=tuple(map(tuple, places.tolist())), **changes)
 
     @staticmethod
@@ -728,7 +742,7 @@ class MapDesk:
         points = moved(zone.points)
         points[slice(None) if corner is None else corner] += (x, y)
         points = points / shapes.STAGE
-        if not stands(zone.shape, points):
+        if not stands(zone.shape, points) or leaves(zone.points, points):
             return
         frame, path = zone.frame, zone.path
         if frame and corner is None:

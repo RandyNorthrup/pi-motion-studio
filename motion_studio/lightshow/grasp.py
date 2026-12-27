@@ -18,6 +18,7 @@ REACH = 30              # points around a corner that belong to it
 SLACK = 8               # points that a finger may move while it only taps
 TWIST = 5               # degrees that two fingers turn without meaning it
 LEAST = 24              # points: no shape becomes thinner than this between two fingers
+STAYS = 0.25            # which share of a shape stays on the stage, so that nobody loses it
 
 
 _TURN = np.linspace(0, 2 * np.pi, 48, endpoint=False)
@@ -53,6 +54,12 @@ def stands(shape, points):
     points = np.asarray(points)
     good = shapes.convex(points) if shape != "polygon" else not shapes.crossing(points) and abs(shapes.area(points)) > 1e-4
     return bool(good and points.min() >= -FAR and points.max() <= 1 + FAR)
+
+
+def leaves(before, after):
+    """Whether a shape goes so far beyond the edge that hardly anything of it is left. One that is there already may come back."""
+    left = shapes.on_stage(after)
+    return left < STAYS and left < shapes.on_stage(before)
 
 
 def nearest(points, x, y, reach):
@@ -169,7 +176,8 @@ class Grasp:
         if not grips:
             return None
         changes = self._whole(first, grips[0]) if grips[0].kind == "zone" else self._parts(first, grips)
-        if changes is None or not stands(zone.shape, changes.get("points", zone.points)):
+        points = zone.points if changes is None else changes.get("points", zone.points)
+        if changes is None or not stands(zone.shape, points) or leaves(zone.points, points):
             return None
         path = changes.get("path")
         if path and self.travels and not all(-FAR <= value <= 1 + FAR for point in path for value in point):
