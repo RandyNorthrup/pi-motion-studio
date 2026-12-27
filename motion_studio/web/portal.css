@@ -86,8 +86,7 @@ label { display: block; }
 #left { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--amber); transition: width .3s linear; }
 .transport { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
 .transport button { grid-column: span 3; min-height: 60px; }
-#back { grid-column: span 2; min-height: 84px; }
-#next { grid-column: span 4; min-height: 84px; font-size: 1.5rem; }
+#back, #next { min-height: 84px; font-size: 1.3rem; }
 .meter { height: 22px; border-radius: 4px; background: var(--black); overflow: hidden; -webkit-mask: repeating-linear-gradient(90deg, #000 0 calc(2.5% - 2px), transparent calc(2.5% - 2px) 2.5%); mask: repeating-linear-gradient(90deg, #000 0 calc(2.5% - 2px), transparent calc(2.5% - 2px) 2.5%); }
 .meter i { display: block; height: 100%; background: linear-gradient(90deg, var(--green) 65%, var(--amber) 65% 87.5%, var(--red) 87.5%); clip-path: inset(0 calc(100% - var(--level, 0%)) 0 0); transition: clip-path .25s; }
 
