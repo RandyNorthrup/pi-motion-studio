@@ -62,7 +62,7 @@ async function readRoom(reader, mine) {
     if (painting || !newest || mine !== behind.run) return;
     const picture = newest;
     [painting, newest] = [true, null];
-    paint(picture).then(() => { if (!behind.busy) noteRoom(""); }, () => { /* a broken picture: the next one comes soon */ }).then(() => { painting = false; show(); });
+    paint(picture).then(() => { if (!behind.busy && mine === behind.run) noteRoom(""); }, () => { /* a broken picture: the next one comes soon */ }).then(() => { painting = false; show(); });
   };
   for (;;) {
     for (let begin = headEnd(); begin; begin = headEnd()) {
