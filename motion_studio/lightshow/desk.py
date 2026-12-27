@@ -18,6 +18,7 @@ import pygame
 
 from ..engine.render import SCREEN_H as H, SCREEN_W as W, Texture
 from ..gfx import AMBER, BLACK, KEY, PANEL, RED, SOFT, WHITE
+from ..overlays import ConnectCard
 from . import keypad
 from .effectdesk import KEYS as EFFECTS, EffectDesk
 from .helpsheet import Button, HelpSheet, buttons_of
@@ -630,6 +631,8 @@ class Desk:
             new = name == "pad new"
             self.studio.set_toast(f"Controller connected. {menu} opens the bar, {self.inputs.home} shows help." if new else "Controller disconnected", "good" if new else "bad", 5.0, quiet=True)
             return
+        if self.studio.show_qr_overlay and not self.open and self._on_card(name):
+            return
         what = {"map": MAP, "keys": keypad.WORDS, "effects": EFFECTS}.get(self.open, MENU).get(name) if self.open else None
         if self.open in ("", "bar"):
             what = what or DIRECT.get(name)
@@ -653,6 +656,19 @@ class Desk:
         else:
             {"bar": self._in_bar, "map": self.map.press, "list": self._in_list, "keys": self.keys.press, "sound": self.sound.press, "shapes": self.shapes.press,
              "effects": self.effects.press}[self.open](what)
+
+    def _on_card(self, name):
+        """The code for phones is shown: left and right lead to the other ways, and everything else but the blackout puts it away."""
+        way = name.split()[-1]
+        if DIRECT.get(name) == "blackout":
+            return False
+        if name == "mouse":         # a finger or a click on the card, or beside it
+            way = "right" if abs(self.inputs.pointer[0] - W / 2) < ConnectCard.WIDE / 2 else ""
+        if way in ("left", "right") and name != "mouse right":
+            self.studio.card_wish = 1 if way == "right" else -1
+        else:
+            self.studio.show_qr_overlay = False
+        return True
 
     def _steer(self, dt, drags):
         """Sticks, keys and the mouse move the picture, a zone of the mapping, or a knob."""

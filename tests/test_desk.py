@@ -270,6 +270,20 @@ def test_a_controller_that_comes_or_goes_does_not_disturb_the_show(stage, player
     assert studio.toast[0] == "Controller disconnected" and studio.toast[2] > time.monotonic() + 3, "somebody is at the bar and wants to know"
 
 
+def test_the_card_for_phones_is_turned_and_put_away(stage, player):
+    studio, number = stage.studio, stage.show.lights.picture.id
+    studio.show_qr_overlay = True
+    player.press("DPAD_RIGHT")
+    assert studio.show_qr_overlay and not player.desk.open and not studio.card_wish, "it has been turned, and nothing else has happened"
+    player.point(640, 300, click=1)
+    assert studio.show_qr_overlay
+    player.press("B")
+    assert not studio.show_qr_overlay and stage.show.lights.picture.id == number and not player.desk.open
+    studio.show_qr_overlay = True
+    player.point(60, 60, click=1)
+    assert not studio.show_qr_overlay, "beside it"
+
+
 def test_the_help_belongs_to_what_is_open_and_leads_back_there(stage, player, shown):
     desk = player.desk
     for screen, title in ((lambda: desk.do("bar"), "In the bar"), (lambda: desk.do("list"), "In the library"), (lambda: desk.do("sound"), "On the page of the sound"),

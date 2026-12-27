@@ -120,7 +120,10 @@ class Show:
             gfx.screen((0, 0, 0), 1 - light)
         self.desk.draw(dt)
         if studio.show_qr_overlay:
-            self.connect.draw(studio.first_password)
+            if studio.card_wish:
+                self.connect.turn(studio.card_wish)
+                studio.card_wish = 0
+            self.connect.draw(studio.first_password, studio.joined)
         if not studio.live and not studio.blackout and not studio.fade:
             self.messages.draw(now, studio.toast, "" if lights.now else studio.problem)
 

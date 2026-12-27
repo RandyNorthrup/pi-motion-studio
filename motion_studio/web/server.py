@@ -11,10 +11,10 @@ import threading
 import time
 from urllib.parse import parse_qs, urlparse
 
-from ..auth import SESSION_COOKIE, SESSION_TTL_SEC, load_wifi_info
+from ..auth import SESSION_COOKIE, SESSION_TTL_SEC, load_wifi_info, portal_address
 from ..lightshow.library import POOLS
 from ..lightshow.touchosc import kept
-from ..overlays import other_way, portal_address
+from ..overlays import other_way
 from ..qr_util import build_wifi_qr_payload, make_qr_png
 from ..studio import SETTINGS
 from . import mapping
@@ -133,6 +133,7 @@ class Handler(BaseHTTPRequestHandler):
             # The controls are open. An iPhone then offers "Done" and stays on this Wi-Fi.
             self.send(APPLE_SUCCESS, "text/html")
             return True
+        self.studio.joined = time.monotonic()
         target = portal_address(load_wifi_info(), self.connection.getsockname()[0]).rstrip("/") + "/?captive=1"
         self.send(f'<a href="{target}">Open Motion Studio</a>'.encode(), "text/html; charset=utf-8", 302, headers=[("Location", target)])
         return True
