@@ -272,7 +272,7 @@ def test_nothing_comes_out_while_no_output_plays(listening):
 
 def test_a_phone_that_is_connected_but_sends_no_music_is_known(listening):
     hearing = listening.ears
-    hearing.bluetooth = SimpleNamespace(ready=True, visible=0, paired=[("1", "Phone", True), ("2", "Watch", True), ("3", "Tablet", False)], close=lambda: None)
+    hearing.bluetooth = SimpleNamespace(ready=True, visible=0, turned_down=frozenset(), paired=[("1", "Phone", True), ("2", "Watch", True), ("3", "Tablet", False)], close=lambda: None)
     hearing.found = [PHONE]
     assert hearing.phones() == [("1", "Phone", True, True), ("2", "Watch", True, False), ("3", "Tablet", False, False)]
     assert [phone["plays"] for phone in hearing.status()["phones"]] == [True, False, False]
@@ -831,7 +831,7 @@ class Bus:
     """The system bus with a Raspberry Pi on it."""
 
     def __init__(self):
-        self.radios, self.phones, self.playing, self.said = {"hci0": True}, {}, [], []
+        self.radios, self.phones, self.playing, self.said, self.more = {"hci0": True}, {}, [], [], {}      # ``more``: what BlueALSA tells about the music of each phone
 
     def phone(self, radio, address, name, **facts):
         self.phones[f"/org/bluez/{radio}/dev_{address.replace(':', '_')}"] = {"Address": address, "Alias": name, "Paired": True, "Trusted": False, "Connected": True, **facts}
@@ -844,7 +844,7 @@ class Bus:
         if service == "org.bluez":
             return {"/org/bluez": {"org.bluez.AgentManager1": {}}, **{f"/org/bluez/{name}": {bluetooth.ADAPTER: {"Powered": on}} for name, on in self.radios.items()},
                      **{path: {bluetooth.DEVICE: facts} for path, facts in self.phones.items()}}
-        return {f"{path}/a2dpsnk/source": {bluetooth.PCM: {"Device": path, "Transport": "A2DP-sink", "Mode": "source"}} for path in self.playing}
+        return {f"{path}/a2dpsnk/source": {bluetooth.PCM: {"Device": path, "Transport": "A2DP-sink", "Mode": "source", **self.more}} for path in self.playing}
 
 
 @pytest.fixture()
@@ -869,6 +869,22 @@ def test_a_phone_becomes_an_input_and_is_trusted(bus):
     assert radio.inputs == [Input("phone:AA:BB:CC:DD:EE:FF", "Pixel", "phone")]
     assert sum("SoftVolume" in words for words in bus.said) == 1
     assert radio.forget("AA:BB:CC:DD:EE:FF") and "RemoveDevice" in bus.said[-1] and not radio.forget("11:22:33:44:55:66")
+
+
+@pytest.mark.parametrize(("volume", "down"), [
+    (0x0000, True), (0x8080, True), (0xFFFF, True), (0x80FF, True), (0x7F7F, False), (0x0100, False), (0x8001, False), (None, False),       # up to BlueALSA 4: a number for both channels
+    ([0, 0], True), ([128, 128], True), ([255, 0], True), ([0], True), ([127, 127], False), ([1, 0], False), ([128, 1], False), ([], False)])       # and since then, a list
+def test_a_phone_tells_when_its_own_volume_is_0(bus, volume, down):
+    """Some do that with every connection. It comes with the rest of what BlueALSA says, so nobody has to ask for it."""
+    radio = bluetooth.Bluetooth()
+    bus.phone("hci0", "AA:BB:CC:DD:EE:FF", "Pixel")
+    bus.playing, bus.more = list(bus.phones), {} if volume is None else {"Volume": volume}
+    radio.look()
+    assert radio.turned_down == ({"phone:AA:BB:CC:DD:EE:FF"} if down else set())
+    bus.more = {"Volume": 0x7F7F}
+    radio.again()
+    radio.look()
+    assert not radio.turned_down
 
 
 def test_bluez_is_only_asked_when_something_can_have_changed(bus, monkeypatch, tmp_path):
@@ -1119,7 +1135,7 @@ def test_the_studio_tells_that_a_computer_is_there(studio, monkeypatch):
     monkeypatch.setattr(ears, "sound_inputs", lambda: [STEREO])
     monkeypatch.setattr(ears, "speakers", lambda: [])
     asked = []
-    monkeypatch.setattr(ears, "Bluetooth", lambda: SimpleNamespace(look=lambda: None, again=lambda: asked.append(1), inputs=[PHONE], paired=[], ready=False, visible=0, close=lambda: None))
+    monkeypatch.setattr(ears, "Bluetooth", lambda: SimpleNamespace(look=lambda: None, again=lambda: asked.append(1), inputs=[PHONE], paired=[], turned_down=frozenset(), ready=False, visible=0, close=lambda: None))
     monkeypatch.setattr(ears, "Link", lambda **_: SimpleNamespace(start=lambda: None, inputs=lambda: [LAPTOP], chosen="", heard=None, close=lambda: None))
     monkeypatch.setattr(ears, "record", lambda what: Fake(what))
     hearing = ears.Ears(studio)

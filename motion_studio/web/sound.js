@@ -147,7 +147,7 @@ function masterStrip() {
 
 /* Why nobody can hear an input or an output, in short. The projection says the same. */
 function whySilent(each, solo) {
-  return soundOf(each, "mute") ? "Muted" : solo && soundOf(each, "solo") === false ? "Silent: Solo is on elsewhere" : soundOf(each, "level") <= LOWEST ? "Level is off" : "";
+  return soundOf(each, "mute") ? "Muted" : solo && soundOf(each, "solo") === false ? "Silent: Solo is on elsewhere" : soundOf(each, "level") <= LOWEST ? "Level is off" : each.turned_down ? "Its own volume is\u00a00" : "";
 }
 
 const pressed = (button, on) => button.setAttribute("aria-pressed", String(Boolean(on)));
@@ -160,9 +160,9 @@ function inputState(each) {
 }
 
 /* What moves the picture, in a sentence. */
-function whatMoves({ channels = [], auto, trouble, quiet, now, missing }) {
+function whatMoves({ channels = [], auto, trouble, quiet, advice, now, missing }) {
   if (trouble && !now) return `${trouble.text}.`;
-  if (quiet && !trouble) return `${quiet}. Is the music on, and the level up?`;
+  if (quiet && !trouble) return `${quiet}. ${advice}`;
   if (missing) return now ? `Until ${missing} is back, ${now.name} moves the picture.` : `Until ${missing} is back, the visuals move to music of their own.`;
   if (auto) return now ? `The best input that has music moves the picture. Now: ${now.name}` : "Nothing is connected, so the visuals move to music of their own.";
   const chosen = channels.filter((each) => each.picture).map((each) => each.name).join(" + ");
@@ -350,7 +350,7 @@ function showAudio({ strangers = [], no_phones, visible, phones = [], clicks }) 
   const box = $("phones"), known = JSON.stringify(phones);
   if (box.dataset.known !== known) {
     box.dataset.known = known;
-    box.replaceChildren(...phones.map(({ id, name, on, plays }) => el("div", { className: "line" }, plays ? `${name}, connected` : on ? `${name}, connected, but it sends no music` : `${name}, not connected`, press("Forget", () => inTurn({ action: "forget", id }, `phone:${id}`)))));
+    box.replaceChildren(...phones.map(({ id, name, on, plays, turned_down }) => el("div", { className: "line" }, turned_down ? `${name}, connected. Its own volume is 0: turn it up there` : plays ? `${name}, connected` : on ? `${name}, connected, but it sends no music` : `${name}, not connected`, press("Forget", () => inTurn({ action: "forget", id }, `phone:${id}`)))));
   }
   pressed($("clicks"), clicks);
   text("clicks", clicks ? "Stop the clicks" : "Play one click a second");

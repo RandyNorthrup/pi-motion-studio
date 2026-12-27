@@ -35,6 +35,7 @@ WORRY = 4.0                     # seconds without anything that moves the pictur
 LINGER, BRIEF = 30.0, 4.0       # seconds that an output stays open while nothing comes that it could play, and while nobody wants to hear anything there. A player needs a tenth of a processor even then
 LEAVE = 2.0                     # seconds that the end waits for the search, which may be asking a program
 KINDS = "computer", "phone", "line", "camera"
+MUSIC_ON, TURN_UP = "Is the music on, and the level up?", "Its own volume is 0: turn it up there"        # what to do about one that is silent, and about a phone that has turned itself down
 NONE_FOUND = "No audio input. The visuals move to music of their own."
 
 Heard = namedtuple("Heard", "input")            # what moves the picture. Several of them have their names together
@@ -400,10 +401,23 @@ class Ears:
         heard = self.mixer.meters()[0]
         if self.heard != self._watched or self.loudness.level > 0 or self.trouble():
             self._watched, self._moved = self.heard, now
-        if any(on_meter(max(heard[self._lines[number].place].peak)) > 0 for number in self.heard if number in self._lines):
+        shown = {line.id for line in self._lines.values() if on_meter(max(heard[line.place].peak)) > 0}
+        if shown & set(self.heard):
             self._shown = now
+        if shown & self.turned_down:        # Bluetooth is only asked now and then, and this is newer
+            self.bluetooth.turned_down -= shown
         worries = self.source is not None and now - self._moved > WORRY
         self.quiet = f"{self.source.input.name} {'is' if len(self.heard) == 1 else 'are'} {'very quiet' if now - self._shown < WORRY else 'silent'}" if worries else ""
+
+    @property
+    def turned_down(self):
+        """The phones whose own volume is 0. They look connected and dead, and only somebody at the phone can change that."""
+        return self.bluetooth.turned_down if self.bluetooth else frozenset()
+
+    @property
+    def advice(self):
+        """What to do when what moves the picture is too quiet."""
+        return f"{TURN_UP}." if len(self.heard) == 1 and self.heard[0] in self.turned_down else MUSIC_ON
 
     def trouble(self):
         """What somebody has set that keeps the picture or the speakers silent, as a ``Trouble``. None if it is nothing like that."""
@@ -498,7 +512,7 @@ class Ears:
         """Different whenever ``channels``, ``outputs`` or ``status`` are. Asking for this needs no time and no lock."""
         bluetooth = self.bluetooth
         return (self.sounds.changes, self.quiet, tuple(self.found), tuple(self.speakers), self.heard, tuple(self._lines), tuple(self._players), tuple(number for number in list(self._failed) if self.failed(number)),
-                self._clicking, bool(bluetooth and bluetooth.ready), bluetooth.visible if bluetooth else 0, tuple(bluetooth.paired) if bluetooth else (), len(self.studio.computers))
+                self._clicking, bool(bluetooth and bluetooth.ready), bluetooth.visible if bluetooth else 0, tuple(bluetooth.paired) if bluetooth else (), self.turned_down, len(self.studio.computers))
 
     def channels(self):
         """Everything at the mixer, in its order: also devices that are not there now, because they keep their places.
@@ -512,7 +526,7 @@ class Ears:
             return [{
                 "place": place, "id": number, "name": found[number].name if number in found else self.sounds.names.get(number, "Unknown"), "kind": found[number].kind if number in found else _kind(number),
                 "there": number in found, "open": number in self._lines, "failed": self.failed(number), **self.sounds.channel(number),
-                "picture": number in chosen, "instead": number in self.heard and number not in chosen,
+                "turned_down": number in self.turned_down, "picture": number in chosen, "instead": number in self.heard and number not in chosen,
             } for place, number in enumerate(places) if number]
 
     def outputs(self):
@@ -565,8 +579,8 @@ class Ears:
             "strangers": [{"id": sound.id, "name": sound.name} for sound in self.found if sound.kind == "computer" and sound.id not in studio.computers],
             "channels": self.channels(), "outputs": self.outputs(), "usual": self.sounds.out is None, "master": self.sounds.master, "clicks": self._clicking,
             "missing": self.missing(), "no_phones": self.no_phones, "visible": bluetooth.visible if bluetooth else 0,
-            "phones": [{"id": address, "name": name, "on": on, "plays": plays} for address, name, on, plays in self.phones()],
-            "quiet": self.quiet, "trouble": {"text": trouble.text, "end": trouble.end} if trouble else None,
+            "phones": [{"id": address, "name": name, "on": on, "plays": plays, "turned_down": f"phone:{address}" in self.turned_down} for address, name, on, plays in self.phones()],
+            "quiet": self.quiet, "advice": self.advice, "trouble": {"text": trouble.text, "end": trouble.end} if trouble else None,
         }
 
     def forget(self, address):

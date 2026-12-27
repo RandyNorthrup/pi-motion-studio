@@ -12,6 +12,7 @@ import numpy as np
 from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, GREEN, KEY, RED, SOFT, WHITE
 from ..settings import beside
+from .ears import TURN_UP
 from .helpsheet import buttons_of
 from .rows import Row, Rows
 from .sounds import LOW_CUTS, OFF, SIDES, STRIP, WAY, decibels, level_at, on_meter, share
@@ -38,7 +39,6 @@ SURE = 3.0                  # seconds to press again
 CLIP = 3.0                  # seconds that a meter stays red after something was too loud
 FALL = 1.6                  # how fast a meter falls, as a part of its width in a second
 NOTHING = "Nothing that gives sound is connected. Plug in a recorder, an audio interface or a webcam."
-MUSIC_ON = "Is the music on, and the level up?"
 ABOUT = {
     "auto": "The best input that has music moves the picture. To choose others, press Picture at them.",
     "usual": "The sound comes out where that of all other apps does.", "usual idle": "The sound already comes out where that of all other apps does.",
@@ -79,7 +79,7 @@ SAYS = {
 
 def _silent(one, alone):
     """Why nobody can hear an input or an output, in short. ``alone``: whether the Solo of an input is on."""
-    return "Muted" if one["mute"] else "Silent: Solo is on elsewhere" if alone and not one.get("solo", True) else "Level is off" if one["level"] <= OFF else ""
+    return "Muted" if one["mute"] else "Silent: Solo is on elsewhere" if alone and not one.get("solo", True) else "Level is off" if one["level"] <= OFF else TURN_UP if one.get("turned_down") else ""
 
 
 def _reaction(value):
@@ -225,7 +225,7 @@ class SoundDesk(Rows):
         yield Row("pair", "Stop waiting" if left else "Connect a phone", f"{left} s left" if left else "", ABOUT["pair"], lambda: self._pair(not left))
         for address, name, on, plays in self.ears.phones():
             sure = self._sure[0] == address and self._sure[1] > monotonic()
-            state = "Press again to forget" if sure else "Connected" if plays else "Connected, but it sends no music" if on else "Not connected"
+            state = "Press again to forget" if sure else f"Connected. {TURN_UP}" if f"phone:{address}" in self.ears.turned_down else "Connected" if plays else "Connected, but it sends no music" if on else "Not connected"
             yield Row(address, name, state, ABOUT["phone"], lambda address=address, name=name: self._forget(address, name))
 
     def _together(self):
@@ -420,7 +420,7 @@ class SoundDesk(Rows):
         if self.open not in VIEWS:
             return (self._quiet.get(self.open, "Its level now"),), self.open in self._quiet
         if self.ears.quiet:
-            return (f"{self.ears.quiet}.", MUSIC_ON), True
+            return (f"{self.ears.quiet}.", self.ears.advice), True
         if not (source or self.sounds.auto or self._missing):
             return ("Nothing moves the picture",), False
         return (f"Now: {source.input.name if source else 'music of its own'}{f', until {self._missing} is back' if self._missing else ''}",), False

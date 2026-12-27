@@ -541,6 +541,11 @@ def test_what_can_be_heard_but_is_silent_is_said(guest, mixing):
     for says in "very quiet", "silent":
         page.studio.ears.quiet = f"Alex's phone is {says}"
         page.until(f"$('mixer-now').textContent === \"Alex's phone is {says}. Is the music on, and the level up?\"")
+    page.studio.ears.bluetooth = band.two_phones()
+    page.studio.ears.bluetooth.turned_down = frozenset({band.PHONE.id})
+    page.until("$('mixer-now').textContent === \"Alex's phone is silent. Its own volume is 0: turn it up there.\"")
+    page.until(f"document.querySelector('[data-id=\"{band.PHONE.id}\"] .state').textContent === 'Its own volume is\\u00a00'")
+    page.until("$('phones').textContent.includes(\"Alex's phone, connected. Its own volume is 0: turn it up there\")")
     page.tap("Show", "#tabs")
     page.until("$('ear').textContent === \"Alex's phone is silent\"")
     page.studio.ears.quiet = ""

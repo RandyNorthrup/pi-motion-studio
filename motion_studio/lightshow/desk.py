@@ -28,7 +28,7 @@ from .mapdesk import KEYS as MAP, PATIENCE as MAP_PATIENCE, MapDesk
 from .shapepicker import ShapePicker
 from .showdesk import ReadyDesk
 from .shows import CATALOG
-from .sounddesk import KEYS as SOUND, MUSIC_ON, SoundDesk
+from .sounddesk import KEYS as SOUND, SoundDesk
 from .sync.clock import KINDS
 from .sync.hub import STEP
 
@@ -207,7 +207,7 @@ class Desk:
         if trouble:
             return f"{trouble.text}. Nothing can be heard because of that. Press for the mixer, where one more press ends it."
         if quiet:
-            return f"{quiet}. {MUSIC_ON} Press for the mixer. Up and down: another input."
+            return f"{quiet}. {self.lights.ears.advice} Press for the mixer. Up and down: another input."
         return f"What the show listens to{f', now {source.input.name}' if source else ''}. Press for all inputs, phones and outputs. Up and down: another input."
 
     def _listen(self, by):

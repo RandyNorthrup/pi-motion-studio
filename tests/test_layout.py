@@ -119,7 +119,7 @@ def test_the_sound(screen, monkeypatch):
     monkeypatch.setattr(hearing, "player", hearing.player)
     many = [Input(f"computer:{i}" if i % 3 == 2 else str(i), CARD if i % 2 else "Webcam", "computer" if i % 3 == 2 else "line") for i in range(14)]
     for phones, inputs in ((0, []), (1, many[:2]), (12, many)):
-        ears.bluetooth = SimpleNamespace(ready=phones > 0, visible=90, paired=[(str(i), PHONE, i < 3) for i in range(phones)], again=lambda: None, close=lambda: None, inputs=[], why="Phones need the package bluez-alsa-utils, which is missing here")
+        ears.bluetooth = SimpleNamespace(ready=phones > 0, visible=90, turned_down={"phone:0", "1"}, paired=[(str(i), PHONE, i < 3) for i in range(phones)], again=lambda: None, close=lambda: None, inputs=[], why="Phones need the package bluez-alsa-utils, which is missing here")
         Band(ears, inputs, [*SPEAKERS, Speaker("usb", CARD)])
         for number in sounds.places[:3]:
             sounds.set(number, picture=True, level=-59.5, middle_at=5900, pan=-95, mute=number == "0", solo=number == "1")

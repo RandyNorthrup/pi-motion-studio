@@ -957,7 +957,7 @@ def sound(stage, player, monkeypatch):
     monkeypatch.setattr(hearing, "record", hearing.record)
     monkeypatch.setattr(hearing, "player", hearing.player)
     band, done = Band(ears, (LINE, WEBCAM, PHONE, OWN)), []
-    ears.bluetooth = SimpleNamespace(ready=True, visible=0, paired=[("AA", "Alex's phone", True)], again=lambda: None, close=lambda: None,
+    ears.bluetooth = SimpleNamespace(ready=True, visible=0, turned_down=frozenset(), paired=[("AA", "Alex's phone", True)], again=lambda: None, close=lambda: None,
                                      show=lambda on: done.append(("show", on)) or True, forget=lambda address: done.append(("forget", address)) or True)
     monkeypatch.setattr(ears, "look", lambda *, again=False: done.append(("look", again)))
     monkeypatch.setattr(ears, "test", lambda device: done.append(("test", device)) or False)
@@ -1320,6 +1320,36 @@ def test_silent_is_only_what_shows_nothing_at_the_meter(sound, monkeypatch):
     sound.own.set(PHONE.id, solo=False)
     ears.tend(now + 0.4)
     assert not ears.quiet, "the music has just come back"
+
+
+def test_a_phone_that_has_turned_itself_down_says_so(sound, monkeypatch):
+    """It looks connected and dead, and only somebody at the phone can change that."""
+    words, own, ears, desk = spoken(sound, monkeypatch), sound.own, sound.ears, sound.player.desk
+    down = "Its own volume is 0: turn it up there"
+    own.listen(LINE.id)
+    ears.bluetooth.turned_down, peak = frozenset({PHONE.id}), [0.0]
+    monkeypatch.setattr(type(ears.loudness), "level", 0.0)
+    monkeypatch.setattr(ears.mixer, "meters", lambda: ([SimpleNamespace(peak=(peak[0] * (place == ears._lines[PHONE.id].place), 0.0), held=1.0, clips=0, over=0, deaf=0.0, heard=1, stock=0, quiet=0.0, lively=1.0) for place in range(12)],
+                                                       [SimpleNamespace(peak=(0.0, 0.0), clips=0, over=0, stock=0, heard=1) for _ in range(6)], (0.0, 0.0, 1.0, 1.0)))
+    now = time.monotonic()
+    for seconds in 0, 5:
+        ears.tend(now + seconds)
+    assert next(row for row in sound.desk.rows if row.key == PHONE.id).value == down, "also while another one moves the picture"
+    assert {f"{LINE.name} is silent.", "Is the music on, and the level up?", down} <= words()
+    own.listen(PHONE.id)
+    for seconds in 6, 11:
+        ears.tend(now + seconds)
+    assert {f"{PHONE.name} is silent.", f"{down}."} <= words() and "Is the music on, and the level up?" not in words()
+    assert next(button for button in desk.buttons if button.caption == "Sound").about().startswith(f"{PHONE.name} is silent. {down}. ")
+    sound.desk._enter("phones")
+    assert f"Connected. {down}" in words()
+    own.set(PHONE.id, mute=True)
+    sound.desk._enter("")
+    assert next(row for row in sound.desk.rows if row.key == PHONE.id).value == "Muted", "what somebody has set here comes first"
+    own.set(PHONE.id, mute=False)
+    peak[0] = 0.3
+    ears.tend(now + 12)
+    assert down not in words() and not ears.turned_down, "it is heard, and that is newer than what Bluetooth has said last"
 
 
 def test_what_takes_the_place_of_a_chosen_one_is_not_chosen(sound, monkeypatch):

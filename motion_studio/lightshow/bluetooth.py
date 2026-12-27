@@ -24,6 +24,12 @@ SETTLES = 10.0          # seconds after a change in which each look asks: the na
 UNSURE, CALM = 10.0, 60.0       # seconds between two questions while a phone is connected or the radio does not work, and otherwise
 
 
+def _is_down(volume):
+    """Whether a phone plays, but has turned itself down to nothing. There is a byte for each channel: its highest bit is a mute, and the others are the volume. Older versions of BlueALSA put two of them into one number."""
+    channels = divmod(volume, 256) if isinstance(volume, int) else volume or ()
+    return bool(channels) and all(one & 128 or not one & 127 for one in channels)
+
+
 def _change(path, interface, name, kind, value):
     return ask("set-property", "org.bluez", path, interface, name, kind, value) is not None
 
@@ -50,6 +56,7 @@ class Bluetooth:
         self.why = "No Bluetooth found" if self.present or not system else "Phones need the package bluez-alsa-utils, which is missing here"       # what to tell while it is not ready
         self.adapter, self.inputs = "", []      # the radio in use, and the phones that can play now
         self.paired = []                        # all phones that know the studio, as (address, name, whether it is connected)
+        self.turned_down = frozenset()          # the ids of those inputs whose own volume is 0: they are connected, and silent
         self._helper, self._until, self._lock = None, 0.0, threading.Lock()
         self._loud = set()                      # phones whose volume buttons have been connected
         self._links, self._powered = None, False        # what was connected at the last look, and whether the radio was on
@@ -94,16 +101,18 @@ class Bluetooth:
             if not phone.get("Trusted"):  # or else it may not send any music
                 _change(path, DEVICE, "Trusted", "b", "true")
         self.paired = [(phone["Address"], phone.get("Alias", phone["Address"]), bool(phone.get("Connected"))) for phone in phones.values()]
-        names, inputs = {path: phone.get("Alias", "Phone") for path, phone in phones.items()}, []
+        names, inputs, down = {path: phone.get("Alias", "Phone") for path, phone in phones.items()}, [], []
         for path, its in (objects("org.bluealsa", "/org/bluealsa") if any(on for _, _, on in self.paired) else {}).items():
             sound = its.get(PCM, {})
             if sound.get("Transport") == "A2DP-sink" and sound.get("Mode") == "source" and sound.get("Device") in names:
                 address = phones[sound["Device"]]["Address"]
                 inputs.append(Input(f"phone:{address}", names[sound["Device"]], "phone"))
+                if _is_down(sound.get("Volume")):
+                    down.append(inputs[-1].id)
                 if address not in self._loud and ask("set-property", "org.bluealsa", path, PCM, "SoftVolume", "b", "true") is not None:
                     self._loud.add(address)     # the buttons of the phone change how loud it is
         self._loud &= {sound.id.removeprefix("phone:") for sound in inputs}
-        self.inputs = inputs
+        self.inputs, self.turned_down = inputs, frozenset(down)
         if self._helper and (time.monotonic() > self._until or self._helper.poll() is not None):
             self.show(False)
 
