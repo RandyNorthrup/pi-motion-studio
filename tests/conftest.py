@@ -52,6 +52,7 @@ def stage(gfx, studio, tmp_path, monkeypatch):
     monkeypatch.setattr(library, "PATH", tmp_path / "lightshow.db")
     gfx._kept.clear()       # what a test before this one has painted
     show, now = Show(studio, gfx, studio.ears), time.monotonic()
+    show.net = SimpleNamespace(part=lambda _name, act, *given, **_instead: act(*given))        # a test has to see each fault. How the show goes on after one is in test_net.py
 
     def run(seconds, until=None):
         nonlocal now

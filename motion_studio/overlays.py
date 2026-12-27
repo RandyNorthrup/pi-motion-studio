@@ -127,10 +127,11 @@ class ConnectCard:
         ren, wanted = self.gfx.ren, (self.page, first_password)
         if self.shown != wanted:
             # The card may stay for hours. As one finished picture it hardly costs the show behind it anything.
-            self.picture, self.shown = self.picture or ren.target(W, H), wanted
+            self.picture = self.picture or ren.target(W, H)
             ren.draw_to(self.picture, (0, 0, 0, 0))
             self._paint(self.ways[self.page], self.codes[self.page], first_password)
             ren.draw_to(None)
+            self.shown = wanted
         w, h = self.WIDE / W / 2, self.HIGH / H / 2  # only the part with the card
         ren.quad(Region(self.picture.tex, (0.5 - w, 0.5 - h, 0.5 + w, 0.5 + h), self.WIDE, self.HIGH), W / 2, H / 2, self.WIDE, self.HIGH)
 

@@ -42,7 +42,7 @@ void main() {
 
 class Steer:
     def __init__(self):
-        self.push_x = self.push_y = self.turn = self.zoom = self.swirl = 0.0  # what the hand wants, each from -1 to 1
+        self.let_go()                   # what the hand wants, each from -1 to 1
         self._now = np.zeros(5)
         self._strokes, self._splashes = [], []
         self._dent = None               # how far strokes have pulled each point of the net, two numbers for each
@@ -57,6 +57,10 @@ class Steer:
     def splash(self, x=SCREEN_W / 2, y=SCREEN_H / 2):
         """Let a ring run through the picture from a point."""
         self._splashes = [*self._splashes[-7:], [x / SCREEN_W, y / SCREEN_W, 0.0]]
+
+    def let_go(self):
+        """Nobody pushes the picture any more."""
+        self.push_x = self.push_y = self.turn = self.zoom = self.swirl = 0.0
 
     def advance(self, dt):
         """Follow the hand. Call it once for every frame of the display, before ``bend``."""

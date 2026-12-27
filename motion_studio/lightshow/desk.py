@@ -54,6 +54,7 @@ BAR = {     # the shoulders and the triggers do the same with and without the ba
     **MENU, "pad l1": "calmer", "page up": "calmer", "pad r1": "wilder", "page down": "wilder",
     "pad l2": "back", "mouse back": "back", "pad r2": "next", "mouse forward": "next",
 }
+PLUGS = "pad new", "pad gone"       # what a controller says by itself. All others are presses
 ORDERS = {"one": "Hold", "loop": "Loop", "shuffle": "Shuffle"}
 ORDERS_ABOUT = {
     "one": "What comes after this visual. Hold: nothing, it stays until you change it.", "loop": "What comes after this visual. Loop: the next one in the library.",
@@ -763,8 +764,27 @@ class Desk:
         """The projection shows patterns for a camera. Any button ends that."""
         self.inputs.update(dt)
         self.open, self.idle = "map" if self.open == "map" else "", 0.0     # the editor gets what has been found
-        if any(name not in ("pad new", "pad gone") for name in self.inputs.take()[0]):
+        if any(name not in PLUGS for name in self.inputs.take()[0]):
             self.studio.finder.stop()
+
+    def give_up(self):
+        """Something here has failed. What is open closes, nothing stays held, and what was asked for is forgotten, or it would fail once more."""
+        was, self.open, self.pick, self._behind, self.keys.back = self.open, "", None, ("", None), ""
+        self.studio.menu = self.studio.resting = ""
+        self.studio.desk_wishes.clear()
+        self.inputs.take()
+        self.lights.steer.let_go()
+        self._let_go()
+        if was:
+            self.studio.set_toast("Something went wrong here, so this page has closed. The show goes on.", "bad", 6.0)
+
+    def wakes(self):
+        """Whether somebody presses something while the desk rests after faults. That counts then, and everything else is forgotten."""
+        self.inputs.update(0.0)
+        if self.studio.desk_wishes or any(name not in PLUGS for name in self.inputs.pressed):
+            return True
+        self.inputs.take()
+        return False
 
     def _let_go(self):
         """The card lies on top: whatever somebody holds has hold of nothing below it, and does nothing there before it is let go."""
@@ -783,7 +803,7 @@ class Desk:
         self._fresh = not held
 
     def _press(self, name):
-        if name in ("pad new", "pad gone"):
+        if name in PLUGS:
             menu = "Options" if self.inputs.playstation else "Menu"
             new = name == "pad new"
             self.studio.set_toast(f"Controller connected. {menu} opens the bar, {self.inputs.home} shows help." if new else "Controller disconnected", "good" if new else "bad", 5.0, quiet=True)

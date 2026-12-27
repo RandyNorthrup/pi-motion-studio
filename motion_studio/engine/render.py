@@ -471,6 +471,22 @@ class Renderer:
                 self._reserve(name, count)
             self._fade(first, alpha, down)
 
+    def mark(self):
+        """Where the recording is now, for ``undo``."""
+        last = self._last
+        return self._waiting, len(self._waiting), len(self._waiting[-1][2]), self._used, self.draw_calls, last, last and last[3]
+
+    def undo(self, mark):
+        """Forget what has been recorded since then. Whatever has gone to the graphics chip meanwhile stays."""
+        waiting, passes, commands, used, calls, last, count = mark
+        if self._waiting is not waiting:
+            return
+        del waiting[passes:]
+        del waiting[-1][2][commands:]
+        self._used, self.draw_calls, self._last = used, calls, last
+        if last:
+            last[3] = count     # what came after it may have become a part of it
+
     def _fade(self, first, alpha, down):
         """Change all quads from the ``first`` on. Their colors are premultiplied, so this is all that opacity does to them."""
         if alpha < 1:
