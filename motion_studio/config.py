@@ -10,6 +10,7 @@ log = logging.getLogger(__name__)
 
 CONFIG_FILE = Path.home() / ".motion_studio_config.json"
 _lock = threading.RLock()
+_failed = set()         # the files that could not be written the last time: whoever tries again every few seconds does not fill the log
 
 
 def load():
@@ -25,18 +26,25 @@ def load():
         return data if isinstance(data, dict) else {}
 
 
+def write(path, text):
+    """Replace a file as a whole, or leave the old one as it was. Returns whether that worked."""
+    fresh = path.with_suffix(".new")
+    try:
+        with fresh.open("w", encoding="utf-8") as file:
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+        fresh.replace(path)
+    except OSError as error:
+        if path not in _failed:
+            log.warning("cannot save %s, trying again until it works: %s", path, error)
+        _failed.add(path)
+        return False
+    _failed.discard(path)
+    return True
+
+
 def update(**changes):
     """Save some entries and keep the rest. Returns whether that worked."""
     with _lock:
-        data = load() | changes
-        fresh = CONFIG_FILE.with_suffix(".new")
-        try:
-            with fresh.open("w", encoding="utf-8") as file:
-                json.dump(data, file, indent=2)
-                file.flush()
-                os.fsync(file.fileno())
-            fresh.replace(CONFIG_FILE)
-        except OSError as error:
-            log.warning("cannot save settings: %s", error)
-            return False
-        return True
+        return write(CONFIG_FILE, json.dumps(load() | changes, indent=2))

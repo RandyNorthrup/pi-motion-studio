@@ -11,7 +11,6 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from functools import cached_property
 import json
 import logging
-import os
 import threading
 
 from .. import config
@@ -465,16 +464,8 @@ class Plans:
                 return
             self._dirty = False
             data = {"on": self.on, "name": self.name, "now": self.mapping, "saved": self.saved, "setlists": self.setlists}
-        text = json.dumps(data, default=_facts, separators=(",", ":"))
-        fresh = self.path.with_suffix(".new")
-        try:
-            with fresh.open("w", encoding="utf-8") as file:
-                file.write(text)
-                file.flush()
-                os.fsync(file.fileno())
-            fresh.replace(self.path)
-        except OSError as error:
-            log.warning("cannot save the mappings: %s", error)
+        if not config.write(self.path, json.dumps(data, default=_facts, separators=(",", ":"))):
+            self._dirty = True
 
     def _changed(self):
         self.revision += 1

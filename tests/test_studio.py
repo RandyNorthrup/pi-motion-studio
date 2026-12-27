@@ -119,6 +119,48 @@ def test_nothing_is_written_without_a_change(studio):
     assert not config.CONFIG_FILE.exists()
 
 
+def test_what_could_not_be_written_is_tried_again(studio, caplog):
+    """A full memory card, or one that is slow to answer: what somebody has set must not be gone after the next restart."""
+    in_the_way = [path.with_suffix(".new") for path in (config.CONFIG_FILE, studio.plans.path)]
+    for path in in_the_way:
+        path.mkdir()
+    studio.apply({"show_seconds": 45})
+    studio.choose_input("line", "Line in")
+    studio.sounds.set("line", level=-12)
+    studio.keep_paired(["10.0.0.5"])
+    studio.shows.start("wedding", {"names": "Emma & Noah"})
+    studio.save()
+    studio.apply({"show_seconds": 50})
+    studio.keep_paired(["10.0.0.6"])
+    for _ in range(3):
+        studio.save()
+    for path in in_the_way:
+        path.rmdir()
+    studio.save()
+    again = Studio()
+    assert (again.show_seconds, again.input, again.sounds.channel("line")["level"], again.osc_paired) == (50, "line", -12, ["10.0.0.6"]), "the newest of each"
+    assert again.shows.words("wedding")["names"] == "Emma & Noah" and again.plans.setlists.keys() == studio.plans.setlists.keys() != set()
+    before = config.CONFIG_FILE.stat().st_mtime_ns
+    studio.save()
+    assert config.CONFIG_FILE.stat().st_mtime_ns == before, "and then no more"
+    assert len([one for one in caplog.records if "cannot save" in one.getMessage()]) == 2, "once for each file, and not every four seconds"
+
+
+def test_an_input_from_before_the_mixer_counts_only_once():
+    """It stays in the file, so it came back after each restart in which somebody had gone back to the best one."""
+    config.update(input="plughw:CARD=C920,DEV=0", speaker="off")
+    studio = Studio()
+    assert (studio.input, studio.speaker, studio.sounds.auto) == ("plughw:CARD=C920,DEV=0", "off", False)
+    studio.choose_input("line", "Line in")
+    studio.choose_speaker("jack")
+    studio.save()
+    again = Studio()
+    assert (again.input, again.speaker, again.sounds.chosen) == ("line", "jack", ["line"])
+    again.reset()
+    again.save()
+    assert (Studio().input, Studio().sounds.auto, Studio().sounds.out) == ("", True, None)
+
+
 @pytest.mark.parametrize("text", ['{"settings": {"show_seconds": 1', '[1]', '{"settings": {"show_seconds": "x"}, "identity": "xyz", "input": 3, "computers": null}'])
 def test_a_damaged_file_does_not_stop_the_studio(text):
     config.CONFIG_FILE.write_text(text, encoding="utf-8")

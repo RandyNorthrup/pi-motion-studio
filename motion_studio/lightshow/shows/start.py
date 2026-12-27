@@ -69,7 +69,8 @@ class ReadyShows:
                 return
             self._dirty = False
             typed = {key: dict(words) for key, words in self.typed.items()}
-        config.update(show_words=typed)
+        if not config.update(show_words=typed):
+            self._dirty = True
 
     # -- what is on
     def on(self):

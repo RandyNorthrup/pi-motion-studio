@@ -207,7 +207,7 @@ class Studio:
         self.unsaved.set()
 
     def save(self):
-        """Write changed settings. Called every few seconds, to spare the memory card, and as soon as ``unsaved`` is set."""
+        """Write changed settings. Called every few seconds, to spare the memory card, and as soon as ``unsaved`` is set. What could not be written, on a full card for example, is tried again the next time."""
         self.unsaved.clear()
         self.shows.save()
         self.plans.save()
@@ -218,8 +218,9 @@ class Studio:
                 entries |= {"settings": {name: getattr(self, name) for name, setting in SETTINGS.items() if setting.keep}, "show_key": self.show_key, "edition": 2}
         if self.sounds.dirty:
             entries["sound"] = self.sounds.saved()
-        if entries:
-            config.update(**entries)
+        if entries and not config.update(**entries):
+            with self.lock:
+                self._entries = entries | self._entries
 
     def set_toast(self, text, kind="info", seconds=2.4, *, quiet=False):
         """A short note on the projection, on the phones and on control surfaces. A ``quiet`` one never covers a running show, nor the card with the code: the projection has it only while a menu is open."""

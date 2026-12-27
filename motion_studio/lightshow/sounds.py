@@ -86,8 +86,10 @@ class Sounds:
     """``changed`` is called after each change, with what cannot wait until the next look."""
 
     def __init__(self, saved=None, *, input="", speaker=""):  # noqa: A002
-        """``input`` and ``speaker`` are how that was kept before there was a mixer."""
+        """``input`` and ``speaker`` are how that was kept before there was a mixer. They stay in the file, so they only count until there is something newer."""
         saved = saved if isinstance(saved, dict) else {}
+        if saved:
+            input = speaker = ""  # noqa: A001
         self.lock, self.dirty, self.changed, self.changes = threading.RLock(), False, lambda: None, 0       # ``changes``: how many there were
         self.auto = saved.get("auto", not input) is not False
         self.places = [str(one) for one in saved.get("places", ())][:PLACES] if isinstance(saved.get("places"), list) else []
@@ -120,6 +122,15 @@ class Sounds:
         self.changes += 1
         self.changed()
 
+    @staticmethod
+    def _put(table, number, first, changes):
+        """Keep what is not as in the beginning. Returns whether anything is different now: a fader that is held at its end sets the same again and again."""
+        before = table.pop(number, {})
+        own = {name: value for name, value in (before | changes).items() if value != first[name]}
+        if own:
+            table[number] = own
+        return own != before
+
     # -- inputs ---------------------------------------------------------------------------
     @staticmethod
     def first(number):
@@ -136,13 +147,8 @@ class Sounds:
         if number == "inside" and changes.get("speaker"):
             raise ValueError("this comes out of the speakers already")
         with self.lock:
-            first, own = self.first(number), self._strips.setdefault(number, {})
-            for name, value in changes.items():
-                if value == first[name]:
-                    own.pop(name, None)
-                else:
-                    own[name] = value
-            self._say()
+            if self._put(self._strips, number, self.first(number), changes):
+                self._say()
 
     def restore(self, number):
         """An input as it was in the beginning. Whether it moves the picture stays as it is."""
@@ -184,6 +190,7 @@ class Sounds:
     def listen(self, *numbers):
         """Let only these move the picture, or whatever is best if there are none."""
         with self.lock:
+            was = self.auto, self.chosen
             if not numbers and not self.auto:
                 self.before = self.chosen
             self.auto = not numbers
@@ -191,7 +198,8 @@ class Sounds:
                 self._strips.setdefault(number, {}).pop("picture", None)
                 if number in numbers:
                     self._strips[number]["picture"] = True
-            self._say()
+            if was != (self.auto, self.chosen):
+                self._say()
 
     def show(self, number, on, now=()):
         """Let one more move the picture, or one less. ``now``: which do so while nobody has chosen."""
@@ -199,6 +207,7 @@ class Sounds:
             if self.auto:
                 self.listen(*now)
                 self.auto = False
+                self._say()
             self.set(number, picture=on)
 
     @property
@@ -216,15 +225,8 @@ class Sounds:
         """Change something of an output. Raises ValueError."""
         changes = _read(WAY, changes)
         with self.lock:
-            own = self._ways.setdefault(device, {})
-            for name, value in changes.items():
-                if value == WAY[name].default:
-                    own.pop(name, None)
-                else:
-                    own[name] = value
-            if not own:
-                self._ways.pop(device)
-            self._say()
+            if self._put(self._ways, device, {name: setting.default for name, setting in WAY.items()}, changes):
+                self._say()
 
     def outputs(self, speakers):
         """The devices that play, of those that are there. Somebody who has chosen one that is gone gets the usual one."""
@@ -237,8 +239,9 @@ class Sounds:
     def play_to(self, *devices):
         """Only at these outputs. Without any it is silent. ``None`` means the usual one."""
         with self.lock:
-            self.out = None if devices == (None,) else list(devices)
-            self._say()
+            was, self.out = self.out, None if devices == (None,) else list(devices)
+            if was != self.out:
+                self._say()
 
     def switch(self, device, on, speakers):
         """One more output, or one less."""
@@ -247,8 +250,9 @@ class Sounds:
 
     def set_master(self, level):
         with self.lock:
-            self.master = MASTER.read(level)
-            self._say()
+            was, self.master = self.master, MASTER.read(level)
+            if was != self.master:
+                self._say()
 
     def reset(self):
         """Everything as in the beginning. The devices keep their places."""
