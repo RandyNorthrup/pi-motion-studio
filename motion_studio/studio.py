@@ -132,7 +132,7 @@ class Studio:
         self.card_wish, self.joined = 0, 0.0    # to the next code of the card for phones, and when a device has come into the hotspot
         self.first_password = ""  # on display until somebody has signed in with it
         self.fps, self.temperature, self.power_ok, self.problem = 0.0, "n/a", True, ""
-        self.toast, self.notes = ("", SOFT, 0.0), 0
+        self.toast, self.told, self.notes = ("", SOFT, 0.0), ("", 0.0), 0      # the note on the projection, the same one for control surfaces, and how many there have been
         self.menu = ""          # which one is open at the projection, see desk.py
 
     # -- changes ------------------------------------------------------------------
@@ -237,11 +237,11 @@ class Studio:
             config.update(**entries)
 
     def set_toast(self, text, kind="info", seconds=2.4, *, quiet=False):
-        """A short note on the projection, and on the phones as well. A ``quiet`` one never covers a running show: the projection has it only while a menu is open."""
-        if quiet and not self.menu and not self.show_qr_overlay:
-            seconds = 0
+        """A short note on the projection, on the phones and on control surfaces. A ``quiet`` one never covers a running show: the projection has it only while a menu is open."""
+        now = time.monotonic()
         with self.lock:
-            self.toast = (text, TOAST_COLORS[kind], time.monotonic() + seconds)
+            self.toast = text, TOAST_COLORS[kind], 0.0 if quiet and not self.menu and not self.show_qr_overlay else now + seconds
+            self.told = text, now + seconds
             self.notes += bool(text)
 
     # -- reports ------------------------------------------------------------------

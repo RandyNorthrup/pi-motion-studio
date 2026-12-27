@@ -464,6 +464,12 @@ class Plans:
                 self.on = on
                 self._changed()
 
+    @property
+    def show_is_on(self):
+        """Whether the show can be seen. Without a mapping it has the whole projection, and otherwise a zone has to show its layer."""
+        mapping = self.mapping
+        return not self.on or any(layer.on and layer.content.kind == "show" and any(zone.on and layer.id in zone.layers for zone in mapping.zones) for layer in mapping.layers)
+
     def change(self, mapping, gesture=""):
         """Go on with another mapping. Changes with the same ``gesture`` are undone together."""
         with self.lock:

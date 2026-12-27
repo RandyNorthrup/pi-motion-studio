@@ -57,6 +57,7 @@ class ReadyShows:
         self.plans = plans
         self.moment = lambda: (0.0, 0.0)        # the time and the beats of the stage, which knows them
         self.kept = ""                          # the name of what was saved when the present show began, or nothing
+        self.before = Mapping(), False, ""      # what was there before the first show: the mapping, whether it was on, and its name
         self._dirty, self._lock = False, threading.Lock()
         saved = saved if isinstance(saved, dict) else {}
         self.typed = {key: {str(name): text for name, text in words.items() if isinstance(text, str)} for key, words in saved.items() if key in CATALOG and isinstance(words, dict)}
@@ -133,6 +134,8 @@ class ReadyShows:
         mapping, setlists = show.build(words)
         with self.plans.lock:
             again = self.plans.exchanged(GESTURE)
+            if not again and not self.on():     # one show after the other, and it is still the time before the first one that counts
+                self.before = self.plans.mapping, self.plans.on, self.plans.name
             kept = self._keep()
             self.kept = kept or (self.kept if again else "")
             mapping = self._lend(mapping, setlists)
@@ -186,3 +189,26 @@ class ReadyShows:
                 self.plans.saved = {name: mapping for name, mapping in self.plans.saved.items() if name != self.kept}
             self.kept = ""
             return True
+
+    def end(self):
+        """End the show that is on, also if somebody has changed it since. What was there before the first show comes back. Returns whether there was one to end.
+
+        A show that somebody has changed is their work, so it is saved first, and ``kept`` is its name.
+        """
+        plans = self.plans
+        with plans.lock:
+            if not self.on():
+                return False
+            if not self.back() or self.on():
+                kept, (mapping, on, name) = self._keep(), self.before
+                plans.exchange(mapping, "the end of a ready show")
+                plans.switch(on)
+                self.kept, plans.name = kept, name if name in plans.saved else ""
+            return True
+
+    def make_room(self):
+        """Somebody has chosen a visual, and wants to see it: end the show that is on, and switch a mapping off that has only visuals of its own."""
+        with self.plans.lock:
+            self.end()
+            if not self.plans.show_is_on:
+                self.plans.switch(False)

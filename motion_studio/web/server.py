@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 
 from ..auth import SESSION_COOKIE, SESSION_TTL_SEC, load_wifi_info, portal_address
 from ..lightshow.library import POOLS
+from ..lightshow.shows import CATALOG
 from ..lightshow.touchosc import kept
 from ..overlays import ways
 from ..qr_util import make_qr_png
@@ -264,7 +265,7 @@ class Handler(BaseHTTPRequestHandler):
             self.refuse(429 if "wait" in message else 401, message)
             return
         self.studio.first_password, self.studio.show_qr_overlay = "", False
-        self.studio.set_toast("Connected. The device can control the show now.", "good", 4.0)
+        self.studio.set_toast("Connected. The device can control the show now.", "good", 4.0, quiet=True)
         self._signed_in()
 
     def post_logout(self, _data):
@@ -302,9 +303,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.refuse(409, "The visuals are already on their way")
                 return
         elif type(number) is not int or not 0 < number < 1e9 or library.opinion(number) is None:
-            self.refuse(404, "No such picture")
+            self.refuse(404, "There is no visual with this number")
             return
         elif action == "show":
+            question = None if data.get("sure") is True else self._question(number)
+            if question:
+                self.json({"ask": question})
+                return
+            if not studio.plans.show_is_on:
+                studio.shows.make_room()
             studio.show_wish = number
         elif action in ("like", "hide") and isinstance(data.get("on"), bool):
             library.judge(number, **{"liked" if action == "like" else "hidden": data["on"]})
@@ -314,6 +321,22 @@ class Handler(BaseHTTPRequestHandler):
             self.refuse(400, "Unknown action")
             return
         self.json({"ok": True})
+
+    def _question(self, number):
+        """What the page has to ask before this visual can come. None if nothing is in its way."""
+        studio, title, texts, yes = self.studio, "", [], ""
+        if not studio.plans.show_is_on:
+            show = CATALOG.get(studio.shows.on())
+            if show:
+                title, yes = f"End {show.title} and play this?", f"End {show.title}, and play it"
+                texts.append(f"{show.title} has visuals of its own, so nobody would see this one. What was there before {show.title} comes back.")
+            else:
+                title, yes = "Switch the mapping off and play this?", "Mapping off, and play it"
+                texts.append("The mapping has visuals of its own, so nobody would see this one. The mapping stays as it is, and you can switch it on again.")
+        if studio.show_calm and studio.library.strobes(number):
+            title, yes = title or "This visual strobes. Play it?", yes or "Play it anyway"
+            texts.append("The strobe filter leaves this visual out, because its fast flashes can trigger seizures. If you play it, warn your audience first.")
+        return {"title": title, "text": " ".join(texts), "yes": yes} if texts else None
 
     def post_audio(self, data):
         """Choose an input or a speaker, and let phones connect."""

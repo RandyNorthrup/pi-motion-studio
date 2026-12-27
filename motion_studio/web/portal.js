@@ -86,11 +86,20 @@ async function lights(data) {
 
 /* Another visual takes a moment to load, and nobody should press twice because nothing seems to happen. */
 const asked = { id: null, until: 0 };
-function want(data) {
+function loading() {
   Object.assign(asked, { id: status.show?.id, until: Date.now() + 700 });      // by then the studio says so itself
   show();
+}
+function want(data) {
+  loading();
   return lights(data);
 }
+
+/* Whoever taps twice hits what has just come or gone under the finger. So a tap does not count for a moment after a dialog has opened or closed. A key does. */
+const BOUNCE = 500;
+let turned = 0;
+new MutationObserver(() => { turned = Date.now(); }).observe($("map-dialog"), { attributes: true, attributeFilter: ["open"] });
+document.addEventListener("click", (e) => { if (e.detail && Date.now() - turned < BOUNCE) { e.preventDefault(); e.stopPropagation(); } }, true);
 
 async function audio(data) {
   const { error } = await post("/api/audio", data);
@@ -380,9 +389,20 @@ async function loadVisuals(fresh) {
 }
 
 async function choose(visual) {
-  if (list.pool === "hidden") {
-    if (await lights({ action: "hide", id: visual.id, on: false })) { toast(`${visual.name} is back`); loadVisuals(true); }
-  } else if (await want({ action: "show", id: visual.id })) toast("Coming up. It stays until you change it.");
+  if (list.pool !== "hidden") playVisual(visual.id);
+  else if (await lights({ action: "hide", id: visual.id, on: false })) { toast(`${visual.name} is back`); loadVisuals(true); }
+}
+
+/* The studio asks back if nobody would see this visual, because a ready show or a mapping is on, and if it strobes. */
+async function playVisual(id, sure = false) {
+  const { error, ask } = await post("/api/lights", { action: "show", id, sure });
+  if (ask) {
+    openDialog(ask.title, [el("p", { textContent: ask.text }), press(ask.yes, () => { closeDialog(); playVisual(id, true); }, { className: "main" }), press("Leave it as it is", closeDialog)]);
+    return;
+  }
+  toast(error || "Coming up. It stays until you change it.");
+  if (!error) loading();
+  await refresh();
 }
 
 async function judge(action, on) {
@@ -433,7 +453,7 @@ $("search").oninput = () => {
 // A number and Enter play this visual at once.
 $("search").onkeydown = async (e) => {
   const number = e.key === "Enter" && e.target.value.trim().match(/^#?\s*(\d{1,9})$/);
-  if (number && await want({ action: "show", id: Number(number[1]) })) { toast(`Number ${number[1]} is coming up`); e.target.blur(); }
+  if (number) { playVisual(Number(number[1])); e.target.blur(); }
 };
 all("[data-pool]").forEach((b) => {
   b.onclick = () => {

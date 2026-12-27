@@ -1,0 +1,142 @@
+"""The page as somebody meets it who has never seen it: in a real browser without a window, with taps as a touch screen sends them.
+
+Needs ``pip install playwright`` and Microsoft Edge or Google Chrome. Without them these tests are left out.
+"""
+
+from contextlib import suppress
+import re
+
+import pytest
+
+from motion_studio.auth import AuthManager
+from motion_studio.lightshow.library import Library
+from motion_studio.lightshow.mapping import Content, Layer, Mapping, Zone
+from motion_studio.lightshow.native import engine
+from motion_studio.web import server as web
+
+playwright = pytest.importorskip("playwright.sync_api")
+
+PHONE, WIDE_PHONE, TABLET = (390, 844), (844, 390), (1180, 820)
+OWN = Mapping((Layer("mine", "Mine", Content("color", color=(1, 2, 3))),), (Zone("z", "Window", layers=("mine",)),))      # nothing in it plays the show
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with playwright.sync_playwright() as driver:
+        for channel in "msedge", "chrome":
+            with suppress(playwright.Error):
+                found = driver.chromium.launch(channel=channel, headless=True, args=["--mute-audio"])
+                break
+        else:
+            pytest.skip("there is no browser")
+        yield found
+        found.close()
+
+
+class Guest:
+    """Somebody with a page in their hand."""
+
+    def __init__(self, page, studio, password, server):
+        self.page, self.studio, self.password, self.server, self.errors = page, studio, password, server, []
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+
+    def js(self, code, *more):
+        return self.page.evaluate(code, *more)
+
+    def until(self, code, seconds=5):
+        """Wait for something on the page, which does not let anybody evaluate text by itself."""
+        for _ in range(round(seconds * 50)):
+            if self.js(f"Boolean({code})"):
+                return
+            self.page.wait_for_timeout(20)
+        raise AssertionError(code)
+
+    def button(self, words, inside="body"):
+        """The button with these words, among those that can be seen."""
+        return self.page.locator(f"{inside} button:visible").filter(has_text=re.compile(rf"^\s*{re.escape(words)}\s*$")).first
+
+    def tap(self, words, inside="body"):
+        self.button(words, inside).tap()
+
+    def twice(self, words, pause, inside="body"):
+        """Two taps at the same place, whatever is there by then."""
+        button = self.button(words, inside)
+        button.scroll_into_view_if_needed()
+        box = button.bounding_box()
+        for wait in pause, 0:
+            self.page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            self.page.wait_for_timeout(wait)
+
+    def rest(self):
+        """Longer than two taps of somebody in a hurry are apart."""
+        self.page.wait_for_timeout(600)
+
+    @property
+    def said(self):
+        return self.page.inner_text("#toast")
+
+    @property
+    def asked(self):
+        """The title of the dialog that is open."""
+        return self.page.inner_text("#map-dialog h2") if self.page.locator("#map-dialog[open]").count() else ""
+
+
+@pytest.fixture()
+def guest(browser, studio, tmp_path):
+    """Opens the page in a size, signed in."""
+    auth = AuthManager(tmp_path / "auth.json")
+    password = auth.first_password
+    studio.library, studio.show = Library(engine(), tmp_path / "lightshow.db"), {"id": 1, "name": "Aurora Tunnel", "left": None}
+    running, contexts, guests = web.start_studio_server(studio, auth, port=0, host="127.0.0.1"), [], []
+
+    def begin(size=TABLET, tab="show"):
+        contexts.append(context := browser.new_context(viewport={"width": size[0], "height": size[1]}, has_touch=True, is_mobile=True))
+        page = context.new_page()
+        page.goto(f"http://127.0.0.1:{running.server_port}/")
+        page.fill("#password", password)
+        page.press("#password", "Enter")
+        page.wait_for_selector("#studio:not([hidden])")
+        guests.append(found := Guest(page, studio, password, running))
+        if tab != "show":
+            found.js("(name) => openTab(name)", tab)
+        found.until("document.querySelector('.visual')")
+        return found
+    yield begin
+    for context in contexts:
+        context.close()
+    running.shutdown()
+    running.server_close()
+    assert not [error for each in guests for error in each.errors]
+
+
+# -- one tap does one thing ------------------------------------------------------------------------------
+def test_a_visual_from_the_library_during_a_ready_show_is_asked_about(guest):
+    page = guest()
+    before = page.studio.plans.mapping
+    page.studio.shows.start("birthday")
+    page.page.locator(".visual").nth(2).tap()
+    page.until("$('map-dialog').open")
+    assert page.asked == "End Birthday and play this?" and page.studio.shows.on() == "birthday" and page.studio.show_wish is None
+    page.rest()
+    page.tap("Leave it as it is")
+    assert not page.asked and page.studio.shows.on() == "birthday"
+    page.rest()
+    page.page.locator(".visual").nth(2).tap()
+    page.until("$('map-dialog').open")
+    page.rest()
+    page.tap("End Birthday, and play it")
+    page.until("$('toast').textContent.startsWith('Coming up')")
+    assert not page.studio.shows.on() and page.studio.plans.mapping == before and page.studio.plans.show_is_on
+    assert page.studio.show_wish == page.js("Number(document.querySelectorAll('.visual')[2].dataset.visual)")
+
+
+def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
+    page = guest()
+    page.tap("Choose a show")
+    page.page.locator(".ready-card").first.tap()
+    page.until("$('map-dialog').open")
+    page.rest()
+    page.twice("Start", 250, "#map-dialog")
+    page.until("status.ready.on === 'birthday'")
+    page.rest()
+    assert page.studio.shows.on() == "birthday" and page.studio.show_wish is None and not page.asked

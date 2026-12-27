@@ -56,7 +56,10 @@ async function openReady(key) {
 }
 
 async function startReady(show, words) {
+  if (startReady.busy) return;
+  startReady.busy = true;
   const { error } = await post("/api/ready", { action: "start", show: show.key, words });
+  startReady.busy = false;
   if (error) { toast(error); return; }
   closeDialog();
   toast(`${show.title} begins`);

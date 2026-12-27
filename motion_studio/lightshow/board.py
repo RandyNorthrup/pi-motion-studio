@@ -101,7 +101,7 @@ class Board:
             if not why:
                 plans.change(fresh)
         if why:
-            studio.set_toast(why.partition(". ")[0].rstrip(".") + ".", "bad", NOTE)
+            studio.set_toast(why.partition(". ")[0].rstrip(".") + ".", "bad", NOTE, quiet=True)
 
     def put_favorite(self, number, place):
         if 0 < place <= len(self.favorites):
@@ -116,15 +116,14 @@ class Board:
     # -- the show --------------------------------------------------------------------------------------
     @property
     def show_is_on(self):
-        plans = self.studio.plans
-        return not plans.on or any(layer.on and layer.content.kind == "show" for layer in plans.mapping.layers)
+        return self.studio.plans.show_is_on
 
     def like(self, yes):
         """The visual of the show becomes a favorite, or not any more."""
         if self.show_is_on:
             self.studio.desk_wishes.append("liked" if yes else "not liked")
         else:
-            self.studio.set_toast(NOT_ON, "bad", NOTE)
+            self.studio.set_toast(NOT_ON, "bad", NOTE, quiet=True)
 
     def _name(self, layer):
         """What a layer shows now."""
@@ -136,7 +135,7 @@ class Board:
     def line(self):
         """A note if there is a new one, otherwise what happens at all."""
         studio, plans = self.studio, self.studio.plans
-        note, _, until = studio.toast
+        note, until = studio.told
         if note and time.monotonic() < until:
             return note
         order = studio.show_order

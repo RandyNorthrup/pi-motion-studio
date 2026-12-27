@@ -14,7 +14,7 @@ from motion_studio.auth import AuthManager
 from motion_studio.lightshow import finder, media
 from motion_studio.lightshow.library import Library
 from motion_studio.lightshow.drive import Drive
-from motion_studio.lightshow.mapping import Mapping
+from motion_studio.lightshow.mapping import Content, Layer, Mapping, Zone
 from motion_studio.lightshow.native import engine
 from motion_studio.lightshow.shows import CATALOG
 from motion_studio.lightshow.sources import Input
@@ -667,6 +667,36 @@ def test_what_a_ready_show_refuses(artist, studio):
         answer = artist.post("/api/ready", data)
         assert answer.code == code and about in answer.json["error"], data
     assert studio.plans.mapping == before
+
+
+def test_a_visual_that_nobody_would_see_is_asked_about(artist, studio):
+    number = studio.library.ids("all")[0]
+    wish = {"action": "show", "id": number}
+    studio.shows.start("wedding")
+    question = artist.post("/api/lights", wish).json["ask"]
+    assert question["title"] == "End Wedding and play this?" and "Wedding" in question["yes"] and studio.show_wish is None and studio.shows.on() == "wedding"
+    assert artist.post("/api/lights", {**wish, "sure": True}).json == {"ok": True} and studio.show_wish == number and not studio.shows.on() and not studio.plans.on
+    # A mapping of somebody, with nothing but a color
+    studio.show_wish = None
+    studio.plans.change(Mapping((Layer("mine", "Mine", Content("color", color=(1, 2, 3))),), (Zone("z", "Window", layers=("mine",)),)))
+    studio.plans.switch(True)
+    mine = studio.plans.mapping
+    assert "mapping off" in artist.post("/api/lights", wish).json["ask"]["title"] and studio.show_wish is None
+    assert artist.post("/api/lights", {**wish, "sure": True}).code == 200 and studio.show_wish == number and studio.plans.mapping == mine and not studio.plans.on, "it stays as it is"
+    assert "ask" not in artist.post("/api/lights", wish).json
+
+
+def test_a_visual_that_strobes_is_asked_about_while_the_filter_is_on(artist, studio, monkeypatch):
+    number = studio.library.ids("all")[0]
+    monkeypatch.setattr(studio.library, "strobes", lambda _number: True)
+    question = artist.post("/api/lights", {"action": "show", "id": number}).json["ask"]
+    assert "seizures" in question["text"] and studio.show_wish is None
+    studio.shows.start("jazz")
+    question = artist.post("/api/lights", {"action": "show", "id": number}).json["ask"]
+    assert question["title"].startswith("End Jazz") and "seizures" in question["text"], "both in one question"
+    studio.shows.end()
+    studio.apply({"show_calm": False})
+    assert artist.post("/api/lights", {"action": "show", "id": number}).json == {"ok": True} and studio.show_wish == number
 
 
 def test_the_pictures_of_the_ready_shows(artist, phone):
