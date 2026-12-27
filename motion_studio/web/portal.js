@@ -126,6 +126,7 @@ async function audio(data) {
   const { error, says } = await post("/api/audio", data);
   if (error || says) toast(error || says);
   await refresh();
+  return !error;
 }
 
 function toast(text) {

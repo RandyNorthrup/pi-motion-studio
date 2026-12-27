@@ -6,6 +6,7 @@ Needs ``pip install playwright`` and Microsoft Edge or Google Chrome. Without th
 from contextlib import suppress
 from io import BytesIO
 import re
+import time
 
 from PIL import Image
 import pytest
@@ -537,7 +538,95 @@ def test_what_can_be_heard_but_is_silent_is_said(guest, mixing):
     page = guest(tab="sound")
     page.until("$('mixer-now').textContent.includes('Now: ')")
     page.js("() => { heardAt -= QUIET; }")
-    page.until("$('mixer-now').textContent.includes('is connected, but silent')")
+    page.until("$('mixer-now').textContent.includes('is connected, but ')")
+    page.js("() => { followMeters = () => {}; meterLine?.abort(); }")
+    for peak, says in (0.006, "very quiet"), (0.0009, "silent"):       # the noise of a room, and what no meter shows
+        page.js("""(peak) => {
+            loudest = { in: { "phone:AA": [0, peak, 1, 0], line: [0.5, 0.5, 1, 0] }, picture: 0 };
+            shownAt = 0; heardAt = Date.now() - 2 * QUIET; meterLine ||= new AbortController(); cancelAnimationFrame(meterFrame); moveMeters(); showMixer();
+        }""", peak)
+        assert page.page.inner_text("#mixer-now") == f"Alex's phone is connected, but {says}. Is the music on, and the level up?"
+
+
+def dialog(page, label):
+    """The slider with this name in the dialog that is open."""
+    return page.page.locator("#map-dialog label", has_text=label).locator("input").first
+
+
+def slowly(page, seconds):
+    """A Wi-Fi in which each message to the mixer takes its time."""
+    page.page.route("**/api/audio", lambda route: (page.page.wait_for_timeout(seconds * 1000), route.continue_()))
+
+
+def test_more_shows_what_counts_now(guest, mixing):
+    """Somebody else at the projection or with TouchOSC changes the same input."""
+    page, sounds = guest(tab="sound"), mixing.ears.sounds
+    page.until("$('mixer-in').childElementCount")
+    page.tap("More", strip(band.LINE))
+    page.until("$('map-dialog').open")
+    assert not page.button("Remove from the mixer", "#map-dialog").count()
+    sounds.set(band.LINE.id, bass=6, low_cut=100, side="mixed", voice=True)
+    page.until("[...document.querySelectorAll('#map-dialog output')].some((each) => each.textContent === '+6 dB')")
+    assert dialog(page, "Bass").input_value() == "6" and "100 Hz" in page.page.inner_text("#map-dialog") and dialog(page, "A voice").is_checked()
+    assert page.button("Mono", "#map-dialog").get_attribute("aria-pressed") == "true" and page.button("Back to 0 dB", "#map-dialog").is_visible()
+    sounds.restore(band.LINE.id)
+    page.until("document.querySelector('#map-dialog [aria-pressed=true]').textContent === 'Stereo'")
+    assert dialog(page, "Bass").input_value() == "0" and not dialog(page, "A voice").is_checked()
+    mixing.ears.found = [band.WEBCAM]
+    page.until("[...document.querySelectorAll('#map-dialog button')].some((each) => each.textContent.startsWith('Remove') && !each.hidden)")
+    page.tap("Remove from the mixer", "#map-dialog")
+    page.arrives(lambda: band.LINE.id not in sounds.places)
+    assert not page.asked
+
+
+def test_back_to_defaults_is_not_undone_by_what_was_on_its_way(guest, mixing):
+    page, sounds = guest(tab="sound"), mixing.ears.sounds
+    page.until("$('mixer-in').childElementCount")
+    page.tap("More", strip(band.LINE))
+    page.rest()
+    slowly(page, 0.3)
+    for value in "3", "5", "7":
+        dialog(page, "Bass").fill(value)
+        dialog(page, "Treble").fill(value)
+    page.tap("Back to defaults", "#map-dialog")
+    page.until("$('toast').textContent === 'As in the beginning' && !sending", 8)
+    assert sounds.channel(band.LINE.id)["bass"] == sounds.channel(band.LINE.id)["treble"] == 0
+    assert dialog(page, "Bass").input_value() == dialog(page, "Treble").input_value() == "0"
+    page.tap("Close", "#map-dialog")
+
+
+def test_what_takes_the_place_of_a_chosen_input_says_so(guest, mixing):
+    page, ears = guest(tab="sound"), mixing.ears
+    ears.sounds.listen(band.WEBCAM.id)
+    ears.found = [band.LINE, band.PHONE]
+    mixing.play(0.6)
+    page.until("""$('mixer-now').textContent === "Until HD Webcam is back, Alex's phone moves the picture." """)
+    assert page.page.inner_text(f"{strip(band.PHONE)} .state") == "Moves the picture for now" and page.button("Picture", strip(band.PHONE)).get_attribute("aria-pressed") == "false"
+    page.tap("Picture", strip(band.PHONE))
+    page.arrives(lambda: ears.sounds.chosen == [band.WEBCAM.id, band.PHONE.id])
+    page.until("""$('mixer-now').textContent === "Chosen for the picture: HD Webcam + Alex's phone" """)
+    ears.sounds.listen(band.WEBCAM.id)
+    ears.found = []
+    mixing.play(0.6)
+    page.until("$('mixer-now').textContent === 'Until HD Webcam is back, the visuals move to music of their own.'")
+
+
+def test_an_output_that_waits_is_on(guest, mixing):
+    page, ears = guest(tab="sound"), mixing.ears
+    ears.sounds.set(band.PHONE.id, speaker=False)
+    ears._used = 0.0
+    ears.tend(time.monotonic())
+    page.until(f"""document.querySelector('{strip(band.SPEAKERS[0])} .state').textContent === 'Waiting for sound'""")
+    assert page.button("On", strip(band.SPEAKERS[0])).get_attribute("aria-pressed") == "true"
+
+
+def test_other_apps_say_why_they_have_no_speakers(guest, studio, mixing):
+    mixing.ears.found = [band.LINE, band.OWN]
+    page = guest(tab="sound")
+    page.until(f"document.querySelector('{strip(band.OWN)}')")
+    page.button("Speakers", strip(band.OWN)).tap(force=True)        # it looks as if it could not be pressed
+    assert page.said == "What other apps play comes out of the speakers already. Here it only moves the picture."
+    assert not studio.sounds.channel(band.OWN.id)["speaker"]
 
 
 def test_a_phone_that_sends_no_music_is_no_riddle(guest, mixing):

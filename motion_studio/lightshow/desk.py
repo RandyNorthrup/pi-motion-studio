@@ -846,7 +846,7 @@ class Desk:
         inputs, steer, free = self.inputs, self.lights.steer, not self.open and not self._covered
         keys = inputs.held if free else lambda *_: 0
         left_x, left_y = (inputs.stick(axis) if free else 0.0 for axis in (pygame.CONTROLLER_AXIS_LEFTX, pygame.CONTROLLER_AXIS_LEFTY))
-        right_x, right_y = (inputs.stick(axis) if self.open not in ("map", "effects") and not self._covered else 0.0 for axis in (pygame.CONTROLLER_AXIS_RIGHTX, pygame.CONTROLLER_AXIS_RIGHTY))
+        right_x, right_y = (inputs.stick(axis) if self.open not in ("map", "effects", "sound") and not self._covered else 0.0 for axis in (pygame.CONTROLLER_AXIS_RIGHTX, pygame.CONTROLLER_AXIS_RIGHTY))
         hand = self.studio.hand
         steer.push_x, steer.push_y = left_x + keys("a", "d") + hand["push_x"], left_y + keys("w", "s") + hand["push_y"]
         steer.turn = right_x + keys("q", "e") + hand["turn"]

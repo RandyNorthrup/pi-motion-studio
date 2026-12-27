@@ -114,7 +114,7 @@ Everything that gives sound has a strip of its own, and all of them play at once
 - **Picture or speakers.** Choose for each input whether it moves the picture, comes out of the speakers, or both. With **Choose by itself**, the best input that has music moves the picture.
 - **A strip like on a real desk.** Fader, meter, mute and solo. Behind **More**: gain, low cut, three bands of tone, balance, mono and swapped sides, a gate against the noise of a room, and *Even out* for music that is loud and soft by turns. A microphone can make the music softer while somebody speaks.
 - **It says why it is silent.** A Solo, a Mute, a fader at its lower end, or outputs that are off: one line names what it is, and one press ends it.
-- **Several outputs.** HDMI, the round audio jack and USB, together or alone, each with its own volume and a delay of up to half a second, so that near and far speakers play in time. A limiter keeps the sum from distorting.
+- **Several outputs.** HDMI, the round audio jack and USB, together or alone, each with its own volume and a delay of up to half a second, so that near and far speakers play in time. An output only runs while an input gives it something to play. A limiter keeps the sum from distorting.
 - **From wherever you are.** The page **Sound** on a phone or a tablet, with several fingers at once, **Sound** in the bar at the projection (<kbd>F3</kbd>), and the page **Sound** in TouchOSC.
 
 The round jack of a Raspberry Pi only plays sound. To bring music in with a cable, plug in a USB adapter with a line input.

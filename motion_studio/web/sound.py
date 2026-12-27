@@ -80,10 +80,8 @@ def _act(studio, data):  # noqa: C901, PLR0912 (a table of what there is)
         if not (ears.bluetooth and ears.bluetooth.show(_switch(data))):
             raise Refused("Bluetooth is not available", 409)
     elif action == "forget":
-        if not (ears.bluetooth and ears.bluetooth.forget(number)):
+        if not ears.forget(number):
             raise Refused("This is not there any more")
-        sounds.forget(f"phone:{number}")
-        ears.look()
     else:
         raise Refused("Unknown action")
     return ""

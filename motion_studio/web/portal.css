@@ -25,7 +25,7 @@ img { display: block; width: 100%; }
 button, input { font: inherit; color: inherit; }
 button { min-height: 52px; padding: 6px 16px; background: var(--key); border: 0; border-radius: 6px; cursor: pointer; touch-action: manipulation; }
 button:active { filter: brightness(1.35); }
-button:disabled { opacity: .45; }
+button:disabled, button[aria-disabled=true] { opacity: .45; }
 button[aria-pressed=true] { background: var(--amber); color: var(--black); }
 .main { background: var(--bone); color: var(--black); }
 .default { justify-self: end; min-height: 44px; margin: -8px 0; padding: 2px 0; background: none; font-size: .95rem; font-weight: 500; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; }

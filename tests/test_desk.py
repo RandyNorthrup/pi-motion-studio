@@ -1246,8 +1246,82 @@ def test_phones_connect_and_are_forgotten(sound):
     assert not sound.done, "it has to be pressed twice"
     go(sound, "Alex's phone")
     assert sound.stage.run(3, until=lambda: "forgotten" in sound.stage.studio.toast[0]) and sound.done == [("forget", "AA"), ("look", False)]
-    sound.ears.bluetooth.ready = False
+    assert PHONE.id not in sound.own.places, "it leaves the mixer as well, as it does when the page forgets it"
+    sound.ears.bluetooth.ready, sound.ears.bluetooth.why = False, "No Bluetooth found"
     assert [row.label for row in sound.desk.rows] == ["No Bluetooth found"]
+
+
+def test_silent_is_only_what_shows_nothing_at_the_meter(sound, monkeypatch):
+    """The noise of a room fills a quarter of the meter. Nobody understands why that should be silent."""
+    words, ears, chosen = spoken(sound, monkeypatch), sound.ears, sound.own.listen
+    chosen(WEBCAM.id)
+    ears.tend(time.monotonic())
+    monkeypatch.setattr(type(ears.loudness), "level", 0.0)
+    for peak, says in (0.006, "very quiet"), (0.0011, "very quiet"), (0.0009, "silent"), (0.0, "silent"):
+        monkeypatch.setattr(ears, "loud", lambda peak=peak: {"webcam": (peak, 0.0, 0), LINE.id: (0.5, 0.5, 0), "master": (0.5, 0.5, 0)})
+        sound.desk._heard = sound.desk._faint = time.monotonic() - 10
+        assert f"It is connected, but {says}. Is the music on, and the level up?" in words(), "what another one shows does not count"
+
+
+def test_what_takes_the_place_of_a_chosen_one_is_not_chosen(sound, monkeypatch):
+    words, own, ears = spoken(sound, monkeypatch), sound.own, sound.ears
+
+    def row(key):
+        return next(row for row in sound.desk.rows if row.key == key)
+    own.listen(WEBCAM.id)
+    ears.found = [LINE, PHONE]
+    ears.tend(time.monotonic())
+    assert ears.heard == (PHONE.id,) and f"Now: {PHONE.name}, until {WEBCAM.name} is back" in words()
+    assert row(PHONE.id).value == "Moves the picture for now" and not dict(one[:2] for one in row(PHONE.id).switches)["picture"] and dict(one[:2] for one in row("webcam").switches)["picture"]
+    ears.found = []
+    ears.tend(time.monotonic())
+    assert f"Now: music of its own, until {WEBCAM.name} is back" in words()
+    ears.found = [LINE, WEBCAM, PHONE]
+    ears.tend(time.monotonic())
+    assert ears.heard == (WEBCAM.id,) and f"Now: {WEBCAM.name}" in words() and row(PHONE.id).value == "Bluetooth"
+    ears.found = [LINE, PHONE]
+    ears.tend(time.monotonic())
+    go(sound, PHONE.name, "X")
+    assert own.chosen == [WEBCAM.id, PHONE.id] and f"Now: {PHONE.name}" in words(), "now somebody wants it"
+
+
+def test_an_output_that_is_on_says_that_it_waits(sound):
+    def said():
+        return next(row for row in sound.desk.rows if row.key == "hdmi").value
+    assert not said() and "hdmi" in sound.ears._players
+    sound.own.set(PHONE.id, speaker=False)
+    sound.ears.tend(time.monotonic() + 40)
+    assert said() == "Waiting for sound" and not sound.ears._players and dict(one[:2] for one in next(row for row in sound.desk.rows if row.key == "hdmi").switches)["on"]
+
+
+def test_the_right_stick_turns_a_fader_and_not_the_picture(sound):
+    go(sound, LINE.name, "DPAD_LEFT")
+    axes, steer = sound.player.desk.inputs.pads[7].axes, sound.stage.show.lights.steer
+    axes[pygame.CONTROLLER_AXIS_RIGHTX], axes[pygame.CONTROLLER_AXIS_RIGHTY] = 32767, 32767
+    sound.stage.run(0.5)
+    assert sound.own.channel(LINE.id)["level"] > 0 and not steer.turn and not steer.zoom
+    axes.clear()
+
+
+def test_the_same_once_more_is_no_change(sound):
+    """A fader of TouchOSC that is held at its end says so thirty times a second. All rows were made anew, and the file was written, each time."""
+    own = sound.own
+    own.set(LINE.id, level=-3)
+    own.set_way("jack", late=40)
+    own.set_master(-5)
+    own.listen(LINE.id)
+    own.play_to("jack")
+    own.saved()
+    rows, changes = sound.desk.rows, own.changes
+    own.set(LINE.id, level=-3)
+    own.set_way("jack", late=40)
+    own.set_master(-5)
+    own.listen(LINE.id)
+    own.play_to("jack")
+    own.set(WEBCAM.id, level=0)
+    assert own.changes == changes and not own.dirty and sound.desk.rows is rows
+    own.set(LINE.id, level=0)
+    assert own.changes == changes + 1 and own.dirty and sound.desk.rows is not rows
 
 
 def test_the_page_says_when_nothing_can_be_heard(sound, monkeypatch):
@@ -1256,7 +1330,7 @@ def test_the_page_says_when_nothing_can_be_heard(sound, monkeypatch):
     monkeypatch.setattr(type(sound.ears.loudness), "level", 0.0)
     sound.desk._heard = time.monotonic() - 10
     sound.desk.draw(1)
-    assert any("silent" in words for words in shown)
+    assert any("very quiet" in words for words in shown)
     sound.ears.found = []
     for number in LINE.id, WEBCAM.id, PHONE.id:
         sound.own.forget(number)

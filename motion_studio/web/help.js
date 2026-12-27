@@ -114,7 +114,9 @@ const HELP = {
     how: [
       ["Choose what moves the picture", ["Tap Picture at an input. It moves the picture together with what did so until now. Tap Picture there to leave that out.", "Choose by itself goes back to the best input that has music. Tap it once more, and your choice is back."]],
       ["Nothing can be heard, or the picture stands still", ["An orange line at the lower edge says why: a Solo, a Mute, a fader at its lower end, or outputs that are off. The button in it ends that."]],
-      ["Hear an input from the speakers", ["Tap Speakers at the input.", "On the right, tap On at the output: the TV, the audio jack, or both."]],
+      ["Hear an input from the speakers", ["Tap Speakers at the input.", "On the right, tap On at the output: the TV, the audio jack, or both.", "Waiting for sound means that the output is on, and starts as soon as something comes. After 30 seconds without any it waits again."]],
+      ["Let other apps on the Raspberry Pi move the picture", ["Tap Picture at Other apps. What they play comes out of the speakers already, so Speakers does nothing there."]],
+      ["An input is gone", ["The best of the others moves the picture for now. When yours is back, it takes over again by itself. To keep another one instead, tap Picture there."]],
       ["Play music from a phone", ["Tap Connect a phone below the mixer.", "On the phone, open Bluetooth and choose Motion Studio. Then play music. It comes out of the outputs on the right."]],
       ["Use a mixer, a guitar or a phone with a cable", ["Plug a USB sound adapter with a line input into the Raspberry Pi. It appears here by itself.", "The round jack of the Raspberry Pi only plays sound. It cannot record."]],
       ["Talk over the music", ["Tap More at the microphone, and turn on A voice. The music gets softer while somebody speaks.", "Low cut at 100 Hz takes away the rumble."]],

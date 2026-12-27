@@ -1,6 +1,7 @@
 """Nothing at the projection overlaps, is cut off or too small to read, whatever the names are and whichever controller is there."""
 
 from dataclasses import asdict, replace
+from time import monotonic
 from types import SimpleNamespace
 
 import pytest
@@ -118,7 +119,7 @@ def test_the_sound(screen, monkeypatch):
     monkeypatch.setattr(hearing, "player", hearing.player)
     many = [Input(f"computer:{i}" if i % 3 == 2 else str(i), CARD if i % 2 else "Webcam", "computer" if i % 3 == 2 else "line") for i in range(14)]
     for phones, inputs in ((0, []), (1, many[:2]), (12, many)):
-        ears.bluetooth = SimpleNamespace(ready=phones > 0, visible=90, paired=[(str(i), PHONE, i < 3) for i in range(phones)], again=lambda: None, close=lambda: None, inputs=[])
+        ears.bluetooth = SimpleNamespace(ready=phones > 0, visible=90, paired=[(str(i), PHONE, i < 3) for i in range(phones)], again=lambda: None, close=lambda: None, inputs=[], why="Phones need the package bluez-alsa-utils, which is missing here")
         Band(ears, inputs, [*SPEAKERS, Speaker("usb", CARD)])
         for number in sounds.places[:3]:
             sounds.set(number, picture=True, level=-59.5, middle_at=5900, pan=-95, mute=number == "0", solo=number == "1")
@@ -136,6 +137,15 @@ def test_the_sound(screen, monkeypatch):
         sounds.play_to("usb")
         desk.sound.scroll(len(desk.sound.rows) - desk.sound.most)
         screen.check(f"{len(inputs)} inputs, the end of the page")
+        if inputs:
+            sounds.set(sounds.places[0], mute=False)
+            sounds.listen("gone")
+            sounds.names["gone"], sounds.places[-1] = CARD, "gone"
+            sounds.set(ears.found[1].id, mute=False)
+            ears.tend(monotonic())
+            desk.sound.focus(ears.heard[0])
+            assert ears.missing() == CARD
+            screen.check(f"{len(inputs)} inputs, and what somebody has chosen is gone")
     ears.bluetooth, ears.found, ears.speakers = None, [], []
     sounds.reset()
 

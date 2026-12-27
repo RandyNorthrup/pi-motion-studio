@@ -38,7 +38,7 @@ SURE = 3.0                  # seconds to press again
 CLIP = 3.0                  # seconds that a meter stays red after something was too loud
 FALL = 1.6                  # how fast a meter falls, as a part of its width in a second
 NOTHING = "Nothing that gives sound is connected. Plug in a recorder, an audio interface or a webcam."
-SILENT = "It is connected, but silent. Is the music on, and the level up?"
+SILENT, FAINT = (f"It is connected, but {how}. Is the music on, and the level up?" for how in ("silent", "very quiet"))
 ABOUT = {
     "auto": "The best input that has music moves the picture. To choose others, press Picture at them.",
     "usual": "The sound comes out where that of all other apps does.", "usual idle": "The sound already comes out where that of all other apps does.",
@@ -46,7 +46,8 @@ ABOUT = {
     "phones": "The studio works like a Bluetooth speaker: play music on the phone, and it moves the picture.",
     "together": "For a picture that jumps exactly when you hear the beat.",
     "scan": "New devices appear by themselves. This also tries those again that have not worked.",
-    "input": "Left, right: the level. Press for tone, sides, voice and more.", "output": "Left, right: the volume. Press for a delay and the sides.", "master": "The volume of all outputs together.",
+    "input": "Left, right: the level. Press for tone, sides, voice and more.", "inside": "It comes out of the speakers already, so here it only moves the picture. Press for tone and more.", "output": "Left, right: the volume. Press for a delay and the sides.",
+    "waits": "It is on, and starts as soon as an input with Speakers gives sound. Left, right: the volume.", "master": "The volume of all outputs together.",
     "stranger": "A computer that can send its sound, and that you have not chosen yet. Press to let it in.",
     "level": "How much of it goes to the picture and to the speakers.", "picture": "It moves the picture. Several inputs can do that together.", "speaker": "It comes out of the speakers.",
     "mute": "Silent, for the picture and the speakers.", "solo": "Only this one, until you switch it off again.",
@@ -97,7 +98,9 @@ class SoundDesk(Rows):
         self.left, self.open = (W - self.wide) / 2, ""      # ``open``: the id of an input or output, "phones", "together", or nothing for the mixer
         self._made, self._known = None, ()                  # the rows, and what they were made of
         self._trouble, self._quiet = None, {}               # why nothing can be heard, and why one of them cannot, by its id
-        self._scan, self._before, self._heard, self._sure = 0.0, set(), 0.0, ("", 0.0)
+        self._missing = ""                                  # what somebody has chosen for the picture while it is not there
+        self._scan, self._before, self._sure = 0.0, set(), ("", 0.0)
+        self._heard, self._faint = 0.0, 0.0                 # when the picture has last got something that moves it, and something that a meter shows
         self._lights, self._clips = {}, {}                  # where each meter is, and [how often it was too loud, until when that is shown]
         self._drawn, self._clicks = 0.0, False              # ``_clicks``: this page has begun them
 
@@ -135,7 +138,7 @@ class SoundDesk(Rows):
         if made != self._made:
             channels, outputs = ({one["id"]: one for one in what()} for what in (self.ears.channels, self.ears.outputs))
             alone = any(one["solo"] and one["open"] for one in channels.values())
-            self._trouble, self._known = self.ears.trouble(), ()
+            self._trouble, self._missing, self._known = self.ears.trouble(), self.ears.missing(), ()
             master = {"mute": False, "level": self.sounds.master}
             self._quiet = {number: why for number, one in (*channels.items(), *outputs.items(), ("master", master)) if (why := _silent(one, alone))}
             if self.open in channels:
@@ -159,9 +162,8 @@ class SoundDesk(Rows):
         if not any(one["there"] and one["kind"] != "inside" for one in channels):
             yield Row("", NOTHING)
         for one in channels:
-            state = "Not connected" if not one["there"] else "Not working" if one["failed"] else "Off until you press Picture" if one["kind"] == "inside" and not one["open"] else self._quiet.get(one["id"]) or KINDS[one["kind"]]
             names = [name for name in ("picture", "speaker", "mute", "solo") if name != "speaker" or one["kind"] != "inside"]
-            yield self._level(one["id"], one["name"], state, "input", one["level"], lambda value, one=one: sounds.set(one["id"], level=value), lambda one=one: self._enter(one["id"]),
+            yield self._level(one["id"], one["name"], self._does(one), "inside" if one["kind"] == "inside" else "input", one["level"], lambda value, one=one: sounds.set(one["id"], level=value), lambda one=one: self._enter(one["id"]),
                               tuple((name, one[name], lambda one=one, name=name: self._flip(one, name)) for name in names))
         for sound in list(ears.found):
             if sound.kind == "computer" and sound.id not in studio.computers:
@@ -170,7 +172,8 @@ class SoundDesk(Rows):
             heard = any(one["speaker"] and one["there"] for one in channels)
             yield Row("", "Where it comes out" if heard else "Where it comes out. Nothing does at the moment: press Speakers at an input to hear it.")
         for one in outputs:
-            yield self._level(one["id"], one["name"], "Not working" if one["failed"] else self._quiet.get(one["id"], "") if one["on"] else "Off", "output", one["level"], lambda value, one=one: sounds.set_way(one["id"], level=value),
+            state = "Not working" if one["failed"] else "Off" if not one["on"] else self._quiet.get(one["id"]) or ("Waiting for sound" if one["waits"] else "")
+            yield self._level(one["id"], one["name"], state, "waits" if one["waits"] else "output", one["level"], lambda value, one=one: sounds.set_way(one["id"], level=value),
                               lambda one=one: self._enter(one["id"]), (("on", one["on"], lambda one=one: self._switch(one)), ("mute", one["mute"], lambda one=one: sounds.set_way(one["id"], mute=not one["mute"]))))
         if outputs:
             yield self._level("master", "All outputs", self._quiet.get("master", ""), "master", sounds.master, sounds.set_master, None, ())
@@ -181,6 +184,16 @@ class SoundDesk(Rows):
         if outputs:
             yield Row("together", "Picture and sound together", f"{studio.sync_offset:+} ms" if studio.sync_offset else "", ABOUT["together"], lambda: self._enter("together"))
         yield Row("scan", "Search again", "Searching..." if self._scan > monotonic() else "", ABOUT["scan"], self.scan)
+
+    def _does(self, one):
+        """What an input is or does, in short."""
+        if not one["there"]:
+            return "Not connected"
+        if one["failed"]:
+            return "Not working"
+        if one["kind"] == "inside" and not one["open"]:
+            return "Off until you press Picture"
+        return self._quiet.get(one["id"]) or ("Moves the picture for now" if one["instead"] else KINDS[one["kind"]])
 
     def _connected(self):
         """The phones that are there, in short."""
@@ -206,11 +219,10 @@ class SoundDesk(Rows):
         yield Row("test", "Play a test sound", "", ABOUT["test"], lambda: self._test(one["id"]))
 
     def _phones(self):
-        bluetooth = self.ears.bluetooth
-        if not (bluetooth and bluetooth.ready):
-            yield Row("none", "No Bluetooth found", "", ABOUT["phones"])
+        if self.ears.no_phones:
+            yield Row("none", self.ears.no_phones, "", ABOUT["phones"])
             return
-        left = bluetooth.visible
+        left = self.ears.bluetooth.visible
         yield Row("pair", "Stop waiting" if left else "Connect a phone", f"{left} s left" if left else "", ABOUT["pair"], lambda: self._pair(not left))
         for address, name, on, plays in self.ears.phones():
             sure = self._sure[0] == address and self._sure[1] > monotonic()
@@ -298,8 +310,7 @@ class SoundDesk(Rows):
 
         def told(worked):
             self.studio.set_toast(f"{name} is forgotten" if worked else "That did not work", "info" if worked else "bad")
-            self.ears.look()
-        self.desk.later(lambda: self.ears.bluetooth.forget(address), told)
+        self.desk.later(lambda: self.ears.forget(address), told)
 
     def _click(self, on):
         self._clicks = on
@@ -407,11 +418,15 @@ class SoundDesk(Rows):
         ways.append((names["b"] if inputs.by_pad else "Esc", leave))
         return "     ".join(f"{key}: {what}" for key, what in ways)
 
-    def _head(self, source, silent):
+    def _head(self, source, now):
         """What stands above the meter, and whether that is a warning."""
         if self.open not in VIEWS:
             return self._quiet.get(self.open, "Its level now"), self.open in self._quiet
-        return SILENT if silent else f"Now: {source.input.name}" if source else "Now: music of its own" if self.sounds.auto else "Nothing moves the picture", silent
+        if source and now - self._heard > QUIET:
+            return FAINT if now - self._faint < QUIET else SILENT, True
+        if not (source or self.sounds.auto or self._missing):
+            return "Nothing moves the picture", False
+        return f"Now: {source.input.name if source else 'music of its own'}{f', until {self._missing} is back' if self._missing else ''}", False
 
     def _look(self, row):
         """A row without what it does, in the words for what somebody works with."""
@@ -424,21 +439,23 @@ class SoundDesk(Rows):
             fresh = [sound.name for sound in ears.found if sound.id not in self._before]
             self._scan = 0.0
             self.studio.set_toast(f"Found: {', '.join(fresh)}" if fresh else f"{len(ears.found)} found, nothing new" if ears.found else "Nothing found", "good" if fresh else "info", 3.0)
-        source, level = ears.source, ears.loudness.level if ears.source else 0.0
+        source, level, loud = ears.source, ears.loudness.level if ears.source else 0.0, ears.loud()
         if level > 0:
             self._heard = now
+        if any(on_meter(max(loud[number][:2])) > 0 for number in ears.heard if number in loud):
+            self._faint = now
         seen, row = self._seen(), self.row
         shown = tuple((self._look(one), bool(one.value) and one.value == self._quiet.get(one.key), y) for one, y in seen)
         trouble = self.trouble and (self.trouble.text, f"{inputs.say('Press left stick', 'E, or a click here', 'Tap here')}: {self.trouble.end}")
         text, color, until = self.studio.toast
         note = (text, color) if text and until > now else (inputs.told(row.about), None)
-        page = 1.0, self._title(), *self._head(source, bool(source) and now - self._heard > QUIET), trouble, shown, row.key, note, self._part(seen), self._hints(), inputs.touched, self.open == "together"
+        page = 1.0, self._title(), *self._head(source, now), trouble, shown, row.key, note, self._part(seen), self._hints(), inputs.touched, self.open == "together"
         self.gfx.keep("sound", page, lambda: self._paint(*page), alpha)
-        self._draw_meters(seen, level, now, alpha)
+        self._draw_meters(seen, level, loud, now, alpha)
 
-    def _draw_meters(self, seen, level, now, alpha):
+    def _draw_meters(self, seen, level, loud, now, alpha):
         """They move all the time, so they are no part of the page. What nobody can hear is gray."""
-        gfx, loud, begin = self.gfx, self.ears.loud(), self.left + self.fader
+        gfx, begin = self.gfx, self.left + self.fader
         fall, self._drawn = min(1.0, now - self._drawn) * FALL, now
         if self.open in VIEWS and not self.trouble:
             gfx.rect(begin, 75, self.track * level, 10, GREEN, alpha)
