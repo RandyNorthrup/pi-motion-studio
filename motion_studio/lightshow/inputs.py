@@ -27,8 +27,13 @@ BUTTONS = {
     pygame.CONTROLLER_BUTTON_DPAD_UP: "pad up", pygame.CONTROLLER_BUTTON_DPAD_DOWN: "pad down",
     pygame.CONTROLLER_BUTTON_DPAD_LEFT: "pad left", pygame.CONTROLLER_BUTTON_DPAD_RIGHT: "pad right",
 }
-TRIGGERS = {pygame.CONTROLLER_AXIS_TRIGGERLEFT: "pad l2", pygame.CONTROLLER_AXIS_TRIGGERRIGHT: "pad r2"}
 PULLED, LOOSE = 0.2, 0.06   # from where a trigger counts as pressed, and below which as let go. That is half and a third of its way
+PUSHED, BACK = 0.5, 0.25    # the same for the left stick
+LEANS = {                   # what they press: its name, which way that is, and the two places
+    pygame.CONTROLLER_AXIS_TRIGGERLEFT: (("pad l2", 1, PULLED, LOOSE),), pygame.CONTROLLER_AXIS_TRIGGERRIGHT: (("pad r2", 1, PULLED, LOOSE),),
+    pygame.CONTROLLER_AXIS_LEFTX: (("stick left", -1, PUSHED, BACK), ("stick right", 1, PUSHED, BACK)),
+    pygame.CONTROLLER_AXIS_LEFTY: (("stick up", -1, PUSHED, BACK), ("stick down", 1, PUSHED, BACK)),
+}
 KEYS = {
     pygame.K_KP_ENTER: "return", pygame.K_KP_PLUS: "+", pygame.K_EQUALS: "+", pygame.K_PLUS: "+", pygame.K_KP_MINUS: "-", pygame.K_MINUS: "-",
 }
@@ -61,9 +66,9 @@ def has_mouse():
     return False
 
 
-def _stick(pad, axis):
-    """Position of a stick or trigger from -1 to 1, with a calm middle and fine control around it."""
-    value = max(-1.0, min(1.0, pad.get_axis(axis) / FULL))
+def _place(value):
+    """Where a stick or trigger is, from -1 to 1, with a calm middle and fine control around it."""
+    value = max(-1.0, min(1.0, value / FULL))
     much = max(0.0, abs(value) - REST) / (1 - REST)
     return much ** 1.6 * (1 if value > 0 else -1)
 
@@ -100,6 +105,8 @@ class Inputs:
                 self.pressed.append("pad home")
         elif kind == pygame.CONTROLLERBUTTONUP:
             self._release(BUTTONS.get(event.button))
+        elif kind == pygame.CONTROLLERAXISMOTION:
+            self._move(event)
         elif kind == pygame.KEYDOWN:
             self.typed += event.unicode if event.unicode.isprintable() else ""
             self._press(KEYS.get(event.key) or pygame.key.name(event.key))
@@ -186,6 +193,20 @@ class Inputs:
         self._down.pop(name, None)
         self._held.pop(name, None)
 
+    def _move(self, event):
+        """A stick or trigger is somewhere else. A short press may be over before the next picture, so each place on its way counts."""
+        if event.instance_id in self.pads and event.axis in LEANS:
+            others = (_place(pad.get_axis(event.axis)) for number, pad in self.pads.items() if number != event.instance_id)
+            self._lean(event.axis, max((_place(event.value), *others), key=abs))
+
+    def _lean(self, axis, much):
+        """The triggers are buttons, and the left stick presses directions."""
+        for name, way, on, off in LEANS[axis]:
+            if much * way > on and name not in self._down:
+                self._press(name)
+            elif much * way < off:
+                self._release(name)
+
     def _plug(self, index):
         try:
             pad = controller.Controller(index)
@@ -203,18 +224,8 @@ class Inputs:
         """Repeat what is held down, and let the left stick press directions and the triggers be buttons."""
         self.moved += dt
         self._fingers = {number: (silent + dt, place) for number, (silent, place) in self._fingers.items()}
-        x, y = self.stick(pygame.CONTROLLER_AXIS_LEFTX), self.stick(pygame.CONTROLLER_AXIS_LEFTY)
-        for name, much in (("stick left", -x), ("stick right", x), ("stick up", -y), ("stick down", y)):
-            if much > 0.5 and name not in self._held:
-                self._press(name)
-            elif much < 0.25:
-                self._release(name)
-        for axis, name in TRIGGERS.items():
-            much = self.stick(axis)
-            if much > PULLED and name not in self._down:
-                self._press(name)
-            elif much < LOOSE:
-                self._release(name)
+        for axis in LEANS:
+            self._lean(axis, self.stick(axis))
         for name in self._down:
             self._down[name] += dt
         for name in self._held:
@@ -225,7 +236,7 @@ class Inputs:
 
     def stick(self, axis):
         """Where a stick or trigger is. Among several controllers, the one that moves it most."""
-        return max((_stick(pad, axis) for pad in self.pads.values()), key=abs, default=0.0)
+        return max((_place(pad.get_axis(axis)) for pad in self.pads.values()), key=abs, default=0.0)
 
     def held(self, less, more):
         """-1, 0 or 1 for a pair of keys."""

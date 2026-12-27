@@ -804,6 +804,42 @@ def pull(stage, player, side, seconds=0.05):
     stage.run(0.05)
 
 
+def lean(player, axis, *places, pad=7):
+    """A stick or a trigger moves through these places before the next picture. Afterwards it is where it was."""
+    for place in places:
+        player.send(pygame.CONTROLLERAXISMOTION, instance_id=pad, axis=getattr(pygame, f"CONTROLLER_AXIS_{axis}"), value=place)
+
+
+def test_a_press_that_is_over_before_the_next_picture_counts(stage, player):
+    """A slow picture takes a tenth of a second, and so does a quick finger on a trigger."""
+    inputs = player.desk.inputs
+    lean(player, "TRIGGERLEFT", 9000, 30000, 12000, 0)
+    lean(player, "TRIGGERRIGHT", 32767, 0, 32767, 0)
+    lean(player, "LEFTX", 20000, 32767, 3000, 0, -32767, 0)
+    lean(player, "LEFTY", 32767, 0)
+    lean(player, "RIGHTX", 32767, 0)
+    inputs.update(1 / 60)
+    assert inputs.take()[0] == ["pad l2", "pad r2", "pad r2", "stick right", "stick left", "stick down"] and not inputs.holding
+    lean(player, "TRIGGERLEFT", 3000, 0)
+    lean(player, "LEFTX", 14000, 0)
+    lean(player, "TRIGGERLEFT", 32767, 0, pad=99)
+    inputs.update(1 / 60)
+    assert not inputs.take()[0], "too little, and one that is not there"
+    # What the event and the look at the controller both tell is one press.
+    inputs.pads[7].axes[pygame.CONTROLLER_AXIS_TRIGGERLEFT] = 32767
+    lean(player, "TRIGGERLEFT", 20000, 32767)
+    for _ in range(3):
+        inputs.update(1 / 60)
+    assert inputs.take()[0] == ["pad l2"] and inputs.holding
+    # Another controller does not let go of it.
+    inputs.pads[8] = Pad(0)
+    lean(player, "TRIGGERLEFT", 20000, 0, pad=8)
+    inputs.update(1 / 60)
+    assert not inputs.take()[0] and inputs.holding
+    del inputs.pads[8]
+    inputs.pads[7].axes.clear()
+
+
 def test_the_triggers_go_forward_and_back_through_the_history(stage, player):
     lights, studio = stage.show.lights, stage.studio
     studio.apply({"show_order": "shuffle"})
@@ -1301,6 +1337,15 @@ def test_the_right_stick_turns_a_fader_and_not_the_picture(sound):
     sound.stage.run(0.5)
     assert sound.own.channel(LINE.id)["level"] > 0 and not steer.turn and not steer.zoom
     axes.clear()
+
+
+def test_a_quick_solo_right_after_going_through_the_rows(sound):
+    """It was lost when both came between two pictures."""
+    go(sound, LINE.name, "DPAD_LEFT")
+    lean(sound.player, "LEFTY", 32767, 0)
+    lean(sound.player, "TRIGGERLEFT", 32767, 0)
+    sound.stage.run(1 / 60)
+    assert sound.desk.row.label == WEBCAM.name and sound.own.channel(WEBCAM.id)["solo"]
 
 
 def test_the_same_once_more_is_no_change(sound):
