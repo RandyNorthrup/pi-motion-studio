@@ -556,6 +556,9 @@ def test_quick_presses_count_and_each_says_at_once_what_comes(stage, player, mon
     stage.run(0.5)
     assert f"Loading #{coming}" in words(stage) and player.desk._number() == f"#{coming}"
     player.press("B")
+    with monkeypatch.context() as early:
+        early.setattr(lights, "ahead", None)
+        assert "Loading another visual" in words(stage), "before it has a number"
     studio.apply({"live": True})
     assert "Loading" not in words(stage), "the audience does not see it"
     held.clear()

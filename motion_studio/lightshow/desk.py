@@ -163,6 +163,11 @@ class Desk:
         ahead = self.lights.ahead if self.lights.loading else None
         return "Its own" if self.away() else f"#{ahead[0] if ahead else self.lights.picture.id}" if self.lights.picture else ""
 
+    def _loading(self):
+        """What stands on the projection while a visual loads, or nothing."""
+        coming = self.lights.loading
+        return coming and f"Loading {coming[0].lower()}{coming[1:]}"
+
     def _whose(self):
         """Who has the projection while the visual of the show cannot be seen."""
         show = CATALOG.get(self.studio.shows.on())
@@ -854,8 +859,8 @@ class Desk:
         if self.lights.library is not None and self.open:
             {"bar": self._draw_bar, "list": self._draw_list, "help": self._draw_help, "map": self.map.draw, "keys": self._draw_keys,
              "sound": self.sound.draw, "shapes": self.shapes.draw, "effects": self.effects.draw, "ready": self.ready.draw}[self.open](self.shown)
-        if self.lights.loading and not self.open and not self.studio.live:
-            said = f"Loading {self.lights.loading}"
+        said = self._loading()
+        if said and not self.open and not self.studio.live:
             self.gfx.keep("loading", (said,), lambda: self._paint_loading(said))
         pointing = self.studio.pointing
         if pointing and self.studio.outlines and not self.open and not self.studio.live and self.studio.plans.on:
@@ -883,7 +888,7 @@ class Desk:
         beat = int(studio.clock.bar_position) if studio.clock and studio.clock.tempo else None
         button = self.buttons[self.focus]
         about = button.idle and button.idle() or self.inputs.told(button.about() if callable(button.about) else button.about)
-        name = self._whose() if self.away() else f"Loading {self.lights.loading}" if self.lights.loading else f"#{picture.id}  {picture.name}" if picture else ""
+        name = self._whose() if self.away() else self._loading() or (f"#{picture.id}  {picture.name}" if picture else "")
         shown = 1.0, name, about, self._ways(), self.default_hint(button), studio.live, studio.blackout, self.focus, beat, self.inputs.touched, buttons
         self.gfx.keep("bar", shown, lambda: self._paint_bar(*shown), alpha, (1 - alpha) * 24)
 
