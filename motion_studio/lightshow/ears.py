@@ -79,17 +79,19 @@ class Ears:
         self.source, self.heard, self._music = None, (), None           # what moves the picture, and the ids of that
         self.found, self.speakers = [], []
         self._lines, self._players, self._failed = {}, {}, {}           # what is open, by its id, and until when something is left alone
-        self._used, self._clicking, self._lock = 0.0, False, self.sounds.lock       # one lock for both, or each could wait for the other
+        self._used, self._clicking, self._lock = 0.0, False, self.sounds.lock       # one lock for both, or each could wait for the other. It is never held for long: the menu at the projection needs it too
+        self._tending = threading.Lock()
         self._idle, self._ours, self.lag = True, False, 0.0             # for ``listen``, which must not wait for that lock: nobody can be heard, it comes out of our own speakers, and how late those are in seconds
         self.bluetooth = self.link = None
         self.beat = None                # somebody who finds the beat in the sound, with ``hear`` and ``forget``
-        self._asked, self._look, self._over, self._cards = threading.Event(), True, False, None
+        self._asked, self._look, self._over, self._cards, self._worker = threading.Event(), True, False, None, None
         self.sounds.changed = self._changed
         if not invent:
             self.bluetooth, self.link = Bluetooth(), Link(known=studio.computers, identity=studio.identity)
             self.link.heard = self._fed
             self.link.start()
-            threading.Thread(target=self._work, daemon=True, name="ears").start()
+            self._worker = threading.Thread(target=self._work, daemon=True, name="ears")
+            self._worker.start()
 
     # -- searching, in the background ------------------------------------------------
     def _work(self):
@@ -127,32 +129,56 @@ class Ears:
         self._look = True
         self._asked.set()
 
+    def _soon(self):
+        """Something is different, so ``tend`` should not wait."""
+        if self._worker is None:
+            self.tend(time.monotonic())
+        else:
+            self._asked.set()
+
     def failed(self, number):
         """Whether something has not worked, and is left alone for a while."""
         return self._failed.get(number, 0) > time.monotonic()
 
     # -- what is open ----------------------------------------------------------------------
     def tend(self, now):
-        """Open what has come, close what has gone, and see who moves the picture."""
-        with self._lock:
-            if self._over:
-                return
-            wanted = {sound.id: sound for sound in self.found if self._useful(sound)}
-            for line in list(self._lines.values()):
-                meter = self.mixer.heard[line.place]
-                if line.id not in wanted:
-                    self._close(line)
-                elif meter.over or meter.deaf > DEAF and wanted[line.id].kind not in PATIENT:
-                    log.warning("%s is gone", wanted[line.id].name)
-                    self._failed[line.id] = now + (REST if meter.heard else LONG_REST)
-                    self._close(line)
-                    self._look = True
-            for sound in wanted.values():
-                if sound.id not in self._lines and self._failed.get(sound.id, 0) <= now:
-                    self._open(sound, now)
-            self._tend_players(now)
-            self._choose()
-            self._settle()
+        """Open what has come, close what has gone, and see who moves the picture. Programs start and end outside of the lock, because that may take a while."""
+        with self._tending:
+            with self._lock:
+                if self._over:
+                    return
+                ended, fresh = self._sort(now)
+                away, silent = self._sort_players(now)
+            for program in ended + away:
+                program.close()
+            for sound, place in fresh:
+                self._open(sound, place, now)
+            for device in silent:
+                self._play(device, now)
+            with self._lock:
+                if not self._over:
+                    self._choose()
+                    self._settle()
+
+    def _sort(self, now):
+        """Which inputs are over, as their programs, and which have to be opened, with their places."""
+        ended, fresh, there = [], [], [one.id for one in self.found]
+        wanted = {sound.id: sound for sound in self.found if self._useful(sound)}
+        for line in list(self._lines.values()):
+            meter = self.mixer.heard[line.place]
+            if line.id not in wanted:
+                ended.append(self._close(line))
+            elif meter.over or meter.deaf > DEAF and wanted[line.id].kind not in PATIENT:
+                log.warning("%s is gone", wanted[line.id].name)
+                self._failed[line.id] = now + (REST if meter.heard else LONG_REST)
+                ended.append(self._close(line))
+                self._look = True
+        for sound in wanted.values():
+            if sound.id not in self._lines and self._failed.get(sound.id, 0) <= now:
+                place = self.sounds.place(sound.id, sound.name, there)
+                if place is not None and all(line.place != place for line in self._lines.values()):
+                    fresh.append((sound, place))
+        return ended, fresh
 
     def _useful(self, sound):
         """Whether an input should be open. A computer that nobody has chosen yet has to wait: anybody in the network could send something."""
@@ -160,25 +186,27 @@ class Ears:
             return sound.id in self.studio.computers
         return sound.kind != "inside" or sound.id in self.sounds.chosen
 
-    def _open(self, sound, now):
-        place = self.sounds.place(sound.id, sound.name, [one.id for one in self.found])
-        if place is None or any(line.place == place for line in self._lines.values()):
-            return
+    def _open(self, sound, place, now):
         try:
             program = record(sound)
         except OSError as error:
             log.warning("cannot use %s: %s", sound.name, error)
             self._failed[sound.id] = now + REST
             return
-        log.info("%s is at the mixer", sound.name)
-        self._lines[sound.id] = Line(sound.id, place, program)
-        self._settle()
-        self.mixer.open(place, program.file, round(STOCK[sound.kind] * RATE))
+        with self._lock:
+            if not self._over:
+                log.info("%s is at the mixer", sound.name)
+                self._lines[sound.id] = Line(sound.id, place, program)
+                self._settle()
+                self.mixer.open(place, program.file, round(STOCK[sound.kind] * RATE))
+                return
+        program.close()
 
     def _close(self, line):
-        self.mixer.close_input(line.place)      # first, because it uses the file
-        line.program.close()
+        """Take an input from the mixer. Its program has to be closed after that, because the mixer uses its file until now."""
+        self.mixer.close_input(line.place)
         del self._lines[line.id]
+        return line.program
 
     def _fed(self, number, sound):
         """A computer has sent something."""
@@ -186,8 +214,9 @@ class Ears:
         if line is not None:
             self.mixer.feed(line.place, sound)
 
-    def _tend_players(self, now):
-        """The speakers are only open while something comes out of them, so that others can have them."""
+    def _sort_players(self, now):
+        """The same for the outputs. They are only open while something comes out of them, so that others can have them."""
+        ended = []
         if self._clicking or any(self.sounds.channel(number)["speaker"] for number in self._lines):
             self._used = now
         wanted = self.sounds.outputs(self.speakers)[:OUTPUTS] if self._used and now - self._used < LINGER else []
@@ -197,24 +226,29 @@ class Ears:
                 if over:
                     log.warning("%s does not play", line.id)
                     self._failed[line.id] = now + REST
-                self._hush(line)
-        for device in wanted:
-            if device not in self._players and self._failed.get(device, 0) <= now:
+                ended.append(self._hush(line))
+        return ended, [device for device in wanted if device not in self._players and self._failed.get(device, 0) <= now]
+
+    def _play(self, device, now):
+        try:
+            program = player(device)
+        except OSError as error:
+            log.warning("cannot play to %s: %s", device, error)
+            self._failed[device] = now + REST
+            return
+        with self._lock:
+            if not self._over:
                 taken = {line.place for line in self._players.values()}
-                try:
-                    program = player(device)
-                except OSError as error:
-                    log.warning("cannot play to %s: %s", device, error)
-                    self._failed[device] = now + REST
-                    continue
                 line = self._players[device] = Line(device, next(place for place in range(OUTPUTS) if place not in taken), program)
                 self._settle()
                 self.mixer.play_to(line.place, program.file, round(STOCK["player"] * RATE))
+                return
+        program.close()
 
     def _hush(self, line):
         self.mixer.leave(line.place)
-        line.program.close()
         del self._players[line.id]
+        return line.program
 
     # -- who moves the picture -----------------------------------------------------------------
     def _best(self):
@@ -276,7 +310,7 @@ class Ears:
     def show(self, number, on):
         """Let one input more move the picture, or one less."""
         self.sounds.show(number, on, self.heard)
-        self.tend(time.monotonic())
+        self._soon()
 
     def test(self, device=""):
         """Play two notes at an output, or at the first one that is on. Returns whether that worked."""
@@ -288,7 +322,7 @@ class Ears:
         with self._lock:
             self._clicking = on
             self.mixer.sample(clicks() if on else b"", every=RATE if on else 0)
-            self.tend(time.monotonic())
+        self._soon()
 
     @property
     def problem(self):
@@ -313,6 +347,16 @@ class Ears:
         engine.hear(sound, self.loudness.gain(engine.loudness(sound), dt), fps, sensitivity)
 
     # -- for the controls -----------------------------------------------------------------------
+    @property
+    def clicking(self):
+        return self._clicking
+
+    def seal(self):
+        """Different whenever ``channels``, ``outputs`` or ``status`` are. Asking for this needs no time and no lock."""
+        bluetooth = self.bluetooth
+        return (self.sounds.changes, tuple(self.found), tuple(self.speakers), self.heard, tuple(self._lines), tuple(self._players), tuple(number for number in list(self._failed) if self.failed(number)),
+                self._clicking, bool(bluetooth and bluetooth.ready), bluetooth.visible if bluetooth else 0, tuple(bluetooth.paired) if bluetooth else (), len(self.studio.computers))
+
     def channels(self):
         """Everything at the mixer, in its order: also devices that are not there now, because they keep their places."""
         with self._lock:
@@ -331,13 +375,19 @@ class Ears:
 
     def meters(self):
         """What moves all the time: [left, right, how much the compressor holds it back, how often it was too loud] for each input and output, and the sum."""
+        with self._lock:        # or its memory could be gone meanwhile
+            return {} if self._over else self._read_meters()
+
+    def loud(self):
+        """{input or output: (left, right, how often it was too loud)}, for the menu at the projection. That is in the thread that also closes the mixer, so it needs no lock."""
+        lines = [(line, self.mixer.heard) for line in list(self._lines.values())] + [(line, self.mixer.played) for line in list(self._players.values())]
+        return {line.id: (*meters[line.place].peak, meters[line.place].clips) for line, meters in lines}
+
+    def _read_meters(self):
         def read(meter):
             return [round(meter.peak[0], 4), round(meter.peak[1], 4), round(meter.held, 3), meter.clips]
-        with self._lock:
-            if self._over:
-                return {}
-            return {"in": {line.id: read(self.mixer.heard[line.place]) for line in self._lines.values()}, "out": {line.id: read(self.mixer.played[line.place]) for line in self._players.values()},
-                    "sum": [round(number, 4) for number in self.mixer.total()], "picture": round(self.loudness.level, 3)}
+        return {"in": {line.id: read(self.mixer.heard[line.place]) for line in self._lines.values()}, "out": {line.id: read(self.mixer.played[line.place]) for line in self._players.values()},
+                "sum": [round(number, 4) for number in self.mixer.total()], "picture": round(self.loudness.level, 3)}
 
     def status(self):
         studio, bluetooth = self.studio, self.bluetooth
@@ -356,11 +406,10 @@ class Ears:
             if service:
                 service.close()
         with self._lock:
-            for line in list(self._lines.values()):
-                self._close(line)
-            for line in list(self._players.values()):
-                self._hush(line)
+            ended = [self._close(line) for line in list(self._lines.values())] + [self._hush(line) for line in list(self._players.values())]
             self.mixer.close()
+        for program in ended:
+            program.close()
 
 
 def _kind(number):

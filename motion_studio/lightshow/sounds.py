@@ -56,7 +56,7 @@ class Sounds:
     def __init__(self, saved=None, *, input="", speaker=""):  # noqa: A002
         """``input`` and ``speaker`` are how that was kept before there was a mixer."""
         saved = saved if isinstance(saved, dict) else {}
-        self.lock, self.dirty, self.changed = threading.RLock(), False, lambda: None
+        self.lock, self.dirty, self.changed, self.changes = threading.RLock(), False, lambda: None, 0       # ``changes``: how many there were
         self.auto = saved.get("auto", not input) is not False
         self.places = [str(one) for one in saved.get("places", ())][:PLACES] if isinstance(saved.get("places"), list) else []
         self.names = {str(key): str(name)[:60] for key, name in (saved.get("names") or {}).items()} if isinstance(saved.get("names"), dict) else {}
@@ -84,6 +84,7 @@ class Sounds:
 
     def _say(self):
         self.dirty = True
+        self.changes += 1
         self.changed()
 
     # -- inputs ---------------------------------------------------------------------------
