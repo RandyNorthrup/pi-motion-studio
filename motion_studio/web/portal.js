@@ -233,8 +233,10 @@ function show() {
   const away = status.mapping?.show === false;        // the mapping or a ready show has visuals of its own, so nobody sees this one
   for (const id of ["back", "next", "like", "hide"]) $(id).disabled = !now.id || id === "back" && now.first && !coming && !away || away && (id === "like" || id === "hide");
   $("like").setAttribute("aria-pressed", String(Boolean(now.liked)));
-  $("blackout").setAttribute("aria-pressed", String(Boolean(status.blackout)));
-  $("fade").setAttribute("aria-pressed", String(Boolean(status.fade)));
+  for (const id of ["blackout", "fade"]) {
+    $(id).setAttribute("aria-pressed", String(Boolean(status[id])));
+    $(id).lastElementChild.hidden = !status[id];
+  }
   showWhy();
   $("left").style.width = away || now.left === null || now.left === undefined ? "0" : `${now.left / status.show_seconds * 100}%`;
   $("level").style.setProperty("--level", `${Math.round((now.level || 0) * 40) * 2.5}%`);

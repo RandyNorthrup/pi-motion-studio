@@ -256,6 +256,18 @@ def test_a_ready_show_has_a_button_that_ends_it(guest):
     assert page.said.startswith("Jazz") and "saved as My setup 1" in page.said and page.studio.plans.mapping == before
 
 
+@pytest.mark.parametrize("size", [PHONE, WIDE_PHONE, TABLET], ids=lambda size: f"{size[0]}x{size[1]}")
+def test_the_button_that_made_it_dark_tells_the_way_back(guest, size):
+    page = guest(size)
+    high = page.page.locator("#blackout").bounding_box()["height"]
+    page.tap("Blackout")
+    page.until("status.blackout")
+    assert "Tap to bring the light back" in page.page.inner_text("#blackout") and "Tap" not in page.page.inner_text("#fade")
+    assert page.page.locator("#blackout").bounding_box()["height"] == high, "nothing below it jumps"
+    page.page.locator("#blackout").tap()
+    page.until("!status.blackout && $('blackout').lastElementChild.hidden")
+
+
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
     page = guest()
     page.tap("Choose a show")

@@ -94,7 +94,7 @@ body:not(.seeing) #eye, body:not(.eyes) .only-eye { display: none; }      /* the
 .transport { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
 .transport button { grid-column: span 3; min-height: 60px; }
 #stay { grid-column: 1 / -1; }
-#stay small { display: block; font-weight: 500; }
+.transport small { display: block; font-weight: 500; line-height: 1.2; }
 #stay[aria-pressed=true] small { color: inherit; }
 #back, #next { min-height: 84px; font-size: 1.3rem; }
 .meter { height: 22px; border-radius: 4px; background: var(--black); overflow: hidden; -webkit-mask: repeating-linear-gradient(90deg, #000 0 calc(2.5% - 2px), transparent calc(2.5% - 2px) 2.5%); mask: repeating-linear-gradient(90deg, #000 0 calc(2.5% - 2px), transparent calc(2.5% - 2px) 2.5%); }
