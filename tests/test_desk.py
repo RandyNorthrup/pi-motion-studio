@@ -1318,7 +1318,7 @@ def test_silent_is_only_what_shows_nothing_at_the_meter(sound, monkeypatch):
     ears.tend(now)
     monkeypatch.setattr(type(ears.loudness), "level", 0.0)
     for peak, says, short in (0.006, "very quiet", "Quiet"), (0.0011, "very quiet", "Quiet"), (0.0009, "silent", "Silent"), (0.0, "silent", "Silent"):
-        shown = {ears._lines["webcam"].place: peak, ears._lines[LINE.id].place: 0.5}
+        shown = {ears._lines["webcam"].place: peak, sound.own.place(LINE.id): 0.5}
         monkeypatch.setattr(ears.mixer, "meters", lambda shown=shown: ([SimpleNamespace(peak=(shown.get(place, 0.0), 0.0), held=1.0, clips=0, over=0, deaf=0.0, heard=1, stock=0, quiet=0.0, lively=1.0) for place in range(12)],
                                                                       [SimpleNamespace(peak=(0.5, 0.5), clips=0, over=0, stock=0, heard=1) for _ in range(6)], (0.5, 0.5, 1.0, 1.0)))
         for _ in range(30):

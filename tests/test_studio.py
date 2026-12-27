@@ -113,6 +113,21 @@ def test_nobody_waits_for_the_memory_card(studio, monkeypatch):
     assert (again.input, again.computers, again.speaker, again.osc_paired) == ("computer:1", {"computer:1": "Laptop"}, "off", ["10.0.0.5"])
 
 
+def test_too_little_power_is_said_and_one_moment_of_it_is_not(studio, tmp_path):
+    telemetry = app.Telemetry(studio)
+    telemetry.power = tmp_path / "in0_lcrit_alarm"
+
+    def after(seconds, low):
+        telemetry.power.write_text(f"{int(low)}\n")
+        telemetry.look(seconds)
+        return studio.status()["power_ok"]
+
+    assert after(0, False) and after(4, True) and after(8, False), "somebody has plugged something in"
+    assert after(100, True) is False and after(104, False) is False, "again, so it is worth a word"
+    assert after(104 + telemetry.NEWS, False), "later it is no news any more"
+    assert after(1000, True) and not after(1004, True)
+
+
 def test_nothing_is_written_without_a_change(studio):
     config.CONFIG_FILE.unlink()
     studio.save()

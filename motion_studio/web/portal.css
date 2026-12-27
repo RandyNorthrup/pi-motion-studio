@@ -74,6 +74,12 @@ label { display: block; }
 .problem { background: var(--panel); border-left: 5px solid var(--amber); color: var(--bone); border-radius: 6px; padding: 10px 14px; }
 #stranger { margin-bottom: 12px; }
 #stranger button { min-height: 44px; }
+.weak { margin-bottom: 12px; }
+.weak summary { min-height: 28px; cursor: pointer; font-weight: 700; }
+.weak p, .weak ol { margin: 8px 0 0; }
+.weak ol { padding-left: 22px; }
+.weak li { margin-top: 4px; }
+body:not([data-tab=show], [data-tab=system]) .weak { display: none; }
 .lost { position: sticky; top: 0; z-index: 4; margin: 0 -12px; padding: 10px 16px; background: var(--amber); color: var(--black); }
 .lost:not([hidden]) ~ .pages { opacity: .5; }
 .error { color: #ff9c8f; }

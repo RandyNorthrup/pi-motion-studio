@@ -254,6 +254,8 @@ def _sound(add, studio):
                 return None if one is None else share(one["level"]) if name == "level" else one[name]
 
             def put(value, name=name):
+                if studio.ears:
+                    studio.ears.looked()        # whoever is at the mixer wants to see all of its meters
                 if one := see():
                     write(one, name, level_at(value) if name == "level" else value)
             label, about = name.replace("_", " ").capitalize(), {"named": False, "of": board.desk}

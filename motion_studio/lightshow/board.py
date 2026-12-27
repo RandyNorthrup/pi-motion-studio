@@ -141,7 +141,7 @@ class Board:
         if self._mixer[0] is not desk:
             seen = {"/sound/out/level/text": decibels(desk[2])}
             for path, one in [(f"/sound/{number + 1}", self.heard(number)) for number in range(INPUTS)] + [(f"/sound/out/{number + 1}", self.played(number)) for number in range(OUTPUTS)]:
-                seen |= {f"{path}/there": float(one is not None), f"{path}/name": one["name"] if one else "", f"{path}/level/text": decibels(one["level"]) if one else ""}
+                seen |= {f"{path}/there": float(one is not None), f"{path}/name": f"{one['name']} (asleep)" if one and one.get("rests") else one["name"] if one else "", f"{path}/level/text": decibels(one["level"]) if one else ""}
             self._mixer = desk, seen
         return self._mixer[1]
 

@@ -320,9 +320,13 @@ class Ears:
         return line.program
 
     # -- who moves the picture -----------------------------------------------------------------
+    def _here(self):
+        """What is open, and what would be as soon as somebody needs it."""
+        return [*self._lines, *(sound.id for sound in self.found if sound.kind in RESTING and sound.id not in self._lines and not self.failed(sound.id))]
+
     def _alone(self):
         """The inputs whose Solo is on. All others are silent then."""
-        return [number for number in self._lines if self.sounds.channel(number)["solo"]]
+        return [number for number in self._here() if self.sounds.channel(number)["solo"]]
 
     def _sounding(self, numbers):
         """Those of some inputs that neither a Mute nor the Solo of another one silences."""
@@ -460,7 +464,8 @@ class Ears:
         with self._lock:
             sounds, moving = self.sounds, [number for number in self.heard if number in self._lines]
             if not self._sounding(moving) and not set(moving) & set(sounds.chosen):         # another one takes its place at once, if there is one that sounds. It may still rest
-                moving = [sound.id for sound in self.found if (sound.id in self._lines or sound.kind in RESTING and not self.failed(sound.id)) and sound.kind in KINDS and (sounds.auto or sounds.chosen)]
+                here = self._here()
+                moving = [sound.id for sound in self.found if sound.id in here and sound.kind in KINDS and (sounds.auto or sounds.chosen)]
             playing = [number for number in self._lines if number != "inside" and sounds.channel(number)["speaker"]]
             return self._silenced(moving) or self._silenced(playing) or (self._closed() if playing or self._clicking else None)
 
@@ -555,7 +560,7 @@ class Ears:
             places = [number for number in self.sounds.places] + [number for number, sound in found.items() if number not in self.sounds.places and sound.kind == "inside"]
             return [{
                 "place": place, "id": number, "name": found[number].name if number in found else self.sounds.names.get(number, "Unknown"), "kind": found[number].kind if number in found else _kind(number),
-                "there": number in found, "open": number in self._lines, "failed": self.failed(number), **self.sounds.channel(number),
+                "there": number in found, "open": number in self._lines, "rests": number in found and found[number].kind in RESTING and number not in self._lines and not self.failed(number), "failed": self.failed(number), **self.sounds.channel(number),
                 "turned_down": number in self.turned_down, "picture": number in chosen, "instead": number in self.heard and number not in chosen,
             } for place, number in enumerate(places) if number]
 
