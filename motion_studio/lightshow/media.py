@@ -26,6 +26,7 @@ ROOM = 500_000_000      # bytes that stay free on the memory card
 FILM = 640, 360         # the most that a film has on the graphics chip. Every frame has to get there.
 THUMB = 320, 180
 MOST_PIXELS = 60_000_000
+HALF = re.compile(r"\.\d+\.part")     # what ``add`` calls a file that is still on its way
 _mark = threading.Lock()
 
 
@@ -57,6 +58,19 @@ def path(key):
     """The file with this key, or None."""
     file = FOLDER / Path(key).name
     return file if key and not key.startswith(".") and file.name == key and file.is_file() else None
+
+
+def tidy():
+    """Throw away what was left when the power went, or the studio ended, in the middle of a transfer. Such a film can have 1 GB, and nobody sees it. Only for the start, before anybody can send something."""
+    try:
+        with os.scandir(FOLDER) as entries:
+            left = [entry.path for entry in entries if HALF.fullmatch(entry.name) and entry.is_file(follow_symlinks=False)]
+        for file in left:
+            os.unlink(file)
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        log.warning("cannot tidy up the pictures and films: %s", error)
 
 
 def add(name, source, length):

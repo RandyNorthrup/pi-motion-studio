@@ -951,6 +951,17 @@ def test_files_that_nobody_can_use(folder, name, data, length, says):
     assert not folder.exists() or not list(folder.iterdir())
 
 
+def test_a_transfer_that_was_interrupted_by_a_power_cut_is_gone_after_the_next_start(folder):
+    media.tidy()
+    assert not folder.exists(), "there is nothing to tidy up before somebody has sent something"
+    folder.mkdir()
+    for name in ".1234.part", ".1234.part.jpg", "1234.part", "My film.mp4", ".My film.mp4.thumb":
+        (folder / name).write_bytes(b"x")
+    (folder / ".99.part").mkdir()
+    media.tidy()
+    assert {file.name for file in folder.iterdir()} == {".1234.part.jpg", "1234.part", "My film.mp4", ".My film.mp4.thumb", ".99.part"}
+
+
 @pytest.mark.parametrize("key", ["", "../studio.json", "..\\studio.json", ".hidden.jpg", "/etc/passwd", "a/b.jpg"])
 def test_files_stay_in_their_folder(folder, key):
     folder.mkdir()

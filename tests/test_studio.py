@@ -9,7 +9,8 @@ import time
 import pytest
 
 from motion_studio import app, auth, config
-from motion_studio.lightshow import library, native
+from motion_studio.lightshow import library, media, native
+from motion_studio.lightshow.download import Download
 from motion_studio.studio import DEFAULTS, MOST_COMPUTERS, SETTINGS, Studio
 
 
@@ -152,6 +153,14 @@ def test_uninstalling_takes_nothing_that_motion_games_needs():
     assert {auth.AUTH_FILE, library.PATH.parent, native.CACHE} < own
     assert auth.LOCAL_WIFI_META_FILE not in own, "the hotspot belongs to both"
     assert all("motion_studio" in path for path in manifest["data"]), "Pi Home refuses names of others"
+
+
+def test_pi_home_may_only_clear_what_nobody_misses():
+    """The engine, which the next start builds again without the internet, and a download that is not complete."""
+    manifest = json.loads((Path(app.__file__).parents[1] / "pi-home.json").read_text(encoding="utf-8"))
+    cleared = [Path.home() / path for path in manifest["cache"]]
+    assert cleared == [native.CACHE, Download().part]
+    assert not any(place.is_relative_to(path) for place in (library.PATH, media.FOLDER, auth.AUTH_FILE) for path in cleared), "the collection, the pictures and films of people, and who may come in"
 
 
 def test_a_chosen_visual_stays_and_the_way_back_is_known(studio):

@@ -22,6 +22,7 @@ import pygame
 from motion_studio.auth import AuthManager
 from motion_studio.engine.render import SCREEN_H as H, SCREEN_W as W
 from motion_studio.gfx import GfxEngine
+from motion_studio.lightshow import media
 from motion_studio.lightshow.desk import Desk
 from motion_studio.lightshow.ears import Ears
 from motion_studio.lightshow.mixer import why_dark
@@ -172,6 +173,7 @@ def main(arguments=None):
     studio.clock, ears.beat = sync.clock, sync.tracker
     if ears.link:
         ears.link.ticks = sync.relay.hear
+    media.tidy()
     server = start_studio_server(studio, auth, port=options.port)
     show = Show(studio, gfx, ears, auth.invite)
 
