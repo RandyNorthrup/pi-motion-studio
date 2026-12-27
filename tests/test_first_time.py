@@ -84,6 +84,8 @@ class Guest:
 
     @property
     def said(self):
+        """The note, as soon as it can be seen: it needs a moment to come in."""
+        self.page.wait_for_selector("#toast", state="visible", timeout=2000)
         return self.page.inner_text("#toast")
 
     @property
