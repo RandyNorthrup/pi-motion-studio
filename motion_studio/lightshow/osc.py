@@ -236,12 +236,12 @@ class Osc:
     """A member of the loop. ``registry`` is the table of parameters.
 
     ``news`` has (function, seconds) for what can only be seen: a function gives {address: value}, and is asked again after so many seconds.
-    If it gives the very same thing again, nothing has changed.
+    If it gives the very same thing again, nothing has changed. ``tablets`` hears about the fingers on a picture of the projection first, see tablets.py.
     """
 
-    def __init__(self, loop, registry, announcer, *, mode="off", paired=(), port=PORT, news=()):
+    def __init__(self, loop, registry, announcer, *, mode="off", paired=(), port=PORT, news=(), tablets=None):
         self.loop, self.registry, self.announcer, self.news = loop, registry, announcer, [[look, every, 0.0, None] for look, every in news]
-        self.mode, self.paired, self.port = mode, set(paired), port
+        self.mode, self.paired, self.port, self.tablets = mode, set(paired), port, tablets
         self.clients, self.asking, self.wired = {}, {}, {}      # wired: {name: how to tell it something} of what is at a cable
         self._socket, self._usual_port, self._tried, self._problem = None, port, -60.0, ""
         self._stamp, self._due, self._names_due = 0, 0.0, 0.0
@@ -263,6 +263,9 @@ class Osc:
         for address in [address for address, client in self.clients.items() if client.tell is None and now - client.seen > FORGET or not self._allowed(address)]:
             del self.clients[address]
         self.asking = {address: when for address, when in self.asking.items() if now - when < ASKING and address not in self.paired and self.mode == "paired"}
+        if self.tablets is not None:
+            self.tablets.forget(self.clients)
+            self.tablets.tick(now)
         self._feed_back(now)
 
     def _open(self):
@@ -357,6 +360,10 @@ class Osc:
                 client.ports.add(values[0])
                 self._everything(client)
             return
+        answers = self.tablets.hear(client.address, address, values, now) if self.tablets is not None else None
+        if answers is not None:
+            self._tell(client, [message(*answer) for answer in answers])
+            return
         for parameter, value in self._meant(address, values):
             path = parameter.path
             if value is None and parameter.kind != "trigger":   # a question
@@ -439,11 +446,14 @@ class Osc:
             if now - client.alive >= BEAT:
                 client.alive = now
                 parts.append(message(ALIVE, 1))
-            for packet in bundles(parts):
-                if client.tell is not None:
-                    client.tell(packet)
-                else:
-                    self._send(packet, client.address, client.ports)
+            self._tell(client, parts)
+
+    def _tell(self, client, parts):
+        for packet in bundles(parts):
+            if client.tell is not None:
+                client.tell(packet)
+            else:
+                self._send(packet, client.address, client.ports)
 
     def _messages(self, path):
         """The same as a list, and made only once for a value: everything is sent again and again, because messages get lost."""
@@ -457,7 +467,8 @@ class Osc:
     def _parts(self, path):
         """The messages that tell about one address."""
         if path in self._told or path in self._names:
-            yield message(path, self._told.get(path, self._names.get(path)))
+            value = self._told.get(path, self._names.get(path))
+            yield message(path, *(value if isinstance(value, tuple) else (value,)))
             return
         parameter, value = self.registry.get(path), self._values.get(path)
         if parameter is None or value is None:

@@ -85,8 +85,7 @@ class Grasp:
     def down(self, number, x, y, chosen, now=0.0):
         """A finger lands. Returns what it has in its hand, see ``gestures.Grip``. ``chosen`` is the zone that has handles."""
         self.apply()
-        mapping = self.plans.mapping
-        found = [zone.id for zone in reversed(mapping.zones) if hit(zone, x, y)]
+        mapping, found = self.plans.mapping, self._below(x, y)
         meant = [number for number in found if number == chosen or not mapping.zone(number).covers]     # what covers everything is the ground for the others
         zone, points = chosen if chosen in meant else meant[0] if meant else "", {}
         near = [(far, each.id, place) for each in mapping.zones if each.id == chosen or each.id in self.hands.zones
@@ -98,6 +97,15 @@ class Grasp:
         if grip.kind == "ground" and len(grip.fingers) > 1 and mapping.zone(chosen):
             self.hands.give(grip, chosen)       # both beside it. There is no view that they could move
         return grip
+
+    def _below(self, x, y):
+        """All zones at a place, the topmost first."""
+        return [zone.id for zone in reversed(self.plans.mapping.zones) if hit(zone, x, y)]
+
+    def top(self, x, y):
+        """The zone that a tap means: the topmost, and one that covers everything only if there is nothing else. "" beside all of them."""
+        found = self._below(x, y)
+        return next((number for number in found if not self.plans.mapping.zone(number).covers), found[0] if found else "")
 
     def move(self, number, x, y):
         self.hands.move(number, (x, y), self.slack)
@@ -114,14 +122,17 @@ class Grasp:
     # -- shapes ----------------------------------------------------------------------------------
     def apply(self):
         """Bring the mapping to where the fingers are now. From the first finger to the last it is one step for undo."""
-        mapping, fresh = self.plans.mapping, {}
-        for number in self.hands.zones:
-            zone = mapping.zone(number)
-            changes = zone and self._pulled(zone)
-            if changes:
-                fresh[number] = replace(zone, **changes)
-        if fresh:
-            self.plans.change(replace(mapping, zones=tuple(fresh.get(zone.id, zone) for zone in mapping.zones)), f"fingers {self.name} {self.hands.rounds}")
+        if not self.busy:
+            return
+        with self.plans.lock:       # somebody else may work on another zone at the same time
+            mapping, fresh = self.plans.mapping, {}
+            for number in self.hands.zones:
+                zone = mapping.zone(number)
+                changes = zone and self._pulled(zone)
+                if changes:
+                    fresh[number] = replace(zone, **changes)
+            if fresh:
+                self.plans.change(replace(mapping, zones=tuple(fresh.get(zone.id, zone) for zone in mapping.zones)), f"fingers {self.name} {self.hands.rounds}")
 
     def _pulled(self, zone):
         """What is different about a zone now, or None if that is nothing or cannot be."""

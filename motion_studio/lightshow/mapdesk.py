@@ -742,15 +742,15 @@ class MapDesk:
         self.held = grasp.busy
 
     def _tapped(self, grip, tapped, x, y):
-        """A finger that was only down for a moment, beside all shapes or on the one that covers everything."""
-        if grip is None or grip.kind != "ground" or not tapped:
+        """A finger that was only down for a moment chooses what is on top. Beside all zones it adds a point to the path."""
+        if grip is None or grip.kind not in ("ground", "zone") or not tapped:
             return
-        below = [zone.id for zone in self.mapping.zones if hit(zone, x, y)]
-        if self.page == MOVEMENT and self.path and not below:
+        top = self.grasp.top(x, y)
+        if self.page == MOVEMENT and self.path and not top:
             self.add_stop((x, y))
             return
         self.corner = self.stop = None
-        self.number = below[-1] if below else self.number
+        self.number = top or self.number
 
     # -- pressing ------------------------------------------------------------------------------------------------
     def press(self, what):

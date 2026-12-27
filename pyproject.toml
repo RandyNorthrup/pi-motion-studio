@@ -24,6 +24,7 @@ dev = [
     "pytest>=8.0",
     "ruff>=0.8",
     "bandit>=1.7",
+    "lupa>=2.1",  # runs the scripts of the layout for TouchOSC in the tests
 ]
 
 [tool.setuptools.packages.find]
