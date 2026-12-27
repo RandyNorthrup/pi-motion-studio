@@ -40,7 +40,8 @@ TAP = 0.8               # seconds until the button in the middle counts as held.
 DEVICES = Path("/proc/bus/input/devices")
 NOT_MICE = re.compile(r"controller|gamepad|joystick|dualsense|dualshock|playstation|xbox|valve|steam|nintendo|joy-?con", re.IGNORECASE)
 # An explanation is written for buttons. A finger does the same things in other words.
-FINGER = ("Up and down:", "< and >:"), ("Left, right:", "On the fader:"), ("Left and right change", "A tap changes"), ("Press", "Tap"), ("press", "tap")
+FINGER = {"Up and down:": "< and >:", "Left, right:": "On the fader:", "Left and right change": "A tap changes", "Press": "Tap", "press": "tap"}
+FOR_BUTTONS = re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, FINGER))})(?!\w)")        # whole words only: a name may have some of these letters
 REST = 0.16             # how far a stick may be off its middle at rest
 FULL = 32767
 
@@ -266,9 +267,7 @@ class Inputs:
 
     def told(self, about):
         """An explanation in the words for what somebody works with."""
-        for said, instead in FINGER if self.touched else ():
-            about = about.replace(said, instead)
-        return about
+        return FOR_BUTTONS.sub(lambda found: FINGER[found[0]], about) if self.touched else about
 
     @property
     def playstation(self):

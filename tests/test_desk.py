@@ -1001,7 +1001,7 @@ def test_what_silences_everything_is_named_and_ends_in_one_press(sound, monkeypa
     go(sound, LINE.name, "Y")
     player.type("m")
     player.type("m")
-    assert {f"Muted: {LINE.name}", "E: Unmute", "Muted"} <= words()
+    assert {f"Muted: {LINE.name}", "E, or a click here: Unmute", "Muted"} <= words()
     player.type("e")
     assert not own.channel(LINE.id)["mute"]
     player.press("Y")
@@ -1069,6 +1069,7 @@ def test_the_hints_follow_what_somebody_works_with(sound, monkeypatch):
     middle = {row.key: y for row, y in sound.desk._seen()}
     player.tap(200, middle[LINE.id])
     assert sound.desk.open == LINE.id and hints() == "Swipe up, down: more rows     Tap this line: back"
+    assert player.desk.inputs.told("Espresso phone. Press Picture.") == "Espresso phone. Tap Picture.", "a name stays as it is"
     player.tap(200, 694)
     assert not sound.desk.open and hints() == "Swipe up, down: more rows     Tap this line: close"
     player.tap(200, middle[LINE.id] - 50)

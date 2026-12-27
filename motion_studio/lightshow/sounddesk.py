@@ -429,7 +429,7 @@ class SoundDesk(Rows):
             self._heard = now
         seen, row = self._seen(), self.row
         shown = tuple((self._look(one), bool(one.value) and one.value == self._quiet.get(one.key), y) for one, y in seen)
-        trouble = self.trouble and (self.trouble.text, f"{inputs.say('Press left stick', 'E', 'Tap here')}: {self.trouble.end}")
+        trouble = self.trouble and (self.trouble.text, f"{inputs.say('Press left stick', 'E, or a click here', 'Tap here')}: {self.trouble.end}")
         text, color, until = self.studio.toast
         note = (text, color) if text and until > now else (inputs.told(row.about), None)
         page = 1.0, self._title(), *self._head(source, bool(source) and now - self._heard > QUIET), trouble, shown, row.key, note, self._part(seen), self._hints(), inputs.touched, self.open == "together"
