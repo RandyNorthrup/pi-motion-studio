@@ -68,6 +68,26 @@ def _saved(places, before):
     return tuple(old if math.dist(old, new) < 1e-5 else tuple(new) for old, new in zip(before, fresh, strict=True))
 
 
+class Sight:
+    """Whoever changes a zone wants to see it: the first change of a gesture switches the mapping on, unless somebody has switched it off at the same place."""
+
+    def __init__(self, plans):
+        self.plans, self.stays_off, self._last = plans, False, ""
+
+    def switch(self, on):
+        """By somebody who means it."""
+        self.stays_off = not on
+        self.plans.switch(on)
+
+    def changed(self, gesture=""):
+        """Returns whether that has switched the mapping on."""
+        goes_on, self._last = gesture and gesture == self._last, gesture
+        if goes_on or self.stays_off or self.plans.on:
+            return False
+        self.plans.switch(True)
+        return True
+
+
 class Grasp:
     """All fingers on one surface. ``name`` tells its gestures from those of the others."""
 
@@ -80,6 +100,11 @@ class Grasp:
     @property
     def busy(self):
         return bool(self.hands.fingers)
+
+    @property
+    def gesture(self):
+        """The name of all that happens from the first finger to the last."""
+        return f"fingers {self.name} {self.hands.rounds}"
 
     # -- fingers ------------------------------------------------------------------------------
     def down(self, number, x, y, chosen, now=0.0):
@@ -132,7 +157,7 @@ class Grasp:
                 if changes:
                     fresh[number] = replace(zone, **changes)
             if fresh:
-                self.plans.change(replace(mapping, zones=tuple(fresh.get(zone.id, zone) for zone in mapping.zones)), f"fingers {self.name} {self.hands.rounds}")
+                self.plans.change(replace(mapping, zones=tuple(fresh.get(zone.id, zone) for zone in mapping.zones)), self.gesture)
 
     def _pulled(self, zone):
         """What is different about a zone now, or None if that is nothing or cannot be."""

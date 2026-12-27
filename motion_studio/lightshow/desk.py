@@ -228,7 +228,7 @@ class Desk:
                 studio.set_toast("Hidden. The controls can bring it back.")
         elif what == "map":
             if not studio.live:     # the audience must not see the lines of the editor
-                studio.plans.switch(True)
+                self.map.sight.switch(True)
                 self._show(what)
         elif what == "effects":
             if not studio.live:

@@ -410,3 +410,104 @@ def test_the_mouse_and_the_keyboard_do_what_they_did(tablet):
     assert page.js("zoneId") == "z1", "a click means what is on top, also the one that covers everything"
     page.page.keyboard.press("Escape")
     assert page.js("zoneId") == ""
+
+
+def off(tablet):
+    """Somebody else has switched the mapping off, and the page knows it."""
+    tablet.plans.switch(False)
+    tablet.until("!plan.on && !$('map-off').hidden")
+    tablet.js("$('toast').textContent = ''")
+
+
+CHANGES = {
+    "a drag": lambda tablet: (tablet.down(1, 320, 320), tablet.move(f1=(380, 320)), tablet.up()),
+    "a pinch": lambda tablet: (tablet.down(1, 280, 320), tablet.down(2, 360, 320), tablet.move(f1=(260, 300), f2=(420, 340)), tablet.up()),
+    "a new zone": lambda tablet: tablet.page.click("[data-add-zone=ellipse]"),
+    "a new letter": lambda tablet: tablet.js("void addForm({ shape: 'text', text: 'A' })"),
+    "a layer": lambda tablet: tablet.js("setLayer('l1', { opacity: 0.5 })"),
+    "an effect of a layer": lambda tablet: tablet.js("void act('effect', { layer: 'l1', do: 'add', kind: 'hue' })"),
+    "a setlist": lambda tablet: tablet.js("void newSetlist()"),
+}
+
+
+@pytest.mark.parametrize("change", CHANGES.values(), ids=CHANGES)
+def test_a_change_switches_the_mapping_on_because_nobody_could_see_it_otherwise(tablet, change):
+    tablet = tablet()
+    off(tablet)
+    revision = tablet.plans.revision
+    change(tablet)
+    tablet.until("plan.on && $('map-off').hidden && $('toast').textContent === 'Mapping is on'")
+    tablet.rest()
+    assert tablet.plans.on and tablet.plans.revision > revision + 1
+    assert tablet.js("$('map-on').querySelector('[aria-pressed=true]').textContent") == "Mapping on"
+    assert sum(post.get("action") == "switch" for post in tablet.posts) == 1
+
+
+def test_who_switches_the_mapping_off_on_this_page_keeps_it_off(tablet):
+    tablet = tablet()
+    tablet.page.click("text=Mapping off")
+    tablet.until("!plan.on && !$('map-off').hidden")
+    before = tablet.corners("z2")
+    CHANGES["a drag"](tablet)
+    tablet.page.click("[data-add-zone=ellipse]")
+    tablet.rest()
+    assert not tablet.plans.on and not near(tablet.corners("z2"), before) and len(tablet.plans.mapping.zones) == 4
+    assert tablet.js("!$('map-off').hidden && $('toast').textContent !== 'Mapping is on'")
+    tablet.page.click("text='Mapping on'")
+    tablet.until("plan.on")
+    off(tablet)
+    CHANGES["a drag"](tablet)
+    tablet.until("plan.on")
+    tablet.rest()
+    assert tablet.plans.on, "that was somebody else"
+
+
+def test_who_only_looks_or_changes_the_effects_of_everything_leaves_the_mapping_off(tablet):
+    tablet = tablet()
+    off(tablet)
+    tablet.tap(320, 320)
+    tablet.js("void act('effect', { layer: '', do: 'add', kind: 'hue' })")
+    tablet.page.wait_for_timeout(300)
+    tablet.rest()
+    assert not tablet.plans.on and tablet.plans.mapping.effects
+
+
+def test_a_drag_does_not_argue_with_somebody_who_switches_the_mapping_off_meanwhile(tablet):
+    tablet = tablet()
+    tablet.down(1, 320, 320)
+    tablet.move(f1=(360, 320))
+    tablet.plans.switch(False)
+    tablet.move(f1=(420, 320), steps=15)
+    tablet.up()
+    tablet.rest()
+    assert not tablet.plans.on
+    CHANGES["a drag"](tablet)
+    tablet.rest()
+    assert tablet.plans.on, "the next one is another matter"
+
+
+def test_the_page_of_effects_says_mapping_too(tablet):
+    tablet = tablet()
+    off(tablet)
+    tablet.page.click('#tabs [data-tab="effects"]')
+    tablet.until("catalog && !$('fx-off').hidden")
+    assert "The mapping is off" in tablet.js("$('fx-off').textContent")
+    tablet.page.click("#fx-zones")
+    tablet.until("plan.on && $('fx-off').hidden")
+    assert tablet.plans.on and tablet.js("$('fx-zones').textContent") == "Mapping on"
+
+
+@pytest.mark.parametrize("zoomed", [False, True])
+def test_something_behind_the_canvas_can_lie_exactly_below_the_projection(tablet, zoomed):
+    tablet = tablet()
+    if zoomed:
+        tablet.tap(320, 320)
+        tablet.page.click("#map-zoom")
+    behind, ground = tablet.js("""(() => {
+        const node = document.createElement("div");
+        node.style.cssText = `position: absolute; top: 0; aspect-ratio: 16 / 9; width: calc(100% * 1280 / 1368 * var(--view-k));
+            left: calc(100% * var(--view-k) * (44 / 1368 - var(--view-x))); margin-top: calc(100% * var(--view-k) * (44 - 808 * var(--view-y)) / 1368)`;
+        canvas.parentNode.prepend(node);
+        return [node, canvas.querySelector(".ground")].map((each) => { const r = each.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; });
+    })()""")
+    assert behind == pytest.approx(ground, abs=1.5) and (ground[2] > 900) == zoomed

@@ -94,7 +94,10 @@ def _dress(studio, data):
 def _switch(studio, data):
     if not isinstance(data.get("on"), bool):
         raise Mistake("on must be true or false")
-    studio.plans.switch(data["on"])
+    with studio.plans.lock:
+        before = studio.plans.revision
+        studio.plans.switch(data["on"])
+        return {"before": before, **studio.plans.state()} if data.get("brief") is True else None
 
 
 def _undo(studio, data):

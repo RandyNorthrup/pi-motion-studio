@@ -34,6 +34,8 @@ let snapping = true, room = true, gestures = 0, sent = 0;
 const holding = new Map();  // what each finger and the mouse is on, by the number of the pointer
 let offers = null;          // proposed zones: { revision, zones, taken }
 const batches = [];         // edits, and other requests, that the studio does not know yet
+let staysOff = false;       // whether somebody has switched the mapping off on this page, so that a change does not switch it on
+const SEEN = ["form", "reform", "travel", "setlist", "load"];      // requests that change what the zones show
 let forms = null;           // the ready shapes: { figures, letters, most }
 const words = new Map();    // the outlines of texts, as far as they are known
 
@@ -114,8 +116,20 @@ function take(report) {
   drawMapping();
 }
 
+/* Whoever changes something wants to see it: the first change of a gesture switches the mapping on. Not if somebody has just switched it off here. */
+function comeOn(gesture) {
+  const goesOn = gesture && gesture === comeOn.gesture;
+  comeOn.gesture = gesture;
+  if (goesOn || staysOff || !plan || plan.on) return false;
+  plan.on = true;
+  batches.push({ gesture: "", request: { action: "switch", on: true, brief: true } });
+  toast("Mapping is on");
+  return true;
+}
+
 /* Changes the mapping here at once, and in the studio soon. Edits of one gesture are undone together. */
 function edit(edits, gesture = `step ${gestures += 1}`) {
+  comeOn(gesture);
   for (const change of edits) apply(plan.mapping, change);
   let batch = batches.at(-1);
   if (!batch || batch.gesture !== gesture) batches.push(batch = { gesture, edits: [] });
@@ -178,6 +192,7 @@ function backToDefaults(kind, each, names, set, key) {
 }
 
 async function act(action, data = {}) {
+  if ((SEEN.includes(action) || action === "effect" && data.layer) && comeOn()) { pump(); await allSent(); }
   const result = await post("/api/mapping", { action, ...data });
   if (result.error) explain(result.error);
   else if (result.mapping) take(result);
@@ -185,10 +200,20 @@ async function act(action, data = {}) {
   return result.error ? null : result;
 }
 
+async function allSent() {
+  while (pump.busy || batches.length) await new Promise((done) => { setTimeout(done, 40); });
+}
+
 /* The same after everything that is still on its way to the studio. */
 async function actThen(action, data) {
-  while (pump.busy || batches.length) await new Promise((done) => { setTimeout(done, 40); });
+  await allSent();
   return act(action, data);
+}
+
+/* On or off, by somebody who means it. */
+function switchMapping(on) {
+  staysOff = !on;
+  return act("switch", { on });
 }
 
 /* Short things pass by, long ones have to be read. */
@@ -297,6 +322,8 @@ function drawCanvas() {
   for (const [axis, value] of guides) parts.push(draw("path", { class: "guide", d: axis ? `M${-RIM} ${value * HIGH}H${WIDE + RIM}` : `M${value * WIDE} ${-RIM}V${HIGH + RIM}` }));
   canvas.setAttribute("viewBox", `${view.x - RIM} ${view.y - RIM} ${(WIDE + 2 * RIM) / view.k} ${(HIGH + 2 * RIM) / view.k}`);
   canvas.style.setProperty("--thin", `${1 / view.k}px`);
+  // What can be seen, for something that lies behind the canvas: the upper left corner as parts of its width and height, and how much larger it is.
+  for (const [name, value] of [["x", view.x / (WIDE + 2 * RIM)], ["y", view.y / (HIGH + 2 * RIM)], ["k", view.k]]) canvas.parentNode.style.setProperty(`--view-${name}`, value);
   canvas.replaceChildren(draw("g", { id: "map-scene", class: "map-scene" }, ...parts), ...handles);
   text("map-zoom", view.k > 1 ? "Whole picture" : "Zoom");
   drawLoupes();
@@ -925,7 +952,7 @@ function showMapping(report) {
 
 /* ---------- events ---------- */
 canvas.onkeydown = canvasKey;
-all("[data-on]").forEach((b) => { b.onclick = () => act("switch", { on: b.dataset.on === "true" }); });
+all("[data-on]").forEach((b) => { b.onclick = () => switchMapping(b.dataset.on === "true"); });
 all("[data-part]").forEach((b) => { b.onclick = () => { part = b.dataset.part; drawMapping(); }; });
 all("[data-add-zone]").forEach((b) => { b.onclick = () => { if (plan.mapping.zones.length >= 32) toast("There is room for 32 zones"); else edit([addZone(b.dataset.addZone)]); }; });
 const roomFor = (go) => { if (plan.mapping.zones.length >= 32) toast("There is room for 32 zones"); else go(); };

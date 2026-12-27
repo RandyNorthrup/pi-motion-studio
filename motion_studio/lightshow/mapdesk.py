@@ -18,7 +18,7 @@ from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, KEY, PANEL, SOFT, WHITE
 from . import finder, forms, paths, shapes
 from .effectdesk import BLENDS_ABOUT
-from .grasp import REACH, Grasp, hit, outlines, stands
+from .grasp import REACH, Grasp, Sight, hit, outlines, stands
 from .helpsheet import Button
 from .mapping import BLENDS, FAR, FITS, MOST_LAYERS, MOST_ZONES, Content, Layer, Mistake, Zone, at_first, dressed, fresh_id, reformed, sent, with_form
 
@@ -105,6 +105,7 @@ class MapDesk:
         self.top = H - STRIP        # the upper edge of the strip. It gets out of the way.
         self.held = False                                       # whether the mouse or a finger drags something
         self.grasp = Grasp(self.studio.plans, "desk")           # what the fingers on a touch screen have
+        self.sight = Sight(self.studio.plans)
         self.offers, self.taken, self.offer, self._found = [], set(), 0, None
         self._gesture, self._moved, self._keys, self._sure = 0, 0.0, 0.0, 0.0
         self._tried = {}            # the visuals that somebody has gone through on a layer, by its number
@@ -170,8 +171,8 @@ class MapDesk:
                 Button("New layer", lambda: "Add", self._new_layer, None, "One more picture, over the others. The chosen zone shows it at once."),
                 Button("This layer", lambda: "Sure?" if self._sure > monotonic() else "Delete", self.delete, None, "Removes this layer from all zones. Press it twice."), undo, done)),
             ("Mapping", (
-                Button("The show fills", lambda: "The zones" if plans.on else "Everything", lambda: plans.switch(not plans.on), None,
-                       "The zones: light only where your shapes are. Everything: the show as one big picture. The zones stay for later."),
+                Button("Mapping", lambda: "On" if plans.on else "Off", lambda: self.sight.switch(not plans.on), None,
+                       "On: light only where your shapes are. Off: the show as one big picture. The zones stay for later."),
                 Button("Saved", lambda: plans.name or "None", lambda: self._load(1), self._load, "Loads a mapping that you have saved, for example of another room. Up and down: the next one."),
                 Button("Save as", self._save_name, self._save, None, "Keeps this mapping under a name. The page on a phone can give it another one."),
                 Button("With a camera", lambda: "Find shapes", self._find, None, "A webcam looks at the room and finds windows, frames and furniture for you."),
@@ -249,8 +250,14 @@ class MapDesk:
         if self.studio.refusal(mapping):
             self.studio.set_toast("One layer too many. Turn off a layer with visuals first.", "bad", 4.0)
             return False
-        self.studio.plans.change(mapping, gesture)
+        if mapping != self.mapping:
+            self.studio.plans.change(mapping, gesture)
+            self._changed(gesture)
         return True
+
+    def _changed(self, gesture=""):
+        if self.sight.changed(gesture):
+            self.studio.set_toast("Mapping is on", "good")
 
     def _set_zone(self, gesture="", **changes):
         if self.zone:
@@ -621,6 +628,7 @@ class MapDesk:
         names = sorted(plans.saved, key=str.lower)
         if names:
             plans.load(names[(names.index(plans.name) + by) % len(names) if plans.name in names else 0])
+            self._changed()
         else:
             self.studio.set_toast("Nothing has been saved yet")
 
@@ -724,7 +732,7 @@ class MapDesk:
 
     def _feel(self, touches):
         """Every finger on the picture has something of its own in its hand: a corner, a point of the path, or a zone. Two on one zone move, turn and size it."""
-        grasp = self.grasp
+        grasp, before = self.grasp, self.mapping
         if grasp.travels != (self.page == MOVEMENT):
             grasp.clear()
             grasp.travels = self.page == MOVEMENT
@@ -739,6 +747,8 @@ class MapDesk:
                     self.number = grip.zone
                     self.corner, self.stop = (grip.place if grip.kind == kind else None for kind in ("corner", "stop"))
         grasp.apply()
+        if self.mapping is not before:
+            self._changed(grasp.gesture)
         self.held = grasp.busy
 
     def _tapped(self, grip, tapped, x, y):

@@ -25,6 +25,7 @@ const kindOf = (kind) => catalog.kinds.find((each) => each.kind === kind);
 /* ---------- changing them ---------- */
 /* Changes an effect here at once, and in the studio soon. A knob that is still turning only sends its newest place. */
 function rewire(id, data, gesture = `step ${gestures += 1}`) {
+  if (whose) comeOn(gesture);
   const each = chainOf().find((one) => one.id === id), waiting = data.do === "turn" && batches.find((batch) => batch.request?.do === "turn" && batch.gesture === gesture);
   if (data.do === "turn") for (const [knob, to] of data.turns) { if (knob) each.knobs[knob - 1] = to; else each.amount = to; }
   if (data.do === "drive") {
@@ -208,4 +209,4 @@ async function glide(mix) {
 
 $("fx-mix").oninput = (e) => glide(Number(e.target.value));
 for (const side of ["a", "b"]) $(`fx-${side}`).onclick = () => { held.delete("mix"); act("mix", { to: side }); };
-$("fx-zones").onclick = () => act("switch", { on: true });
+$("fx-zones").onclick = () => switchMapping(true);

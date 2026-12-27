@@ -99,12 +99,12 @@
 
     <section data-page="mapping" class="mapping">
       <div class="map-bar">
-        <div id="map-on" class="choice" role="group" aria-label="Mapping"><button data-on="false">Whole</button><button data-on="true">Zones</button></div>
+        <div id="map-on" class="choice" role="group" aria-label="Mapping"><button data-on="false">Mapping off</button><button data-on="true">Mapping on</button></div>
         <button id="map-undo">Undo</button><button id="map-redo">Redo</button>
         <button id="map-saved">Save or load</button><button id="map-find">Find shapes</button>
         <div class="map-load"><span>Load</span><div class="meter" aria-hidden="true"><i id="map-load"></i></div><b id="map-percent"></b></div>
       </div>
-      <p id="map-off" class="problem" hidden>The projection shows one visual on the whole surface. Press Zones to use this mapping.</p>
+      <p id="map-off" class="problem" hidden>The mapping is off: the projection shows one visual on the whole surface. Press Mapping on to see your zones.</p>
       <p id="map-crowded" class="problem" role="status" hidden>These layers are more than the Raspberry Pi can move in time. They are already as small as they can be. Turn one off, or let it show a picture or a color.</p>
       <div class="map-stage">
         <svg id="map-canvas" tabindex="0" role="application" aria-label="Zones on the projection. Arrow keys move the chosen zone or corner."></svg>
@@ -124,7 +124,7 @@
     </section>
 
     <section data-page="effects" class="effects">
-      <div id="fx-off" class="problem line" hidden><span>The projection shows one visual on the whole surface, so only the effects of everything work. Layers and the crossfader need Zones.</span><button id="fx-zones">Turn on Zones</button></div>
+      <div id="fx-off" class="problem line" hidden><span>The mapping is off: the projection shows one visual on the whole surface, so only the effects of everything work. Layers and the crossfader need the mapping.</span><button id="fx-zones">Mapping on</button></div>
       <div class="panel stack fx-cross">
         <div class="line"><h3>Crossfader</h3><span id="fx-sides"></span></div>
         <div class="cross"><button id="fx-a">To A</button><input id="fx-mix" type="range" min="0" max="100" step="1" aria-label="Crossfader, from A to B"><button id="fx-b">To B</button></div>

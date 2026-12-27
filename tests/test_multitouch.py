@@ -244,3 +244,25 @@ def test_everything_in_a_hand_shows_its_handles(stage, player, plans, monkeypatc
     fingers(stage, player, (180, 180), (420, 420), (920, 300), steps=1)
     held = {place for *place, size in map(list, drawn) if size == 30 for place in [tuple(place)]}
     assert len(held) == 2 and len({(x, y) for x, y, _ in drawn if x > 700}) >= 4, "two corners in hands, and the handles of the other shape"
+
+
+def test_a_change_in_the_editor_switches_the_mapping_on_unless_somebody_has_switched_it_off_there(stage, player, plans):
+    editor = player.desk.map
+    changes = (lambda: (fingers(stage, player, (250, 300)), fingers(stage, player, (300, 330)), lift(stage, player)),
+               lambda: player.type("d", "d"), lambda: editor.new())
+    for change in changes:
+        plans.switch(False)     # with the page on a phone
+        stage.studio.set_toast("")
+        before = plans.mapping
+        change()
+        assert plans.on and plans.mapping != before and stage.studio.toast[0] == "Mapping is on"
+    button = next(button for _, buttons in editor.pages for button in buttons if button.caption == "Mapping")
+    button.press()
+    assert not plans.on and button.value() == "Off"
+    for change in changes:
+        before = plans.mapping
+        change()
+        assert not plans.on and plans.mapping != before
+    player.desk.close_menu()
+    player.desk.do("map")
+    assert plans.on and button.value() == "On" and not editor.sight.stays_off
