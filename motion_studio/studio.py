@@ -131,7 +131,7 @@ class Studio:
 
         What somebody has made or allowed stays: favorites, mappings, setlists, the password, phones and computers. So does
         ``live``, because the audience may be there. All of them end a ready show, which would not be itself without its effects,
-        and take the effects and the sides of the crossfader away as well. Undo brings those back.
+        take the effects and the sides of the crossfader away as well, which Undo brings back, and switch the mapping off.
         """
         self.apply({name: DEFAULTS[name] for name in names or DEFAULTS if names or name != "live"})
         if "mix" in names or not names:
@@ -140,6 +140,7 @@ class Studio:
             with self.plans.lock:
                 self.shows.end()
                 self.plans.change(self.plans.mapping.without_effects())
+                self.plans.switch(False)
             self.sounds.reset()
 
     def stay(self):

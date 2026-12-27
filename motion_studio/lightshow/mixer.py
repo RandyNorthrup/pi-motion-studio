@@ -41,6 +41,12 @@ class Crossfader:
 DARKENING = {"multiply": "Multiply", "darken": "Darken", "subtract": "Subtract"}        # blends that take light away from what is below
 
 
+def empty(mapping):
+    """Whether no zone that is on has a layer that is on, because somebody has deleted or switched off the last one."""
+    on = {layer.id for layer in mapping.layers if layer.on}
+    return not any(zone.on and on.intersection(zone.layers) for zone in mapping.zones)
+
+
 def why_dark(mapping, mix):
     """Why nobody can see anything of a mapping, for people. Nothing if there is something to see, as far as the mapping tells. ``mix`` is the place of the crossfader, from 0 to 100."""
     shown = {number for zone in mapping.zones if zone.on and zone.opacity > 0 for number in zone.layers}
@@ -50,6 +56,8 @@ def why_dark(mapping, mix):
         return "No zone of the mapping shows a layer that is on."
     if not seen:
         return f"The crossfader is at {'A' if mix <= 0 else 'B'}, and no layer is on that side. Move it on the Effects page."
+    if all(layer.content.kind == "black" for layer in seen):
+        return f"The layer {seen[0].name} is a mask, which makes dark. Choose something else for it to play."
     if all(layer.blend in DARKENING for layer in seen):
         return f"The layer {seen[0].name} is set to {DARKENING[seen[0].blend]}. That only takes light away from the layers below, and nothing is below."
     return ""

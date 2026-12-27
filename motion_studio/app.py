@@ -24,6 +24,7 @@ from motion_studio.engine.render import SCREEN_H as H, SCREEN_W as W
 from motion_studio.gfx import GfxEngine
 from motion_studio.lightshow.desk import Desk
 from motion_studio.lightshow.ears import Ears
+from motion_studio.lightshow.mixer import why_dark
 from motion_studio.lightshow.show import LightShow
 from motion_studio.lightshow.stage import Stage
 from motion_studio.lightshow.sync.hub import Sync
@@ -118,6 +119,8 @@ class Show:
         light = (1 - self.dark) * (1 - self.faded)
         if light < 1:
             gfx.screen((0, 0, 0), 1 - light)
+        if studio.plans.on and not studio.live and not studio.blackout and not studio.fade:
+            self.messages.why(why_dark(studio.plans.mapping, studio.mix), self.desk.middle)
         self.desk.draw(dt)
         if studio.show_qr_overlay:
             if studio.card_page is not None:

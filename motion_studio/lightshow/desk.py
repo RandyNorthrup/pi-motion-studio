@@ -20,7 +20,7 @@ from ..engine.render import SCREEN_H as H, SCREEN_W as W, Texture
 from ..gfx import AMBER, BLACK, KEY, PANEL, RED, SOFT, WHITE
 from ..overlays import ConnectCard
 from . import keypad
-from .effectdesk import KEYS as EFFECTS, EffectDesk
+from .effectdesk import EDGE, KEYS as EFFECTS, WIDE, EffectDesk
 from .helpsheet import Button, HelpSheet, buttons_of
 from .inputs import Inputs
 from .mapdesk import KEYS as MAP, PATIENCE as MAP_PATIENCE, MapDesk
@@ -88,6 +88,7 @@ class Desk:
     def __init__(self, studio, gfx, lights):
         self.studio, self.gfx, self.lights = studio, gfx, lights
         self.inputs = Inputs()
+        self._edited = False            # whether the editor of the mapping, or what belongs to it, was open in the last frame
         self.open = ""                  # "bar", "list", "help", "map" or nothing
         self.pick = None                # who gets the visual that is chosen in the list, if it is not for the show
         self.focus, self.idle, self.shown, self._fresh = 0, 0.0, 0.0, True
@@ -127,7 +128,7 @@ class Desk:
             Button("This visual", lambda: "Hide", lambda: self.do("hide"), None, "It never comes again. The page on a phone can bring it back: Library, Hidden."),
             Button("Live", lambda: "On" if studio.live else "Off", self._go_live, None, self._about_live),
             Button("Settings", lambda: "Sure?" if self._sure > monotonic() else "Reset", self._reset, None,
-                   "Puts every setting back to how it was at first, and takes away all effects. Favorites, mappings, setlists and the password stay."),
+                   "Puts every setting back, takes away all effects and switches the mapping off. Favorites, mappings, setlists and the password stay."),
             Button("Help", lambda: "Show", lambda: self.do("help"), None, lambda: f"What each button does. {self.inputs.home if self.inputs.pads else 'F1'} opens it everywhere."),
         ]
         if studio.sync is not None:
@@ -589,6 +590,12 @@ class Desk:
         elif not self.open:
             self._zoom_wheel = max(-1.0, min(1.0, self._zoom_wheel + wheel * 0.5))
 
+    @property
+    def _sets_up(self):
+        """Whether something is open that is for setting up, or that leads back to it."""
+        under = self._behind[0] if self.open == "help" else self.open
+        return under in EDITORS or bool(self.pick) or under == "keys" and self.keys.back in EDITORS
+
     # -- each frame ----------------------------------------------------------------------
     def update(self, dt):
         """Obey the devices."""
@@ -598,8 +605,7 @@ class Desk:
         self.idle = 0.0 if pressed or typed or wheel or moved else self.idle + dt
         if self.open in ("map", "effects", "sound") and (drags or inputs.touches or any(inputs.stick(axis) for axis in range(4))):
             self.idle = 0.0
-        under = self._behind[0] if self.open == "help" else self.open
-        mapping = under in EDITORS or bool(self.pick) or under == "keys" and self.keys.back in EDITORS
+        under, mapping = self._behind[0] if self.open == "help" else self.open, self._sets_up
         if self.open and self.idle > (MAP_PATIENCE if mapping else LONG_PATIENCE if self.open in ("sound", "help", "ready") or under == "keys" and self.keys.back == "ready" else PATIENCE) or self.studio.live and mapping:
             self.open, self.pick = "", None
         if self.effects.tried and self.open not in ("effects", "help"):
@@ -624,6 +630,9 @@ class Desk:
         if wheel:
             self._roll(wheel)
         self._steer(dt, drags)
+        before, self._edited = self._edited, self._sets_up
+        if before and not self._edited:
+            self.map.leave()
         self.studio.resting = self.map.resting if self.open == "map" else ""
         if (self.open == "list" or self.open == "keys" and self.keys.back == "list") and self.lights.library is not None:
             self._fetch()
@@ -707,6 +716,11 @@ class Desk:
         if free:
             for drag in drags:
                 steer.stroke(*drag)
+
+    @property
+    def middle(self):
+        """The middle of what the menus leave free from left to right."""
+        return W / 2 if self.open != "effects" else self.effects.left / 2 - 10 if self.effects.left > EDGE else (W + WIDE + 2 * EDGE) / 2
 
     def draw(self, dt):
         """Draw the open menu and the pointer over the picture."""

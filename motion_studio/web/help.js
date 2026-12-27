@@ -117,7 +117,7 @@ const HELP = {
       ["Connect another phone or tablet", ["Under Connect another device, scan the code with its camera."]],
       ["Use TouchOSC", ["Open this page on the tablet and follow the four steps under TouchOSC."]],
       ["Get ready for people", ["Turn on Only the show on the projection. No menu and no note appears there then."]],
-      ["Something is strange", ["Tap Reset all settings. It also ends a ready show and takes away the effects.", "What you made stays: favorites, mappings, setlists and the password."]],
+      ["Something is strange", ["Tap Reset all settings. It also ends a ready show, takes away the effects and switches the mapping off.", "What you made stays: favorites, mappings, setlists and the password."]],
     ],
     parts: [
       ["Only the show on the projection", ".panel:has([data-setting=live])", "Keeps menus, notes and codes off the projection. Turn it on before people come."],

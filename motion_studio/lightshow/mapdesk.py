@@ -21,6 +21,7 @@ from .effectdesk import BLENDS_ABOUT
 from .grasp import REACH, Grasp, Sight, hit, outlines, stands
 from .helpsheet import Button
 from .mapping import BLENDS, FAR, FITS, MOST_LAYERS, MOST_ZONES, ONLY_SHAPES, Content, Layer, Mistake, Zone, at_first, dressed, fresh_id, reformed, sent, with_form
+from .mixer import empty
 
 KEYS = {
     **{f"{device}{way}": way for device in ("", "pad ") for way in ("up", "down", "left", "right")},
@@ -278,6 +279,13 @@ class MapDesk:
     def _changed(self, gesture=""):
         if self.sight.changed(gesture):
             self.studio.set_toast("Mapping is on", "good")
+
+    def leave(self):
+        """The editor has been closed. A mapping without anything to see would leave the projection dark, so the whole picture comes back."""
+        plans = self.studio.plans
+        if plans.on and empty(plans.mapping):
+            plans.switch(False)
+            self.studio.set_toast("Nothing of the mapping can be seen any more, so it is off now. The whole picture is back.", seconds=6.0)
 
     def _set_zone(self, gesture="", **changes):
         if self.zone:

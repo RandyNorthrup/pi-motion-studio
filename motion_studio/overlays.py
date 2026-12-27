@@ -14,6 +14,9 @@ from .qr_util import build_wifi_qr_payload, make_qr_matrix
 
 log = logging.getLogger(__name__)
 
+WAY_OUT = "Mapping in the bar has a page Mapping, which switches it off."
+ROOM = 780      # points for a reason beside a column with a menu
+
 
 def other_way(wifi):
     """(network, address) for phones that are not in the hotspot, or nothing if there is no such way."""
@@ -161,6 +164,17 @@ class Messages:
         self.gfx.plate(W / 2, y, width, 50, PANEL, 0.94 * alpha, 6)
         self.gfx.rect(W / 2 - width / 2, y - 25, 5, 50, color, alpha)
         self.gfx.text(text, W / 2, y, 26, WHITE, alpha=alpha, fit=width - 40)
+
+    def why(self, reason, x):
+        """Why nobody can see anything of the mapping, if there is a reason. ``x`` is the middle of the room for it."""
+        if reason:
+            lines = (*(f"{line.removesuffix('.')}." for line in reason.split(". ")), WAY_OUT)
+            self.gfx.keep("why", (lines, x), lambda: self._why(lines, x))
+
+    def _why(self, lines, x):
+        self.gfx.text("Nothing to see", x, H / 2 - 70, 40, WHITE)
+        for number, line in enumerate(lines):
+            self.gfx.text(line, x, H / 2 - 20 + number * 34, 25, SOFT, fit=ROOM)
 
     def loading(self):
         self.gfx.screen(BLACK, 1.0)
