@@ -16,6 +16,7 @@ from motion_studio.lightshow.effects import GROUPS
 from motion_studio.lightshow.mapdesk import LAYERS
 from motion_studio.lightshow.mapping import WHOLE, Content, Layer, Mapping, Zone, sent, with_form
 from motion_studio.lightshow.polite import polite
+from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.sync.hub import Sync
 from motion_studio.studio import DEFAULTS
 
@@ -707,13 +708,13 @@ def test_the_button_for_the_beat_keeps_its_name(stage, player):
     desk = stage.show.desk = player.desk = Desk(studio, stage.gfx, stage.show.lights)
     desk.do("bar")
     desk.focus = to(desk.buttons, "Tempo")
-    assert "now nothing" in words(stage)
+    assert "now the best one (no beat yet)" in words(stage)
     for beat in range(4):
         studio.clock.tick(100 + beat / 2)
         studio.clock.tap(100 + beat / 2)
     said = words(stage)
     sync.close()
-    assert "| Tempo |" in said and "now your taps" in said
+    assert "| Tempo |" in said and "now the best one, your taps" in said
 
 
 def test_the_editor_says_what_the_sticks_move_and_how_to_turn_the_page(stage, player):
@@ -860,7 +861,9 @@ def test_the_strip_of_the_editor_covers_the_shapes_as_little_as_it_can(stage, pl
 
 def test_the_name_of_an_input_is_not_cut(stage, player, monkeypatch):
     desk = player.desk
-    monkeypatch.setattr(stage.show.lights.ears, "source", SimpleNamespace(input=SimpleNamespace(id="x", name="USB Audio Interface Analog Stereo")))
+    sound = Input("x", "USB Audio Interface Analog Stereo", "line")
+    monkeypatch.setattr(stage.show.lights.ears, "found", [sound])
+    monkeypatch.setattr(stage.show.lights.ears, "source", SimpleNamespace(input=sound))
     assert desk._input() in ("USB", "USB Audio")
     desk.focus = to(desk.buttons, "Sound")
     assert "now USB Audio Interface Analog Stereo" in desk.buttons[desk.focus].about()
