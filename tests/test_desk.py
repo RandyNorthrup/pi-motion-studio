@@ -624,11 +624,12 @@ def test_only_the_outline_that_changes_is_worked_out_again(stage, player, drawn)
     for step in range(1, 10):
         plans.change(plans.mapping.with_zone("z1", points=tuple((x + 0.004 * step, y + 0.01) for x, y in plans.mapping.zone("z1").points)))
         stage.run(1 / 60)
-    assert drawn == [], "one that only moves keeps its lines"
+    assert set(drawn) <= {"strip"}, "one that only moves keeps its lines, and the strip tells the load once a second"
+    drawn.clear()
     (x, y), *others = plans.mapping.zone("z1").points
     plans.change(plans.mapping.with_zone("z1", points=((x - 0.02, y), *others)))
     stage.run(1 / 60)
-    assert editor.zone.id == "z1" and drawn == ["A"], "a corner alone changes the lines of its own zone"
+    assert editor.zone.id == "z1" and [word for word in drawn if word != "strip"] == ["A"], "a corner alone changes the lines of its own zone"
 
 
 def test_the_strip_gets_out_of_the_way(stage, player):
