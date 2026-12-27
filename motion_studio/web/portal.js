@@ -45,7 +45,7 @@ const POLL = 330;         // milliseconds between two looks at the state while t
 
 let csrf = "";
 let status = {};
-let list = { pool: "all", page: 0, shown: 0, asked: 0 };
+let list = { pool: "all", page: 0, shown: 0, count: 0, asked: 0 };
 let notes = null;         // how many notes of the studio have been shown
 const held = new Map();   // settings that are being changed: the studio may lag behind
 const told = {};          // the state as the studio has told it the last time, without what somebody has just changed here
@@ -431,10 +431,15 @@ async function loadVisuals(fresh) {
   }));
   list.shown += found.pictures.length;
   list.page += 1;
-  const count = found.count.toLocaleString("en-US"), one = found.count === 1;
-  text("found", !found.count ? ($("search").value.trim() ? "No visual has this name or number." : NOTHING[list.pool])
-    : list.pool === "hidden" ? `${count} hidden. Tap one to bring it back.` : `${count} ${one ? "visual" : "visuals"}. Tap one to play it.`);
-  $("more").hidden = list.shown >= found.count;
+  list.count = found.count;
+  showCount();
+}
+
+function showCount() {
+  const count = list.count.toLocaleString("en-US");
+  text("found", !list.count ? ($("search").value.trim() ? "No visual has this name or number." : NOTHING[list.pool])
+    : list.pool === "hidden" ? `${count} hidden. Tap one to bring it back.` : `${count} ${list.count === 1 ? "visual" : "visuals"}. Tap one to play it.`);
+  $("more").hidden = list.shown >= list.count;
 }
 
 async function choose(visual) {
@@ -455,10 +460,15 @@ async function playVisual(id, sure = false) {
 }
 
 async function judge(action, on) {
-  const { id } = status.show;
-  if (!await (action === "hide" ? want : lights)({ action, id, on })) return;
-  if (action === "hide") toast(`Number ${id} will not come up anymore. It is in the library, under Hidden.`);
-  if (list.pool !== "all") loadVisuals(true);
+  const { id } = status.show, { error } = await post("/api/lights", { action, id, on });
+  if (error) { toast(error); return; }
+  if (action === "hide") {
+    toast(`Number ${id} is hidden and will not come up anymore. In the library, under Hidden, you find it again.`);
+    loading();
+    if (list.pool !== "hidden") all(`#visuals [data-visual="${id}"]`).forEach((card) => { card.remove(); list.shown -= 1; list.count -= 1; showCount(); });
+  }
+  if (list.pool === (action === "hide" ? "hidden" : "liked")) loadVisuals(true);
+  await refresh();
 }
 
 /* ---------- events ---------- */

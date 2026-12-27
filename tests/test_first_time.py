@@ -229,6 +229,19 @@ def test_opening_a_part_of_the_system_page_moves_nothing_away(guest, size):
     assert page.js("document.documentElement.scrollWidth <= innerWidth")
 
 
+def test_what_somebody_hides_is_gone_from_the_library_at_once(guest):
+    page = guest()
+    number, count = page.js("Number(document.querySelector('.visual').dataset.visual)"), page.js("list.count")
+    page.studio.show = {"id": number, "name": "Aurora Tunnel", "left": None}
+    page.until(f"status.show.id === {number}")
+    page.tap("Hide")
+    page.until("$('toast').textContent.includes('is hidden')")
+    assert page.page.locator(f'.visual[data-visual="{number}"]').count() == 0 and page.js("$('found').textContent").startswith(f"{count - 1} visual")
+    assert "Hidden" in page.said and page.studio.show_wish == "next"
+    page.tap("Hidden", "#pool")
+    page.until(f"document.querySelector('.visual[data-visual=\"{number}\"]')")
+
+
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
     page = guest()
     page.tap("Choose a show")
