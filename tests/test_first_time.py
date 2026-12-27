@@ -419,6 +419,26 @@ def test_the_projection_can_be_made_darker_from_the_page(guest):
     page.until("document.querySelector('.screen .why').hidden")
 
 
+@pytest.mark.parametrize("tab", ["show", "library", "ready", "effects", "system"])
+def test_the_help_can_show_every_part_that_it_names(guest, tab):
+    page = guest(tab=tab)
+    page.studio.plans.change(page.studio.plans.mapping.with_effects("", read_all([{"id": "e1", "kind": "hue"}])))
+    page.studio.show_order = "shuffle"
+    page.until("status.show_order === 'shuffle' && $('ready-wall').childElementCount" if tab == "ready" else "status.show_order === 'shuffle'")
+    if tab == "effects":
+        page.until("document.querySelector('.moves')")
+    parts = page.js("(tab) => HELP[tab].parts", tab)
+    assert parts
+    for name, where, _says in parts:
+        seen = page.js("(where) => all(where).filter((part) => part.getClientRects().length).length", where)
+        assert seen or where in ("#sync", "#osc-box"), name       # only a whole studio has a beat and TouchOSC
+    page.tap("Help")
+    page.rest()
+    name, where, _says = parts[-1]
+    page.page.locator(".help-parts button").nth(len(parts) - 1).tap()
+    assert not page.asked and "here" in page.js("(where) => all(where).find((part) => part.getClientRects().length).className", where)
+
+
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
     page = guest()
     page.tap("Choose a show")
