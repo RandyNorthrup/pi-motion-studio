@@ -1,7 +1,7 @@
 /* The Sound page: a mixer with a strip for each input and output. */
 [data-tab=sound] [data-page=sound] { display: grid; }
 .mixer { display: flex; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; padding-bottom: 8px; }
-.strip { flex: 1 0 118px; max-width: 168px; display: grid; gap: 6px; align-content: start; background: var(--panel); border-radius: 8px; padding: 10px 9px; border-top: 4px solid var(--green); }
+.strip { flex: 1 0 118px; max-width: 168px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; align-content: start; background: var(--panel); border-radius: 8px; padding: 10px 9px; border-top: 4px solid var(--green); }
 .strip.out { border-top-color: var(--amber); }
 .strip.master { border-top-color: var(--bone); }
 .strip h4 { font-weight: 600; line-height: 1.2; height: 2.4em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
@@ -20,7 +20,7 @@
 .strip-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 48px; margin-bottom: 6px; }
 .strip-head h3 { margin: 0; }
 
-.column { display: grid; grid-template-columns: 1fr 24px; gap: 6px; height: clamp(150px, calc(100dvh - 640px), 380px); padding: 12px 0; }
+.column { display: grid; grid-template-columns: 1fr 24px; gap: 6px; height: clamp(156px, calc(100dvh - 640px), 380px); padding: 18px 0 16px; }
 .ride { position: relative; touch-action: none; cursor: ns-resize; border-radius: 6px; background: linear-gradient(var(--black), var(--black)) calc(50% + 10px) / 6px 100% no-repeat; }
 .ride small { position: absolute; left: 0; width: 22px; text-align: right; bottom: calc(var(--at) * 100%); translate: 0 50%; color: var(--soft); font-size: .84rem; line-height: 1; }
 .ride i { position: absolute; left: calc(50% - 6px); width: 34px; height: 44px; bottom: calc(var(--now, .75) * 100%); translate: 0 50%; border-radius: 5px; background: linear-gradient(transparent 20px, var(--black) 20px 23px, transparent 23px), var(--bone); }
@@ -47,5 +47,6 @@
   .sound-top .fader { grid-column: 2; grid-row: 1 / 3; }
   .sound-top button { grid-column: 3; grid-row: 1 / 3; }
 }
-@media (max-width: 999px) { .column { height: clamp(150px, calc(100dvh - 590px), 380px); } }
+@media (max-width: 999px) { .column { height: clamp(156px, calc(100dvh - 590px), 380px); } }
 @media (max-height: 500px) { .strip h4, .strip .state { height: 1.2em; -webkit-line-clamp: 1; line-clamp: 1; } }
+@media (max-width: 480px) { .strip { flex-basis: 104px; padding: 10px 7px; } .strip .pair { gap: 4px; } .strip .pair button { padding: 4px 0; } }        /* so that the edge of the fourth one shows that there are more */

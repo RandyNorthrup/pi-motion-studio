@@ -107,7 +107,7 @@ function inputStrip(each) {
     solo: toggle("Solo", "Only this one", () => flip("set", now(), "solo")),
     more: toggle("More", "Tone, sides and more", () => moreOf(each.id)),
   };
-  parts.box = el("article", { className: `strip ${each.kind}`, "aria-label": each.name, data: { id: each.id } },
+  parts.box = el("article", { className: "strip", "aria-label": each.name, data: { id: each.id } },
     el("h4", { textContent: each.name }), parts.says, el("div", { className: "column" }, ride.track, meter.box), ride.says, parts.picture, parts.speaker, el("div", { className: "pair" }, parts.mute, parts.solo), parts.more);
   return parts;
 }

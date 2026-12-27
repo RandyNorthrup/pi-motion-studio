@@ -18,6 +18,11 @@ AT_ONCE = 8                     # pieces of 5 ms
 HOW_LOUD = {"line": 0.8, "camera": 0.12, "computer": 0.9, "phone": 0.6, "inside": 0.3}
 
 
+def two_phones():
+    """Bluetooth with a phone that plays, and a tablet that is away."""
+    return SimpleNamespace(ready=True, visible=0, paired=[("AA", PHONE.name, True), ("BB", "Tablet", False)], inputs=[PHONE], look=lambda: None, again=lambda: None, close=lambda: None, show=lambda _on: True, forget=lambda _address: True)
+
+
 class Program:
     """Takes the place of arecord and aplay."""
 

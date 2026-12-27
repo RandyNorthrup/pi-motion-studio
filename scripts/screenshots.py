@@ -45,7 +45,7 @@ from motion_studio.lightshow.mapdesk import LAYERS, MAPPING, MOVEMENT, ZONES
 from motion_studio.lightshow.sync.hub import Sync
 from motion_studio.studio import Studio
 from motion_studio.web import mapping as actions, server as web
-from band import LINE, Band
+from band import LINE, Band, two_phones
 from stagehand import Pad, Player
 from test_finder import Room
 
@@ -318,12 +318,14 @@ def projection(scene):
     snap("help-keyboard")
     desk.open = ""
 
-    studio.ears.bluetooth = SimpleNamespace(ready=True, visible=0, paired=[("AA", "Alex's phone", True), ("BB", "Tablet", False)], close=lambda: None, show=lambda _on: True, forget=lambda _a: True)
+    studio.ears.bluetooth = two_phones()
     desk.do("sound")
-    snap("sound")
+    snap("sound", 2)
     press("GUIDE")
     snap("help-sound")
     press("GUIDE")
+    press("A")
+    snap("sound-input")
     desk.open = ""
 
     desk.do("map")
@@ -379,7 +381,7 @@ def projection(scene):
 
 # -- the page ----------------------------------------------------------------------------------------------------------------
 README = ROOT / "docs" / "screenshots"
-PHONE, DESKTOP = {"width": 390, "height": 844}, {"width": 1440, "height": 900}
+PHONE, TABLET, DESKTOP = {"width": 390, "height": 844}, {"width": 1180, "height": 820}, {"width": 1440, "height": 900}
 TALL = 3200          # a window for whole panels
 
 
@@ -473,9 +475,6 @@ def zone(number):
 def on_a_phone(page, scene):
     page.open(PHONE)
     page.snap("page-show")
-    page.page.click('[data-live="true"]')
-    page.snap("page-live")
-    page.page.click('[data-live="false"]')
     page.tab("library")
     page.page.wait_for_function("() => [...document.querySelectorAll('.visual img')].slice(0, 6).every((e) => e.complete && e.naturalWidth)")
     page.snap("page-library")
@@ -505,15 +504,32 @@ def panels_on_a_phone(page):
     page.page.wait_for_timeout(700)
     page.snap("page-sequence", page.panel("Sequence"), 10)
     page.tab("system")
-    for name, title in (("audio", "Audio input"), ("bluetooth", "Phones, with Bluetooth"), ("beat-from", "Beat from"), ("osc", "TouchOSC and other OSC"), ("strobe", "Strobe filter"),
+    for name, title in (("live", "In front of people"), ("beat-from", "Beat from"), ("osc", "TouchOSC and other OSC"), ("strobe", "Strobe filter"),
                         ("hand", "Playing by hand"), ("connect", "Connect another device"), ("defaults", "Defaults"), ("pi", "Raspberry Pi")):
         page.snap(f"page-{name}", page.panel(title), 10)
+    page.tab("sound")
+    page.snap("page-bluetooth", page.panel("Phones, with Bluetooth"), 10)
     page.map(zone("z5"))
     page.snap("panel-zone", "#map-zones", 10)
     page.map("() => { part = 'layers'; openLayer = 'l2'; drawMapping(); }")
     page.snap("panel-layers", "#map-layers", 10)
     page.map("() => { part = 'setlists'; drawMapping(); openSetlist('Opening'); }")
     page.snap("panel-setlist", "#map-setlists", 10)
+
+
+def sound_in_the_browser(page):
+    """The mixer on a phone, and on a tablet with everything in view."""
+    page.open(PHONE)
+    page.tab("sound")
+    page.page.wait_for_timeout(1500)        # until the meters are up
+    page.page.evaluate("() => $('mixer-in').scrollIntoView()")
+    page.snap("page-sound")
+    page.page.evaluate("() => moreOf('line')")
+    page.snap("page-sound-more")
+    page.open(TABLET)
+    page.tab("sound")
+    page.page.wait_for_timeout(1500)
+    page.snap("page-sound-tablet")
 
 
 def on_a_computer(page):
@@ -591,7 +607,7 @@ def page(scene):
 
     scene.look_at_the_room()
     scene.furnish()
-    scene.studio.ears.bluetooth = SimpleNamespace(ready=True, visible=0, paired=[("AA", "Alex's phone", True), ("BB", "Tablet", False)], close=lambda: None, show=lambda _on: True, forget=lambda _a: True)
+    scene.studio.ears.bluetooth = two_phones()
     scene.play(WAVES)
     auth = AuthManager(Path(config.CONFIG_FILE).with_name("auth.json"))
     web.CONNECTIONS, web.BURST, web.PER_SECOND = 200, 5000, 2000
@@ -605,6 +621,7 @@ def page(scene):
                 controls = Page(browser, address, scene.out, auth.first_password)
                 on_a_phone(controls, scene)
                 panels_on_a_phone(controls)
+                sound_in_the_browser(controls)
                 on_a_computer(controls)
                 ready_in_the_browser(controls)
                 dressed = threading.Event()
@@ -688,6 +705,7 @@ def readme(folder):
 
     with_phone("effects", "effects-knobs", "page-effects")
     with_phone("ready", "ready-wall", "page-ready")
+    with_phone("sound", "sound", "page-sound")
     shutil.copyfile(folder / "map-page-zone.jpg", README / "mapping.jpg")
     shutil.copyfile(folder / "shapes-moving.webp", README / "shapes-moving.webp")
 

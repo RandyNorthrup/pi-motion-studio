@@ -55,7 +55,7 @@ OSC has no passwords. So a device may move the show only if its browser is signe
 
 This needs [Pi Home](https://github.com/RandyNorthrup/pi-home) 1.2 or later. It works with the Bluetooth that is built into the Raspberry Pi, and with a tablet or phone that can use the internet of another device over Bluetooth.
 
-1. In the controls, open **System**, **Phones, with Bluetooth**, and tap **Connect a phone**. At the projection, it is on the page of the sound.
+1. In the controls, open **Sound**, **Phones, with Bluetooth**, and tap **Connect a phone**. At the projection, it is on the page of the sound.
 2. On the tablet or phone, open the Bluetooth settings and choose **Motion Studio** within two minutes. On Android, also switch on **Internet access** for it.
 3. In TouchOSC, use the **Host** `192.168.5.1`. The ports stay the same: 8000 and 9000.
 
@@ -92,7 +92,8 @@ Nothing has to be made or changed. One file fits every studio, because the names
 | **Effects**, on a phone **FX** | Up to six effects of everything and of each layer: on, how much, and their knobs. A knob that moves by itself shows what moves it. Below is the crossfader between A and B, and how long it takes by itself. A page for each layer puts it on a side. On a phone, the crossfader and the sides are under **Mix**. |
 | **Zones** | Opacity and on for sixteen zones, and which layers each of them shows. **Shapes** is a picture of the projection for many fingers: see below. |
 | **Setlists**, on a phone **Sets** | What each layer plays, what follows, back, pause and go, and twelve scenes |
-| **Beat** | Tap, the first beat of the bar, half and double tempo, where the beat comes from, and how far the show is ahead of the music |
+| **Beat**, on a phone in **Sound** | Tap, the first beat of the bar, half and double tempo, where the beat comes from, and how far the show is ahead of the music |
+| **Sound** | The mixer: a fader, a meter, **Picture**, **Speakers**, **Mute** and **Solo** for up to eight inputs, and the volume of up to four outputs. On a phone, the inputs are on two pages. |
 
 Colors mean something: amber is a level or a choice, green is on, red makes the projection dark or says that something is missing, blue is what a list is for, and gray happens once.
 
@@ -102,7 +103,7 @@ Faders and buttons follow the studio, whoever moves them. A fader moves with the
 
 On **Zones**, **Shapes**, tap a zone to choose it, or go through them with the arrows. One finger moves it, or one of its corners. Several fingers move several corners at once, and two fingers on a zone move, turn and size it. Each finger has something of its own, so two people can work on two zones. **Undo** takes back a whole gesture. If the mapping is off, the first change switches it on, unless you have switched it off on this device. The points follow when somebody moves the zone elsewhere.
 
-Favorites come in the order in which you have chosen them, so each keeps its place. Setting up stays in the controls: new zones, layers, effects and setlists, files, audio inputs and the filter for strobes.
+Favorites come in the order in which you have chosen them, so each keeps its place. Setting up stays in the controls: new zones, layers, effects and setlists, files, phones with Bluetooth and the filter for strobes.
 
 ### Addresses
 
@@ -141,6 +142,10 @@ Whoever has sent something gets every change back for the next minutes, on the p
 | `/map/chosen 2` | The zone with handles on this device, by its place. The projection marks it for a moment if `/mapping/outlines` is on. The studio sends the same when a finger has chosen another one. |
 | `/map/fingers 17 2 0.03 1 0.25 0.5 2 0.75 0.5` | All fingers on a picture of the projection: a number that grows with each message, the chosen zone or 0, how much around a corner belongs to it as a part of the width, and for each finger its number and its place, from 0 to 1 across and down. Send it whenever a finger moves, and at least twice a second while one is down. Without fingers it lets go. |
 | `/sync/tap`, `/downbeat`, `/half`, `/double`, `/earlier`, `/later`, `/source`, `/offset`, `/tempo` | The beat |
+| `/sound/1/level`, `/mute`, `/solo`, `/picture`, `/speaker` | For inputs 1 to 8 of the sound mixer, by their places there. The level is where the fader is: 0 is silent, 0.75 is 0 dB, 1 is +10 dB. `/picture` lets an input move the picture, and `/speaker` lets it be heard. |
+| `/sound/1/gain`, `/low_cut`, `/bass`, `/middle`, `/middle_at`, `/treble`, `/pan`, `/side`, `/even`, `/gate`, `/voice` | The same inputs: −20 to 40 dB; 0 (off) to 400 Hz; three times −15 to 15 dB, and 200 to 6000 Hz for the middle; −100 (left) to 100; `both`, `mixed`, `left`, `right`, `swapped`; 0 to 100 percent; −80 (off) to −20 dB; a switch: the others get softer while somebody speaks |
+| `/sound/out/1/on`, `/level`, `/mute`, `/side`, `/late` | For outputs 1 to 4. `/late` is a delay from 0 to 500 ms. |
+| `/sound/out/level`, `/sound/auto` | The volume of all outputs together. A switch: the best input that has music moves the picture. |
 
 Beside the values there is something to show:
 
@@ -148,6 +153,7 @@ Beside the values there is something to show:
 |---|---|
 | `<path>/label`, `<path>/text` | The name of a control, and its value for people, such as `80%` |
 | `/show/visual`, `/show/left`, `/studio/line`, `/sound/level`, `/sound/input` | What plays, for how long, what the studio does, and the music |
+| `/sound/1/name`, `/meter`, `/sound/out/1/name`, `/meter` | The inputs and outputs of the mixer, and how loud they are, from 0 to 1. The same with `/there` is 1 if there is one. |
 | `/sync/bpm`, `/sync/beat`, `/sync/beat/1` to `/4`, `/sync/now`, `/sync/track` | The beat |
 | `/layer/1/name`, `/visual`, `/left`, `/content`, `/coming`, `/place`, `/passed` | A layer and its setlist |
 | `/effect/1/name`, `/effect/1/knob/1/name`, `/layer/1/effect/1/name` and so on | The names of effects and of their knobs. The same with `/there` is 1 if there is one. |
