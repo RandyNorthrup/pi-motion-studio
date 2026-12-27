@@ -514,7 +514,7 @@ class EffectDesk:
         self.gfx.keep("effects", shown, lambda: self._paint(*shown), alpha)
         report = self.studio.stage_report
         if report:      # it changes all the time, so it is no part of the page
-            self.gfx.text(f"Load {report['load'] * 100:.0f} %", self.left + WIDE, 34, 20, AMBER if report["crowded"] else SOFT, align=1.0, alpha=alpha)
+            self.gfx.text(f"Pi load {report['load'] * 100:.0f} %", self.left + WIDE, 34, 20, AMBER if report["crowded"] else SOFT, align=1.0, alpha=alpha)
 
     def _lines(self, words, size):
         """The text in lines that fit into the column."""

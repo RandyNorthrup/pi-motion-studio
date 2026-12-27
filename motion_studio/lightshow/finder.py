@@ -37,6 +37,8 @@ PATIENCE = 600                  # seconds that the markers wait for a photo
 MOST = 16                       # zones that are proposed
 STANDS_OUT = 2.5                # points of the camera picture by which it sees something elsewhere than on the wall
 SMALLEST, LARGEST = 0.004, 0.85  # share of the projection that a proposal may cover
+FEW, MANY = 8, 12               # corners of an outline: as many as a person would draw, and the most
+RIM = 14                        # points beside the end of the light that belong to it
 MARKERS = 5, 4                  # across and down, only along the border: a marker hides what is under it
 MARKER = 96                     # points of the side of a marker
 NO_OPENCV = "This needs OpenCV on the Raspberry Pi: sudo apt install python3-opencv"
@@ -135,7 +137,8 @@ def things(place, mask):
     """What stands in front of the wall or sticks out of it, as proposals.
 
     A flat wall is seen by the camera in a way that a few of its points tell for all.
-    Whatever is nearer than the wall appears somewhere else.
+    Whatever is nearer than the wall appears somewhere else. That begins suddenly at its
+    border. A lens that bends the picture moves the wall as well, but slowly.
     """
     there = cv2.resize(mask.astype(np.uint8), GRID, interpolation=cv2.INTER_NEAREST) > 0
     y, x = np.nonzero(there)
@@ -154,6 +157,9 @@ def things(place, mask):
     count, parts, facts, _ = cv2.connectedComponentsWithStats((there & (far > least) & ~sudden).astype(np.uint8), connectivity=4)
     if count < 2:
         return []
+    # The same without the places that nobody has seen, because it says nothing that one of them is next to a cell.
+    step = (cv2.dilate(np.where(there[:, :, None], off, -1e6), square) - cv2.erode(np.where(there[:, :, None], off, 1e6), square)).max(2) > least
+    step, inner = cv2.dilate(step.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0, cv2.erode(there.astype(np.uint8), np.ones((7, 7), np.uint8), borderValue=0) > 0
     # What lies between belongs to the nearest one.
     distance, nearest = cv2.distanceTransformWithLabels((parts == 0).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
     owner = np.zeros(nearest.max() + 1, np.int32)
@@ -165,6 +171,10 @@ def things(place, mask):
             continue
         own = there & (owner == part) & (far > np.median(far[parts == part]) / 2)
         if not SMALLEST * far.size < own.sum() < LARGEST * far.size:
+            continue
+        border = own & (cv2.erode(own.astype(np.uint8), np.ones((3, 3), np.uint8), borderValue=1) == 0)
+        known = border & inner
+        if known.sum() < 0.2 * border.sum() or step[known].mean() < 0.5:
             continue
         large = cv2.GaussianBlur(cv2.resize(own.astype(np.float32), (SCREEN_W, SCREEN_H), interpolation=cv2.INTER_LINEAR), (0, 0), 4)
         contour = max(cv2.findContours((large > 0.5).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=cv2.contourArea)
@@ -187,10 +197,33 @@ def _simplest(contour):
                 best, close = {"shape": shape, "points": np.float32(points)}, alike
     if best is not None:
         return best
-    length, exact = cv2.arcLength(contour, True), 0.008
-    while len(corners := cv2.approxPolyDP(contour, exact * length, True)) > 12:
-        exact *= 1.3
-    return {"shape": "polygon", "points": np.float32(corners.reshape(-1, 2))}
+    corners = _few_corners(contour)
+    if corners is None:
+        length, exact = cv2.arcLength(contour, True), 0.008
+        while len(corners := cv2.approxPolyDP(contour, exact * length, True).reshape(-1, 2)) > MANY:
+            exact *= 1.3
+    return {"shape": "polygon", "points": np.float32(corners)}
+
+
+def _few_corners(contour):
+    """The corners that a person would draw around an outline, or None if that needs too many."""
+    whole = np.zeros((SCREEN_H // 2, SCREEN_W // 2), np.uint8)
+    cv2.fillPoly(whole, [np.int32(contour.reshape(-1, 2) / 2)], 255)
+    smooth = cv2.findContours((cv2.GaussianBlur(whole, (0, 0), 5) > 127).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]
+    if not smooth:
+        return None
+    contour = max(smooth, key=cv2.contourArea) * 2
+    meant, length, exact, found = _covered({"shape": "polygon", "points": contour.reshape(-1, 2)}), cv2.arcLength(contour, True), 0.006, None
+    while True:
+        corners = cv2.approxPolyDP(contour, exact * length, True).reshape(-1, 2)
+        cover = _covered({"shape": "polygon", "points": corners})
+        if len(corners) < 3 or (cover & meant).sum() < 0.9 * (cover | meant).sum():
+            return found
+        if len(corners) <= MANY:
+            found = corners if found is None or len(corners) < len(found) else found
+        if len(corners) <= FEW:
+            return corners
+        exact *= 1.2
 
 
 def _four_corners(contour):
@@ -228,6 +261,7 @@ def outlines(picture, mask=None, known=()):
     if mask is not None:    # the end of what the camera sees is not the edge of a thing
         inside = cv2.erode(mask.astype(np.uint8), np.ones((9, 9), np.uint8), borderValue=1) > 0
         across, down = across * inside, down * inside
+    rest = _rest_of_the_wall(picture, mask)
     proposals = list(known)
     for low, high in ((60, 150), (30, 75), (15, 35)):
         edges = cv2.Canny(across, down, low, high, L2gradient=True)
@@ -241,7 +275,7 @@ def outlines(picture, mask=None, known=()):
     chosen, taken = [], np.zeros((SCREEN_H // 8, SCREEN_W // 8), bool)
     for proposal in sorted(proposals, key=lambda each: (-_quality(each), -each["border"])):
         cover, thing = _covered(proposal), proposal.get("thing", False)
-        if not cover.any() or (mask is not None and mask[4::8, 4::8][cover].mean() < 0.6):
+        if not cover.any() or (mask is not None and mask[4::8, 4::8][cover].mean() < 0.6) or not thing and rest(proposal, cover):
             continue
         if proposal["shape"] == "polygon" and not thing and taken[cover].mean() > 0.5:
             continue            # edges on a thing or around several of them
@@ -252,6 +286,22 @@ def outlines(picture, mask=None, known=()):
             break
     chosen.sort(key=lambda item: -item[0].sum())
     return [{"shape": proposal["shape"], "points": [[round(float(x) / SCREEN_W, 5), round(float(y) / SCREEN_H, 5)] for x, y in proposal["points"]]} for _, proposal in chosen]
+
+
+def _rest_of_the_wall(picture, mask):
+    """A function that tells whether a flat proposal is only a part of the wall that ends where the light ends, or where a shadow lies."""
+    lit = np.ones((SCREEN_H, SCREEN_W), np.uint8) if mask is None else mask.astype(np.uint8)
+    inner = cv2.erode(cv2.morphologyEx(lit, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)), np.ones((2 * RIM + 1, 2 * RIM + 1), np.uint8), borderValue=0) > 0
+    small, seen = cv2.resize(picture, (SCREEN_W // 8, SCREEN_H // 8), interpolation=cv2.INTER_AREA).astype(np.float32), lit[4::8, 4::8] > 0
+    wall = np.median(small[seen], 0) if seen.any() else np.zeros(3, np.float32)
+
+    def rest(proposal, cover):
+        color = np.median(small[cover & seen], 0) if (cover & seen).any() else wall
+        tint, bright = np.abs(color / max(1.0, color.sum()) - wall / max(1.0, wall.sum())).max() < 0.03, (color.sum() + 1) / (wall.sum() + 1)
+        if proposal["shape"] == "polygon" and tint and 0.2 < bright < 1:
+            return True         # a shadow
+        return (~_along(proposal, inner)).mean() > 0.2 and (proposal["shape"] == "polygon" or tint and 0.5 < bright < 1.8)
+    return rest
 
 
 def _slopes(picture):
@@ -288,19 +338,25 @@ def _shapes(contour, hull, near):
                 return [found]
     if abs(cv2.contourArea(contour)) < 0.55 * size:
         return []           # an open line
-    corners = cv2.approxPolyDP(contour, 0.008 * cv2.arcLength(contour, True), True).reshape(-1, 2)
-    return [_proposal("polygon", corners, near)] if 3 <= len(corners) <= 24 else []
+    corners = _few_corners(contour)
+    return [] if corners is None else [_proposal("polygon", corners, near)]
 
 
 def _proposal(shape, points, near):
     """A shape, and which part of its border lies on edges."""
     proposal = {"shape": shape, "points": np.asarray(points, np.float32)}
+    proposal["border"] = _along(proposal, near).mean()
+    return proposal
+
+
+def _along(proposal, picture):
+    """The values of a picture along the border of a shape."""
     line = _line(proposal)
     ends = np.roll(line, -1, 0)
-    steps = np.linspace(0, 1, 40 if shape != "ellipse" else 4, endpoint=False)[:, None, None]
-    along = (line + (ends - line) * steps).reshape(-1, 2).round().astype(int)
-    proposal["border"] = near[along[:, 1].clip(0, SCREEN_H - 1), along[:, 0].clip(0, SCREEN_W - 1)].mean()
-    return proposal
+    sides = np.hypot(*(ends - line).T)
+    steps = [np.linspace(0, 1, max(2, int(side / 8)), endpoint=False)[:, None] for side in sides]
+    along = np.concatenate([a + (b - a) * step for a, b, step in zip(line, ends, steps, strict=True)]).round().astype(int)
+    return picture[along[:, 1].clip(0, SCREEN_H - 1), along[:, 0].clip(0, SCREEN_W - 1)]
 
 
 def _line(proposal):

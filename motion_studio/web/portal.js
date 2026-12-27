@@ -95,7 +95,7 @@ function toast(text) {
   box.textContent = text;
   box.classList.add("show");
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => box.classList.remove("show"), 2600);
+  toast.timer = setTimeout(() => box.classList.remove("show"), Math.max(2600, text.length * 65));
 }
 
 function text(id, value) {

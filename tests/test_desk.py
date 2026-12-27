@@ -491,8 +491,33 @@ def test_keys_begin_slowly_and_no_shape_breaks(stage, player):
     assert 0.5 < corners(stage)[0, 0] < 1 and shapes.convex(corners(stage)), "it stops before the outline folds over"
 
 
+def keep_everything(stage):
+    """Somebody has changed the zone that is there at first, so it stays when another one comes."""
+    stage.studio.plans.change(stage.studio.plans.mapping.with_zone("z1", name="Wall"))
+
+
+def test_the_first_shape_takes_the_place_of_the_whole_picture(stage, player):
+    desk, studio = player.desk, stage.studio
+    plans, whole = studio.plans, studio.plans.mapping
+    player.type("m", "n")
+    assert [(zone.id, zone.shape) for zone in plans.mapping.zones] == [("z1", "rectangle")] and plans.mapping.zones[0].points != shapes.UNIT
+    assert "only falls on your shapes" in studio.toast[0]
+    player.type("n")
+    assert len(plans.mapping.zones) == 2
+    player.type("z", "z")
+    assert plans.mapping == whole, "undo brings the whole picture back"
+    desk.map.add()
+    desk.shapes.done({"shape": "text", "text": "A"})
+    desk.open = "map"
+    assert [zone.text for zone in plans.mapping.zones] == ["A"] and desk.map.zone.text == "A"
+    plans.change(whole.with_zone("z1", soft=0.2))
+    player.type("n")
+    assert len(plans.mapping.zones) == 2, "somebody has made something of it"
+
+
 def test_the_mouse_takes_hold_of_corners(stage, player):
     desk, plans = player.desk, stage.studio.plans
+    keep_everything(stage)
     player.type("m", "n")
     assert len(plans.mapping.zones) == 2 and desk.map.number == "z2"
     x, y = (corners(stage, 1)[0] * (1280, 720)).tolist()
@@ -610,6 +635,7 @@ def test_only_the_outline_that_changes_is_worked_out_again(stage, player, drawn)
 
 def test_the_strip_gets_out_of_the_way(stage, player):
     editor = player.desk.map
+    keep_everything(stage)
     player.type("m", "n")
     assert editor.top == 720 - STRIP
     stage.studio.plans.change(stage.studio.plans.mapping.with_zone("z2", points=((0.3, 0.85), (0.6, 0.85), (0.6, 0.98), (0.3, 0.98))))
@@ -641,6 +667,28 @@ def test_shapes_that_were_found_become_zones(stage, player, monkeypatch):
     desk.map._take()
     zones = studio.plans.mapping.zones
     assert [(zone.id, zone.name, zone.layers) for zone in zones] == [("z1", "Rectangle 1", ("l1",))] and desk.map.page == ZONES
+
+
+def test_nobody_gets_stuck_with_shapes_that_were_found(stage, player):
+    desk, plans = player.desk, stage.studio.plans
+    keep_everything(stage)
+    player.type("m")
+    desk.map.offers, desk.map.taken, desk.map.page = [Zone("offer", points=shapes.rectangle(0.1, 0.1, 0.4, 0.5)), Zone("offer", points=shapes.rectangle(0.6, 0.1, 0.8, 0.5))], {0, 1}, FOUND
+    pages = []
+    for _ in range(6):
+        player.press("RIGHTSHOULDER")
+        pages.append(desk.map.page)
+    assert pages == [ZONES, MOVEMENT, LAYERS, MAPPING, FOUND, ZONES]
+    player.type("n", "TAB", "TAB", "TAB", "TAB")
+    assert desk.map.page == FOUND and len(plans.mapping.zones) == 2
+    player.point(90, desk.map.top + 24, click=1)
+    assert desk.map.page == ZONES
+    player.point(14 + 4 * 130 + 60, desk.map.top + 24, click=1)
+    assert desk.map.page == FOUND
+    stage.gfx.ren.clear()
+    desk.draw(1)
+    desk.map._take()
+    assert [zone.name for zone in plans.mapping.zones] == ["Wall", "Zone 2", "Rectangle 3", "Rectangle 4"] and not desk.map.offers and desk.map.count == FOUND
 
 
 def test_any_button_ends_the_patterns(stage, player):
@@ -1013,6 +1061,7 @@ def test_a_word_is_typed(stage, player):
 
 def test_a_zone_gets_a_visual_of_its_own(stage, player):
     desk, plans = player.desk, stage.studio.plans
+    keep_everything(stage)
     player.type("m", "n")
     desk.map._dress()
     assert desk.open == "list" and stage.run(5, until=lambda: desk.entries)
@@ -1029,6 +1078,7 @@ def test_a_zone_gets_a_visual_of_its_own(stage, player):
 
 def test_a_controller_makes_a_path(stage, player):
     desk, plans, pad = player.desk, stage.studio.plans, player.desk.inputs.pads[7]
+    keep_everything(stage)
     player.type("m", "n")
     player.press("RIGHTSHOULDER")
     assert desk.map.page == MOVEMENT and not desk.map.resting
@@ -1095,6 +1145,7 @@ def test_the_buttons_of_the_movement(stage, player):
 
 def test_the_mouse_draws_a_path(stage, player):
     desk, plans = player.desk, stage.studio.plans
+    keep_everything(stage)
     player.type("m", "n", "TAB")
     plans.change(plans.mapping.with_zone("z1", points=shapes.rectangle(0.0, 0.0, 0.1, 0.1)))
     desk.map.add_stop()
@@ -1112,6 +1163,7 @@ def test_the_mouse_draws_a_path(stage, player):
 
 def test_a_zone_rests_while_somebody_adjusts_it(stage, player):
     desk, studio = player.desk, stage.studio
+    keep_everything(stage)
     player.type("m", "n")
     desk.map._other_path(1)
     stage.run(0.05)

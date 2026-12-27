@@ -492,9 +492,127 @@ def test_the_page_of_effects_says_mapping_too(tablet):
     tablet.page.click('#tabs [data-tab="effects"]')
     tablet.until("catalog && !$('fx-off').hidden")
     assert "The mapping is off" in tablet.js("$('fx-off').textContent")
+    before = tablet.js("$('fx-mix').getBoundingClientRect().top")
     tablet.page.click("#fx-zones")
-    tablet.until("plan.on && $('fx-off').hidden")
-    assert tablet.plans.on and tablet.js("$('fx-zones').textContent") == "Mapping on"
+    tablet.until("plan.on && $('fx-told').textContent.startsWith('The mapping is on')")
+    assert tablet.plans.on and tablet.js("$('fx-mix').getBoundingClientRect().top") == before, "a finger on the crossfader would be on something else"
+    tablet.page.click('#tabs [data-tab="show"]')
+    tablet.page.click('#tabs [data-tab="effects"]')
+    tablet.until("$('fx-off').hidden")
+
+
+# -- nothing jumps, and nobody gets stuck -------------------------------------------------------------------------------------
+@pytest.mark.parametrize("size", [PHONE, WIDE_PHONE, (820, 1180), (1180, 820), LAPTOP])
+def test_a_corner_lands_where_the_finger_is_also_if_that_switches_the_mapping_on(tablet, size):
+    tablet = tablet(size)
+    off(tablet)
+    tablet.tap(320, 320)
+    start, before = tablet.corners("z2")[0], tablet.on_page(0, 0)
+    tablet.down(1, *start)
+    tablet.move(f1=(start[0] - 30, start[1] - 30))
+    tablet.until("plan.on && $('map-off').hidden")
+    tablet.page.wait_for_timeout(150)
+    assert tablet.on_page(0, 0) == before, "the canvas stays under the finger"
+    tablet.move(f1=(120, 100))
+    tablet.up()
+    tablet.rest()
+    assert near([tablet.corners("z2")[0]], [(120, 100)], tablet.slack + 2)
+
+
+@pytest.mark.parametrize("size", [PHONE, (820, 1180)])
+def test_a_panel_that_gets_short_does_not_pull_the_canvas_away(tablet, size):
+    tablet = tablet(size)
+    tablet.tap(320, 320)
+    tablet.page.evaluate("scrollTo(0, document.documentElement.scrollHeight)")
+    tablet.page.wait_for_timeout(100)
+    before = tablet.on_page(0, 0)
+    tablet.tap(600, 60)
+    tablet.until("zoneId !== 'z2'")
+    tablet.js("(zoneId = '', drawMapping())")
+    tablet.page.wait_for_timeout(100)
+    assert tablet.on_page(0, 0) == pytest.approx(before, abs=1)
+    assert tablet.js("$('map-zones').getBoundingClientRect().top >= canvas.parentNode.getBoundingClientRect().bottom"), "and the panel begins below it"
+
+
+def find(tablet, *shapes_there):
+    """The camera has found something."""
+    looking = tablet.studio.finder
+    looking.proposals = [{"shape": shape, "points": [list(point) for point in box(*place)]} for shape, *place in shapes_there]
+    looking.revision += 1
+    tablet.js("loadMapping()")
+    tablet.until(f"offers.revision === {looking.revision}")
+
+
+def test_found_shapes_lie_on_top_and_everything_else_goes_on(tablet):
+    tablet = tablet()
+    find(tablet, ("rectangle", 240, 240, 400, 400), ("ellipse", 500, 500, 700, 680), ("rectangle", 1000, 560, 1200, 700))
+    said = tablet.js("$('map-zones').textContent")
+    assert "3 shapes found in your room" in said and "Your own shapes stay as they are." in said and "Add 3 shapes" in said and "Frame" in said
+    assert tablet.js("[$('toast').textContent, canvas.querySelectorAll('[data-zone]').length]") == ["3 shapes found", 3]
+    tablet.tap(320, 320)
+    assert tablet.js("[[...offers.taken], zoneId]") == [[1, 2], ""], "a tap says whether somebody wants it"
+    before = tablet.corners("z2")
+    tablet.js("chooseZone('z2')")
+    tablet.down(1, 320, 320)
+    tablet.move(f1=(420, 320))
+    tablet.up()
+    tablet.rest()
+    assert near(tablet.corners("z2"), before + (100, 0), tablet.slack + 2) and tablet.js("[[...offers.taken], zoneId]") == [[1, 2], "z2"], "but a drag moves the own shape below"
+    tablet.tap(1100, 640)
+    assert tablet.js("[[...offers.taken], zoneId, part]") == [[1], "", "zones"], "the panel with the found shapes is back"
+    tablet.page.mouse.click(*tablet.on_page(1100, 640))
+    assert tablet.js("[...offers.taken]") == [1, 2]
+    tablet.page.click("[data-add-zone=rectangle]")
+    tablet.rest()
+    assert len(tablet.plans.mapping.zones) == 4 and tablet.js("zoneId") == "z4"
+    tablet.page.click("text='All zones'")
+    tablet.page.click("text='Add 2 shapes'")
+    tablet.rest()
+    assert [zone.name for zone in tablet.plans.mapping.zones][4:] == ["Ellipse 5", "Rectangle 6"] and not tablet.js("offers.zones.length")
+    find(tablet, ("rectangle", 240, 240, 400, 400))
+    assert tablet.js("$('toast').textContent") == "1 shape found" and "Add 1 shape" in tablet.js("$('map-zones').textContent")
+    tablet.page.click("text='Leave them out'")
+    assert not tablet.js("canvas.querySelectorAll('[data-offer]').length") and len(tablet.plans.mapping.zones) == 6
+
+
+ADDED = {
+    "a rectangle": lambda tablet: tablet.page.click("[data-add-zone=rectangle]"),
+    "a letter": lambda tablet: tablet.js("void addForm({ shape: 'text', text: 'A' })"),
+    "found shapes": lambda tablet: (find(tablet, ("rectangle", 240, 240, 400, 400), ("ellipse", 500, 500, 700, 680)), tablet.page.click("text='Add 2 shapes'")),
+}
+
+
+@pytest.mark.parametrize("added", ADDED.values(), ids=ADDED)
+def test_the_first_shape_takes_the_place_of_the_whole_picture(tablet, added):
+    tablet = tablet()
+    tablet.js("void act('start over')")
+    tablet.until("plan.mapping.zones.length === 1")
+    added(tablet)
+    tablet.until("$('toast').textContent.startsWith('Light only falls on your shapes now.')")
+    tablet.rest()
+    assert not any(zone.covers for zone in tablet.plans.mapping.zones) and tablet.plans.mapping.zones[0].id == "z1"
+    tablet.page.click("#map-undo")
+    tablet.until("plan.mapping.zones.length === 1 && plan.mapping.zones[0].name === 'Everything'")
+    tablet.js("setZone('z1', { soft: 0.2 })")
+    added(tablet)
+    tablet.until("plan.mapping.zones.length > 1")
+    tablet.rest()
+    assert tablet.plans.mapping.zones[0].covers, "somebody has made something of it"
+
+
+def test_the_panel_of_a_shape_says_first_what_it_shows(tablet):
+    tablet = tablet()
+    tablet.tap(320, 320)
+    assert tablet.js("$('map-zones').querySelector('h3').textContent") == "This shape shows"
+    assert tablet.js("$('map-zones').querySelector('.shows b').textContent").startswith("The show") and "Also show here" not in tablet.js("$('map-zones').textContent")
+    tablet.page.click("text='Give it a visual of its own'")
+    tablet.page.click("text='Black mask'")
+    tablet.until("zone('z2').layers[0] === 'l2'")
+    tablet.rest()
+    assert tablet.js("$('map-zones').querySelector('.panel .main').textContent") == "Change it" and "Also show here" in tablet.js("$('map-zones').textContent")
+    tablet.page.click("#map-zones .chips >> text='Show'")
+    tablet.rest()
+    assert tablet.plans.mapping.zone("z2").layers == ("l2", "l1") and tablet.js("$('map-zones').querySelector('.shows').dataset.layer") == "l2"
 
 
 @pytest.mark.parametrize("zoomed", [False, True])

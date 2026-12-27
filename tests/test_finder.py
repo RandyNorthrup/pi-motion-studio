@@ -151,6 +151,45 @@ def test_a_box_of_the_same_color_as_the_wall_stands_out(blur):
     assert max(overlap(zone, room.poster) for zone in found) > 0.9 and len(found) <= 5
 
 
+class BrightWall(Room):
+    """A plain bright wall as a webcam sees it: the lens bends straight lines, and something keeps the light away from a strip near the right edge."""
+
+    def __init__(self, bend=0.05, dark=0.0, poster=False):
+        super().__init__()
+        width, height = CAMERA
+        y, x = np.mgrid[0:height, 0:width].astype(np.float32)
+        across, down = (x - width / 2) / (width / 2), (y - height / 2) / (width / 2)
+        more = 1 + bend * (across ** 2 + down ** 2)
+        self.place = self._back(self.wall, width / 2 + across * more * width / 2, height / 2 + down * more * width / 2)
+        light = ((self.place >= 0).all(2) & (self.place[:, :, 0] < SCREEN_W) & (self.place[:, :, 1] < SCREEN_H)).astype(np.float32)
+        edge = 1060 + 6 * np.sin(self.place[:, :, 1] / 37)
+        self.lit = np.where((self.place[:, :, 0] > edge - 50) & (self.place[:, :, 0] < edge), light * dark, light)
+        self.color = np.full((height, width, 3), (225, 220, 210), np.float32) / 255
+        if poster:
+            self.color[self._inside(self.poster, self.place)] = np.float32((235, 90, 60)) / 255
+
+
+@pytest.mark.parametrize("bend", [0.0, 0.03, 0.12], ids=["straight", "bent a little", "bent a lot"])
+@pytest.mark.parametrize("dark", [0.0, 0.3, 0.6], ids=["black shadow", "shadow", "faint shadow"])
+def test_the_rest_of_the_wall_beside_a_shadow_is_no_shape(bend, dark):
+    assert look(BrightWall(bend, dark)).proposals == []
+
+
+def test_a_poster_on_such_a_wall_is_still_found():
+    room = BrightWall(poster=True)
+    found = look(room).proposals
+    assert len(found) == 1 and overlap(found[0], room.poster) > 0.93
+
+
+def test_an_outline_gets_as_few_corners_as_a_person_would_draw():
+    ragged, turn = np.random.default_rng(4), np.linspace(0, 1, 60, endpoint=False)[:, None]
+    corners = np.float32([[300, 100], [700, 130], [680, 330], [900, 340], [880, 600], [320, 590]])      # like an L
+    outline = np.concatenate([a + (b - a) * turn for a, b in zip(corners, np.roll(corners, -1, 0), strict=True)]) + ragged.normal(0, 5, (360, 2))
+    found = finder._simplest(np.int32(outline)[:, None])
+    assert found["shape"] == "polygon" and len(found["points"]) <= 7
+    assert overlap({"points": found["points"] / (SCREEN_W, SCREEN_H)}, corners) > 0.95
+
+
 def test_an_empty_wall_has_no_things(room):
     cells = np.stack(np.meshgrid(np.arange(finder.GRID[0]), np.arange(finder.GRID[1])), -1).reshape(-1, 1, 2).astype(np.float32) * finder.CELL
     seen = cv2.perspectiveTransform(cells, room.wall).reshape(finder.GRID[1], finder.GRID[0], 2)

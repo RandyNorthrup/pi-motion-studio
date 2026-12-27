@@ -18,6 +18,7 @@ function eyePlace() {
 /** Begin, go on or stop, whatever fits the page that is open. This is called again and again. */
 function showEye() {
   const place = eyePlace(), now = Date.now();
+  document.body.classList.toggle("eyes", Boolean(status.eye && Source));      // its place is there before the picture is, so that nothing jumps when that comes and goes
   if (place && eye.video.parentElement !== place) place.prepend(eye.video);
   if (!place || eye.stop && now - eye.news > STUCK) closeEye();
   if (place && !eye.stop && now >= eye.next) openEye();
