@@ -220,6 +220,14 @@ def test_effects_and_the_crossfader_go_back_as_well(artist, studio, files):
     assert studio.plans.mapping == before
 
 
+def test_a_ready_show_ends_with_all_settings_at_their_defaults(artist, studio):
+    before = studio.plans.mapping
+    studio.shows.start("birthday")
+    studio.plans.change(studio.plans.mapping.with_zone(studio.plans.mapping.zones[0].id, name="Changed"))
+    assert artist.post("/api/reset").code == 200
+    assert not artist.get("/api/status").json["ready"]["on"] and studio.plans.mapping == before and not studio.plans.on, "nothing without colors stays on the wall"
+
+
 def test_the_ways_to_connect_come_one_after_the_other(artist, phone):
     answer = artist.get("/api/ways").json
     assert [(way["line"], way["detail"], way["joins"]) for way in answer["ways"]] == [("TestNet", "Password  example-password", True), ("192.168.4.1", "", False)] and answer["bluetooth"] == ""
