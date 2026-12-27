@@ -28,7 +28,7 @@ SCREENS = {
     "keys": ("While you type", {"cross": "Choose a key", "left": "The same", "a": "Type it", "b": "Cancel", "x": "Delete", "y": "Small, large letters", "menu": "Done", "view": "Blackout"}),
     "sound": ("At the sound mixer", {
         "cross": "Choose. Left, right: level", "left": "The same", "a": "Tone, sides and more", "b": "Back", "x": "It moves the picture", "y": "Mute", "l1": "React less, or the one before", "r1": "React more, or the next one",
-        "l2": "Solo", "r2": "Speakers", "right": "Turn the fader", "r3": "Back to its default", "menu": "Close", "view": "Blackout"}),
+        "l2": "Solo", "r2": "Speakers", "l3": "Sound back, if silent", "right": "Turn the fader", "r3": "Back to its default", "menu": "Close", "view": "Blackout"}),
     "effects": ("Effects", {
         "cross": "Choose. Left, right: change", "left": "The same", "a": "Open, or change", "b": "Back", "x": "On or off", "y": "Undo", "l1": "Layer before", "r1": "Next layer", "l2": "Work earlier",
         "r2": "Work later", "right": "Turn the knob", "r3": "Back to its default", "menu": "Close", "view": "Blackout"}),
@@ -48,16 +48,19 @@ KEYBOARD = (    # what, keyboard, mouse
     ("Mapping", "M", "In the bar"), ("Move, turn and size a shape", "W A S D, Q E, + -", "Drag it, or touch it with two fingers"),
     ("Ready shows", "F5", "In the bar"),
     ("Splash of light", "B", "Click"), ("Push the picture", "W A S D", "Drag"), ("Turn and zoom, swirl", "Q E and + -, Z X", "Wheel"),
-    ("Tap the tempo, move the beat", "T, and [ or ]", "In the bar"), ("Setting back to its default", "Home, in the bar", ""),
+    ("Tap the tempo, move the beat", "T, and [ or ]", "In the bar"), ("Sound: end what silences all", "E", "Click the note"), ("Setting back to its default", "Home, in the bar", ""),
 )
 TOUCH = (       # what, and how a finger does it
     ("Bar with everything", "Tap the lower edge"), ("Bar while live", "Hold a finger at the lower edge"), ("Another visual", "A quick stroke to the left"),
     ("Visual before", "A quick stroke to the right"), ("Splash of light", "Tap the picture"), ("Push the picture", "Draw on it slowly"), ("Lower or higher value", "Tap < or > on a button"),
-    ("More rows, another page", "Swipe"), ("Fader", "Drag it"), ("Close a page", "Tap beside what is on it"), ("Choose a shape or a corner", "Tap it, in the editor of the mapping"),
+    ("More rows, another page", "Swipe"), ("Fader", "Drag it"), ("Sound: end what silences all", "Tap the note"), ("Close a page", "Tap beside what is on it"), ("Choose a shape or a corner", "Tap it, in the editor of the mapping"),
     ("Move a shape or a corner", "Drag it"), ("Turn and size a shape", "Take it with two fingers"), ("One more point on a path", "Tap beside the shapes, on the page Movement"),
 )
 SHEETS = {"pad": "controller", "keys": "keyboard and mouse", "finger": "touch screen"}
-LOAD = "Pi load: how busy the Raspberry Pi is.", "Close to 100 %, the picture begins to stutter."     # it stands on the pages of the mapping
+SIGNS = {                                                                       # what somebody sees on a page and may not understand
+    "map": ("Pi load: how busy the Raspberry Pi is.", "Close to 100 %, the picture begins to stutter."),
+    "sound": ("Upper bar: the fader. Lower bar: how loud it is now.", "Green: good. Orange: loud. Red: too loud.", "Gray: nobody can hear it."),
+}
 _HALF = ((0, -76), (58, -80), (112, -100), (166, -92), (200, -40), (222, 40), (236, 112), (212, 150), (176, 138), (128, 72), (58, 60))
 # The signs of a PlayStation controller, as closed lines around the middle of a button.
 _ROUND = np.linspace(0, 2 * np.pi, 20, endpoint=False)
@@ -100,14 +103,16 @@ class HelpSheet:
         self.gfx.keep("help", shown, lambda: self._paint(*shown), alpha)
 
     def _paint(self, alpha, screen, sheet, playstation, button, home, ways):
-        gfx = self.gfx
+        gfx, signs = self.gfx, SIGNS.get(screen.partition(" ")[0], ())
         gfx.screen(BLACK, 0.92 * alpha)
         gfx.text(ways, W / 2, H - 32, 22, SOFT, alpha=alpha)
+        if sheet != "pad" and signs:
+            gfx.text(" ".join(signs), 40, H - 66, 22, SOFT, align=0.0, alpha=alpha, fit=W - 80)
         if sheet == "keys":
-            self._paint_table(alpha, ("Keyboard and mouse", "Keyboard", "Mouse"), (*KEYBOARD, ("Back to Pi Home", "Hold the Windows key", "In the bar")) if home else KEYBOARD)
+            self._paint_table(alpha, ("Keyboard and mouse", "Keyboard", "Mouse"), (*KEYBOARD, ("Back to Pi Home", "Hold the Windows key", "In the bar")) if home else KEYBOARD, bool(signs))
             return
         if sheet == "finger":
-            self._paint_table(alpha, ("Touch screen", "What a finger does"), (*TOUCH, ("Back to Pi Home", "Tap Pi Home in the bar")) if home else TOUCH)
+            self._paint_table(alpha, ("Touch screen", "What a finger does"), (*TOUCH, ("Back to Pi Home", "Tap Pi Home in the bar")) if home else TOUCH, bool(signs))
             return
         title, does = SCREENS.get(screen, SCREENS[""])
         names = buttons_of(playstation)
@@ -123,7 +128,7 @@ class HelpSheet:
                 gfx.plate(left + 52, y, 104, 40, KEY, alpha, 6)
                 gfx.text(names[key], left + 52, y, 22, AMBER, alpha=alpha, fit=94)
                 gfx.text(does[key], left + 118, y, 25, WHITE, align=0.0, alpha=alpha, fit=236)
-        for number, line in enumerate(LOAD if screen.startswith("map") else ()):
+        for number, line in enumerate(signs):
             gfx.text(line, W / 2, 598 + number * 28, 22, SOFT, alpha=alpha, fit=470)
 
     def _paint_controller(self, alpha, playstation):
@@ -151,8 +156,9 @@ class HelpSheet:
             for sign in _SIGNS[letter.lower()]:
                 self.desk.map.line(np.asarray(sign, np.float64) + (x + dx, y + dy), WHITE, alpha, 2, under=False)
 
-    def _paint_table(self, alpha, titles, lines):
-        gfx, high, places = self.gfx, min(36, 560 / len(lines)), (40, 500, 850)[:len(titles)]
+    def _paint_table(self, alpha, titles, lines, short):
+        """``short``: there is one more line below the table."""
+        gfx, high, places = self.gfx, min(36, (530 if short else 560) / len(lines)), (40, 500, 850)[:len(titles)]
         for x, title in zip(places, titles, strict=True):
             gfx.text(title, x, 56, 32, WHITE, align=0.0, alpha=alpha)
         for number, line in enumerate(lines):

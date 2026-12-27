@@ -588,7 +588,9 @@ class Desk:
         """Whether there is nothing to press at a place. A finger closes the page there, because it has no right button."""
         if self.open == "effects":
             return self.effects.beside(x)
-        return y < H - self.keys.high if self.open == "keys" else self.open in ("sound", "shapes", "ready") and self._under(x, y) is None
+        if self.open == "sound":
+            return self.sound.beside(x, y)
+        return y < H - self.keys.high if self.open == "keys" else self.open in ("shapes", "ready") and self._under(x, y) is None
 
     def _swipe(self, drags):
         """A finger on a page with more than has room: it goes through the rows, to another page, or it presses when it is lifted."""
@@ -847,6 +849,11 @@ class Desk:
         if free:
             for drag in drags:
                 steer.stroke(*drag)
+
+    @property
+    def tells(self):
+        """Whether the open page has a place of its own for notes, so that they cover nothing."""
+        return self.open == "sound" and not self.studio.show_qr_overlay
 
     @property
     def middle(self):

@@ -128,6 +128,14 @@ def test_the_sound(screen, monkeypatch):
             for key in [row.key for row in desk.sound.rows if row.key]:
                 desk.sound.focus(key)
                 screen.check(f"{phones} phones, {len(inputs)} inputs, {page} {key}")
+        desk.sound._enter("")
+        for number in sounds.places:
+            sounds.set(number, mute=True, solo=False)
+        assert bool(inputs) == bool(desk.sound.rows and desk.sound.trouble)
+        screen.check(f"{len(inputs)} inputs that are muted")
+        sounds.play_to("usb")
+        desk.sound.scroll(len(desk.sound.rows) - desk.sound.most)
+        screen.check(f"{len(inputs)} inputs, the end of the page")
     ears.bluetooth, ears.found, ears.speakers = None, [], []
     sounds.reset()
 

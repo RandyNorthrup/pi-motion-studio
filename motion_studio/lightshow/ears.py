@@ -319,9 +319,12 @@ class Ears:
                 way.level, way.mute, way.side, way.late = times(own["level"]), own["mute"], SIDES.index(own["side"]), round(own["late"] * RATE / 1000)
 
     def show(self, number, on):
-        """Let one input more move the picture, or one less."""
+        """Let one input more move the picture, or one less. Returns what to tell somebody who may not know that others stay on."""
+        alone = self.sounds.auto
         self.sounds.show(number, on, self.heard)
         self._soon()
+        chosen = self._names(self.sounds.chosen)
+        return f"Chosen for the picture: {chosen}" if alone and chosen else ""
 
     def lead(self, on):
         """Let the best input move the picture by itself, or again what somebody had chosen before. Returns what to tell them."""

@@ -11,8 +11,9 @@ import pygame
 SPEED = 0.6                 # how far a fader goes in a second with the right stick
 
 # ``change`` gets 1 or -1, ``to`` a place from 0 to 1 for a row with a fader, whose place is ``share``. Without a ``key`` it is a heading.
-# ``switches``: what can be switched right in the row, as (name, whether it is on, what a press does).
-Row = namedtuple("Row", "key label value about press change to share lit default switches", defaults=("", "", None, None, None, None, None, None, ()))
+# ``switches``: what can be switched right in the row, as (name, whether it is on, what a press does). ``mark``: where the default is on the fader.
+# ``note``: a few words beside the value. ``idle``: there is nothing to do here now.
+Row = namedtuple("Row", "key label value about press change to share lit default switches mark note idle", defaults=("", "", None, None, None, None, None, None, (), None, "", False))
 
 
 class Rows:

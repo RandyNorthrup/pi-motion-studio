@@ -130,7 +130,7 @@ class Show:
                     self.desk.put_card_away()
                 studio.card_wish = 0
             self.connect.draw(studio.first_password, studio.joined)
-        if not studio.live and not studio.blackout and not studio.fade:
+        if not studio.live and not studio.blackout and not studio.fade and not self.desk.tells:
             self.messages.draw(now, studio.toast, "" if lights.now else studio.problem)
 
 

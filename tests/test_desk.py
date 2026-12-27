@@ -11,6 +11,7 @@ import pytest
 
 from motion_studio import overlays
 from motion_studio.engine.render import SCREEN_H as H, SCREEN_W as W, Texture
+from motion_studio.gfx import AMBER, BLACK, GREEN, RED, SOFT
 from motion_studio.lightshow import ears as hearing, finder, keypad, mapdesk, shapepicker, shapes
 from motion_studio.lightshow.desk import Desk
 from motion_studio.lightshow.mapdesk import FOUND, LAYERS, MAPPING, MOVEMENT, ROW, STRIP, ZONES
@@ -352,7 +353,7 @@ def test_one_setting_goes_back_to_its_default(stage, player):
     desk.do("sound")
     studio.choose_input("line", "Line in")
     player.press("RIGHTSTICK")
-    assert not studio.input and "Choose by itself: On" in studio.toast[0]
+    assert not studio.input and studio.toast[0] == "The best input moves the picture now."
 
 
 def test_all_settings_go_back_if_somebody_asks_twice(stage, player):
@@ -943,6 +944,20 @@ def go(sound, label, *buttons):
     raise AssertionError(f"no {label} among {[row.label for row in sound.desk.rows]}")
 
 
+def spoken(sound, monkeypatch):
+    """All words that the page shows now."""
+    text = sound.stage.gfx.text
+
+    def words():
+        shown = set()
+        monkeypatch.setattr(sound.stage.gfx, "text", lambda said, *place, **more: (shown.add(said), text(said, *place, **more)))
+        sound.stage.gfx._kept.pop("sound", None)
+        sound.stage.run(0.05)
+        monkeypatch.setattr(sound.stage.gfx, "text", text)
+        return shown
+    return words
+
+
 def test_a_controller_mixes_several_inputs(sound):
     own, ears = sound.own, sound.ears
     assert sound.desk.row.label == LINE.name and ears.heard == (PHONE.id,), "a phone comes first while nobody has chosen"
@@ -958,14 +973,170 @@ def test_a_controller_mixes_several_inputs(sound):
     sound.player.press("RIGHTSTICK")
     assert own.channel("webcam")["level"] == 0 and "0 dB" in sound.stage.studio.toast[0]
     go(sound, "Choose by itself")
-    assert own.auto
+    assert own.auto and sound.stage.studio.toast[0] == f"The best input moves the picture now, instead of {WEBCAM.name} + {PHONE.name}. The same button brings that back."
+    go(sound, "Choose by itself")
+    assert set(own.chosen) == {"webcam", PHONE.id} and not own.auto
+    go(sound, "Choose by itself", "RIGHTSTICK")
+    go(sound, "Choose by itself", "RIGHTSTICK")
+    assert own.auto and "already" in sound.stage.studio.toast[0], "its default is on"
+
+
+def test_what_silences_everything_is_named_and_ends_in_one_press(sound, monkeypatch):
+    own, player, words = sound.own, sound.player, spoken(sound, monkeypatch)
+    go(sound, LINE.name, "X")
+    go(sound, PHONE.name, "X")
+    assert own.chosen == [LINE.id] and not sound.desk.trouble
+    go(sound, WEBCAM.name)
+    player.press("B")
+    player.pull("TRIGGERLEFT")
+    assert {f"Solo is on: {WEBCAM.name}", "Press left stick: End Solo", "Silent: Solo is on elsewhere"} <= words() and "Now: " not in " ".join(words())
+    player.press("LEFTSTICK")
+    assert not own.channel("webcam")["solo"] and not sound.desk.trouble and f"Now: {LINE.name}" in words()
+    go(sound, LINE.name, "Y")
+    player.type("m")
+    player.type("m")
+    assert {f"Muted: {LINE.name}", "E: Unmute", "Muted"} <= words()
+    player.type("e")
+    assert not own.channel(LINE.id)["mute"]
+    player.press("Y")
+    x, y = round(sound.desk.left + sound.desk.fader + 100), 50
+    player.tap(x, y)
+    assert not own.channel(LINE.id)["mute"] and player.desk.open == "sound", "a finger ends it at the note itself"
+    player.tap(x, y)
+    assert player.desk.open == "sound", "the title is no place to close the page"
+
+
+def test_the_chosen_row_keeps_the_colors_of_what_is_on(sound, monkeypatch):
+    gfx, plate, rect, seen = sound.stage.gfx, sound.stage.gfx.plate, sound.stage.gfx.rect, []
+    monkeypatch.setattr(gfx, "plate", lambda x, y, w, h, color, *more: (seen.append((round(x), round(y), round(w), color)), plate(x, y, w, h, color, *more)))
+    monkeypatch.setattr(gfx, "rect", lambda x, y, w, h, color, *more: (seen.append((round(x), round(y), "bar", color)), rect(x, y, w, h, color, *more)))
+
+    def drawn(label):
+        go(sound, label, "DPAD_DOWN", "DPAD_UP")
+        seen.clear()
+        gfx._kept.pop("sound", None)
+        sound.band.play(0.05)
+        sound.stage.run(0.02)
+        return list(seen)
+    go(sound, LINE.name, "Y")
+    row = next(y for one, y in sound.desk._seen() if one.key == LINE.id)
+    here, there = ({one for one in drawn(label) if one[1] == row and one[2] == 86} for label in (LINE.name, WEBCAM.name))
+    assert here == there and [color for *_, color in sorted(here)] == [BLACK, BLACK, RED, BLACK], "a switch looks the same, whether its row is chosen or not"
+    bars = [color for x, y, kind, color in drawn(LINE.name) if kind == "bar" and y in (row + 8, row + 14)]
+    assert SOFT in bars and GREEN not in bars, "nobody can hear it, so its meter is gray"
+    assert (640, row, 1164, AMBER) in seen, "a line around it tells which one is chosen"
+
+
+def test_outputs_that_are_all_off_are_no_silent_fault(sound, monkeypatch):
+    words = spoken(sound, monkeypatch)
+    go(sound, "TV or monitor (HDMI)", "X")
+    sound.band.play(0.3)
+    assert "All outputs are off" in words() and sound.ears.total() == (0.0, 0.0)
+    sound.player.press("LEFTSTICK")
+    assert sound.own.out is None and "All outputs are off" not in words()
+
+
+def test_the_way_back_to_the_usual_output_keeps_its_place(sound):
+    places = [row.label for row in sound.desk.rows]
+    row = next(row for row in sound.desk.rows if row.key == "usual")
+    assert row.idle and "already" in row.about
+    go(sound, row.label)
+    assert sound.own.out is None
+    go(sound, "Audio jack", "X")
+    assert [one.label for one in sound.desk.rows] == places and not next(row for row in sound.desk.rows if row.key == "usual").idle
+
+
+def test_the_hints_follow_what_somebody_works_with(sound, monkeypatch):
+    player, words = sound.player, spoken(sound, monkeypatch)
+
+    def hints():
+        return next(said for said in words() if ": close" in said or ": back" in said)
+    go(sound, PHONE.name, "DPAD_LEFT")
+    assert hints().split("     ") == ["X: picture", "RT: speakers", "Y: mute", "LT: solo", "Right stick: level, press it: 0 dB", "LB, RB: sensitivity", "B: close"]
+    go(sound, "Search again", "DPAD_LEFT")
+    assert hints().split("     ") == ["LB, RB: sensitivity", "B: close"], "only what works in this row"
+    player.type("DOWN")
+    player.type("DOWN")
+    assert hints().split("     ") == ["Home: default", "Page up, down: sensitivity", "Esc: close"], "the controller lies there, but somebody uses the keys"
+    middle = {row.key: y for row, y in sound.desk._seen()}
+    player.tap(200, middle[LINE.id])
+    assert sound.desk.open == LINE.id and hints() == "Swipe up, down: more rows     Tap this line: back"
+    player.tap(200, 694)
+    assert not sound.desk.open and hints() == "Swipe up, down: more rows     Tap this line: close"
+    player.tap(200, middle[LINE.id] - 50)
+    assert player.desk.open == "sound", "a heading does nothing"
+    player.tap(200, 694)
+    assert not player.desk.open
+
+
+def test_the_help_names_the_two_bars_of_a_row_and_their_colors(sound, monkeypatch):
+    shown, text = set(), sound.stage.gfx.text
+    monkeypatch.setattr(sound.stage.gfx, "text", lambda said, *place, **more: (shown.add(said), text(said, *place, **more)))
+    sound.player.type("DOWN")
+    sound.player.press("GUIDE")
+    assert {"What the buttons do", "Sound back, if silent", "Upper bar: the fader. Lower bar: how loud it is now.", "Gray: nobody can hear it."} <= shown, "whoever presses a button of the controller sees the page about it"
+    sound.player.press("RIGHTSHOULDER")
+    assert any(said.startswith("Upper bar") and said.endswith("nobody can hear it.") for said in shown)
+    sound.player.press("B")
+
+
+def test_a_note_on_the_sound_page_covers_nothing(sound, monkeypatch):
+    drawn, messages = [], sound.stage.show.messages
+    monkeypatch.setattr(messages, "draw", lambda *_: drawn.append(1))
+    words = spoken(sound, monkeypatch)
+    sound.player.press("RIGHTSHOULDER")
+    assert {"Sensitivity 125 %", f"Now: {PHONE.name}"} <= words() and not drawn, "the page has a place of its own for it"
+    sound.stage.studio.apply({"live": True})
+    sound.player.press("LEFTSHOULDER")
+    assert "Sensitivity 100 %" in words(), "whoever has opened the page while live sees it as well"
+    sound.stage.studio.apply({"live": False})
+    sound.player.press("B")
+    assert drawn
+
+
+def test_faders_like_the_places_that_matter(sound):
+    desk, own, studio = sound.desk, sound.own, sound.stage.studio
+    rows = {row.key: row for row in desk.rows}
+    assert rows["sensitivity"].share == rows["sensitivity"].mark == pytest.approx(0.5), "100 % is in the middle"
+    rows["sensitivity"].to(0.75)
+    assert studio.show_sensitivity == 200
+    rows["sensitivity"].to(1)
+    assert studio.show_sensitivity == 400
+    rows["sensitivity"].default()
+    rows[LINE.id].to(0.75 - 1.4 / 12 * 0.25)
+    assert own.channel(LINE.id)["level"] == 0
+    rows[LINE.id].to(0.75 - 2 / 12 * 0.25)
+    assert own.channel(LINE.id)["level"] == -2
+    go(sound, LINE.name)
+    go(sound, "Low cut", "DPAD_RIGHT")
+    assert own.channel(LINE.id)["low_cut"] == 40, "below that nobody hears a difference"
+    sound.player.press("DPAD_RIGHT", "DPAD_LEFT", "DPAD_LEFT", "DPAD_LEFT")
+    assert own.channel(LINE.id)["low_cut"] == 0
+    own.set(LINE.id, low_cut=95)            # from a control surface
+    sound.player.press("DPAD_RIGHT")
+    assert own.channel(LINE.id)["low_cut"] == 100
+
+
+def test_the_list_of_phones_and_the_inputs_say_the_same(sound):
+    def said():
+        return next(row.value for row in sound.desk.rows if row.key == "phones")
+    assert said() == PHONE.name
+    sound.ears.found = [LINE]
+    assert said() == f"{PHONE.name} (no music)"
+    go(sound, "Phones, with Bluetooth")
+    assert next(row.value for row in sound.desk.rows if row.label == PHONE.name) == "Connected, but it sends no music"
+    sound.player.press("B")
+    sound.ears.bluetooth.paired = [("AA", PHONE.name, False)]
+    assert said() == "None connected"
+    sound.ears.bluetooth.paired = []
+    assert said() == "None"
 
 
 def test_everything_about_an_input_is_on_a_page_of_its_own(sound):
     own, player = sound.own, sound.player
     go(sound, LINE.name)
     assert sound.desk.open == LINE.id
-    for label, name, value in ("Gain", "gain", 1), ("Low cut", "low_cut", 10), ("Bass", "bass", 1), ("Where the middle is", "middle_at", 1100), ("Sides", "side", "mixed"), ("Balance", "pan", 5), ("A voice", "voice", True), ("Gate", "gate", -78):
+    for label, name, value in ("Gain", "gain", 1), ("Low cut", "low_cut", 40), ("Bass", "bass", 1), ("Middle frequency", "middle_at", 1100), ("Sides", "side", "mixed"), ("Balance", "pan", 5), ("A voice", "voice", True), ("Gate", "gate", -78):
         go(sound, label, "DPAD_RIGHT")
         assert own.channel(LINE.id)[name] == value
     go(sound, "Moves the picture")

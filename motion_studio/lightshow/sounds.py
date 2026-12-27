@@ -19,6 +19,7 @@ STRIP = {
     "low_cut": Number(0, 0, 400), "bass": Number(0, -15, 15), "middle": Number(0, -15, 15), "middle_at": Number(1000, 200, 6000), "treble": Number(0, -15, 15),
     "even": Number(0, 0, 100), "gate": Number(-80, -80, -20), "voice": Switch(False),
 }
+LOW_CUTS = (0, *range(40, 130, 10), 140, 160, 180, 200, 250, 300, 350, 400)       # Hz. Below 40 nobody hears a difference
 WAY = {"level": Number(0, OFF, 10), "mute": Switch(False), "side": Choice("both", SIDES[:4]), "late": Number(0, 0, 500)}
 MASTER = Number(0, OFF, 10)
 MOST_KNOWN = 40                 # devices whose settings are kept
@@ -34,10 +35,10 @@ def share(level):
     return _between(TAPER, level, 1, 0)
 
 
-def level_at(place):
-    """The level in dB of a place of a fader. It likes to stay at 0."""
+def level_at(place, near=0.7):
+    """The level in dB of a place of a fader. It likes to stay at 0, if it is as ``near`` as that."""
     level = _between(TAPER, place, 0, 1)
-    return 0 if abs(level) < 0.7 else round(level * 2) / 2
+    return 0 if abs(level) < near else round(level * 2) / 2
 
 
 def on_meter(peak):

@@ -40,7 +40,7 @@ TAP = 0.8               # seconds until the button in the middle counts as held.
 DEVICES = Path("/proc/bus/input/devices")
 NOT_MICE = re.compile(r"controller|gamepad|joystick|dualsense|dualshock|playstation|xbox|valve|steam|nintendo|joy-?con", re.IGNORECASE)
 # An explanation is written for buttons. A finger does the same things in other words.
-FINGER = ("Up and down:", "< and >:"), ("Left and right change", "A tap changes"), ("Press", "Tap"), ("press", "tap")
+FINGER = ("Up and down:", "< and >:"), ("Left, right:", "On the fader:"), ("Left and right change", "A tap changes"), ("Press", "Tap"), ("press", "tap")
 REST = 0.16             # how far a stick may be off its middle at rest
 FULL = 32767
 
@@ -91,7 +91,7 @@ class Inputs:
         kind = event.type
         if kind == pygame.CONTROLLERBUTTONDOWN:
             if event.button == pygame.CONTROLLER_BUTTON_GUIDE:
-                self._down["pad home"] = 0.0
+                self._down["pad home"], self.used = 0.0, "pad"
             else:
                 self._press(BUTTONS.get(event.button))
         elif kind == pygame.CONTROLLERBUTTONUP and event.button == pygame.CONTROLLER_BUTTON_GUIDE:
