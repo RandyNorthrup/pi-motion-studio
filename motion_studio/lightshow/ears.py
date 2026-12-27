@@ -188,7 +188,7 @@ class Ears:
 
     def _tend_players(self, now):
         """The speakers are only open while something comes out of them, so that others can have them."""
-        if self._clicking or any(self.sounds.strip(number)["speaker"] for number in self._lines):
+        if self._clicking or any(self.sounds.channel(number)["speaker"] for number in self._lines):
             self._used = now
         devices = [device for device, _ in self.speakers]
         wanted = self.sounds.outputs(devices)[:OUTPUTS] if self._used and now - self._used < LINGER else []
@@ -220,7 +220,7 @@ class Ears:
     # -- who moves the picture -----------------------------------------------------------------
     def _best(self):
         """The one that moves the picture while nobody has chosen."""
-        inputs = [sound for sound in self.found if sound.id in self._lines and sound.kind in KINDS and not self.sounds.strip(sound.id)["mute"]]
+        inputs = [sound for sound in self.found if sound.id in self._lines and sound.kind in KINDS and not self.sounds.channel(sound.id)["mute"]]
         inputs.sort(key=lambda sound: KINDS.index(sound.kind))
         now = next((sound for sound in inputs if (sound.id,) == self.heard), None)
         for sound in inputs:
@@ -245,11 +245,11 @@ class Ears:
                 log.info("listening to %s", " + ".join(sound.name for sound in heard))
         self.source = Heard(Input("+".join(ids), " + ".join(sound.name for sound in heard), heard[0].kind)) if heard else None
         self._idle = not heard and bool(self.sounds.auto or chosen) and not self._clicking
-        self._ours = self._clicking or bool(heard) and self.sounds.strip(heard[0].id)["speaker"]
+        self._ours = self._clicking or bool(heard) and self.sounds.channel(heard[0].id)["speaker"]
         line = next(iter(self._players.values()), None)
         self.lag = AHEAD + self.mixer.played[line.place].stock / RATE if line else 0.0
         if self.link is not None:
-            self.link.chosen = frozenset(number for number in self._lines if number in self.studio.computers and (self.sounds.auto or number in ids or self.sounds.strip(number)["speaker"]))
+            self.link.chosen = frozenset(number for number in self._lines if number in self.studio.computers and (self.sounds.auto or number in ids or self.sounds.channel(number)["speaker"]))
 
     # -- what somebody has set ---------------------------------------------------------------------
     def _changed(self):
@@ -264,7 +264,7 @@ class Ears:
                 return
             self.mixer.master(times(self.sounds.master))
             for line in self._lines.values():
-                own, strip = self.sounds.strip(line.id), self.mixer.strips[line.place]
+                own, strip = self.sounds.channel(line.id), self.mixer.strips[line.place]
                 strip.gain, strip.level, strip.pan, strip.side = 10 ** (own["gain"] / 20), times(own["level"]), own["pan"] / 100, SIDES.index(own["side"])
                 for name in ("low_cut", "bass", "middle", "middle_at", "treble", "mute", "solo", "voice"):
                     setattr(strip, name, own[name])
@@ -321,7 +321,7 @@ class Ears:
             places = [number for number in self.sounds.places] + [number for number, sound in found.items() if number not in self.sounds.places and sound.kind == "inside"]
             return [{
                 "place": place, "id": number, "name": found[number].name if number in found else self.sounds.names.get(number, "Unknown"), "kind": found[number].kind if number in found else _kind(number),
-                "there": number in found, "open": number in self._lines, "failed": self.failed(number), **self.sounds.strip(number),
+                "there": number in found, "open": number in self._lines, "failed": self.failed(number), **self.sounds.channel(number),
                 "picture": number in self.heard or number in chosen,
             } for place, number in enumerate(places) if number]
 

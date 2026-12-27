@@ -93,7 +93,7 @@ class Sounds:
         """What a new device begins with. A phone is silent while it plays to a speaker, so its music has to come out of here."""
         return {name: setting.default for name, setting in STRIP.items()} | {"speaker": number.startswith("phone:")}
 
-    def strip(self, number):
+    def channel(self, number):
         with self.lock:
             return self.first(number) | self._strips.get(number, {})
 

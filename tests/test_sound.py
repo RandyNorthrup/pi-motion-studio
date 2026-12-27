@@ -1,17 +1,21 @@
 """What the show listens to: inputs with a cable, phones, and computers in the network."""
 
 import json
+from pathlib import Path
 import socket
 import sys
 import textwrap
 import time
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from motion_studio.lightshow import bluetooth, bus as system_bus, ears, link, sources
 from motion_studio.lightshow.native import engine
-from motion_studio.lightshow.sources import PIECE, SILENCE, Input
+from motion_studio.lightshow.soundmix import PIECE as MIXED, RATE, Mixer
+from motion_studio.lightshow.sounds import PLACES, Sounds
+from motion_studio.lightshow.sources import Input
 
 
 @pytest.fixture(scope="module")
@@ -23,118 +27,274 @@ def eng():
 
 # -- choosing ----------------------------------------------------------------------------------------
 class Fake:
-    """Takes the place of every source. The ones called "silent" never give a sound."""
+    """Takes the place of every program."""
 
-    def __init__(self, sound):
-        self.input, self.works, self.heard, self.closed = sound, "silent" not in sound.name, "silent" not in sound.name, False
+    file = -1
 
-    ahead = 0.0
-
-    def listen(self, _dt, _ago=0.0):
-        return SILENCE
+    def __init__(self, what):
+        self.what, self.closed = what, False
 
     def close(self):
         self.closed = True
 
 
+WEBCAM, STEREO = Input("webcam", "Webcam", "camera"), Input("stereo", "Stereo", "line")
+PHONE, LAPTOP, INSIDE = Input("phone:1", "Phone", "phone"), Input("computer:1", "Laptop", "computer"), Input("inside", "What the Raspberry Pi plays", "inside")
+NOTE = (np.sin(np.arange(RATE) * 2 * np.pi * 441 / RATE) * 9000).astype("<i2").repeat(2).tobytes()
+
+
 @pytest.fixture()
 def listening(studio, eng, monkeypatch):
-    """The ears of a studio, a list of what is plugged in, and a clock that only moves when told to."""
-    clock, hearing = [100.0], studio.ears
+    """The ears of a studio with everything made up: what is plugged in, whether it plays, and a clock that only moves when told to."""
+    clock, hearing, opened = [100.0], studio.ears, []
     monkeypatch.setattr(ears, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-    monkeypatch.setattr(hearing, "_open", Fake)
-    hearing.invent, hearing.link = False, SimpleNamespace(chosen="", close=lambda: None)
+    for name in "record", "player":
+        monkeypatch.setattr(ears, name, lambda what: opened.append(Fake(what)) or opened[-1])
+    hearing.mixer.close()
+    hearing.invent, hearing.mixer, hearing.link = False, Mixer(alone=True), SimpleNamespace(chosen="", close=lambda: None)
+    playing = {WEBCAM.id, STEREO.id, PHONE.id, LAPTOP.id, INSIDE.id}
 
-    def later(*there, seconds=0.02):
-        clock[0] += seconds
+    def later(*there, seconds=0.3):
+        """What moves the picture a moment later."""
         if there:
             hearing.found = list(there)
+            hearing.tend(clock[0])
+        for _ in range(round(seconds * RATE / MIXED)):
+            clock[0] += MIXED / RATE
+            for line in list(hearing._lines.values()):
+                if line.id in playing:
+                    hearing.mixer.feed(line.place, NOTE[:MIXED * 4])
+                elif not line.id.startswith(("phone", "computer", "silent")):
+                    hearing.mixer.feed(line.place, bytes(MIXED * 4))
+            hearing.mixer.step(now=clock[0])
+            if round(clock[0] * RATE / MIXED) % 40 == 0:
+                hearing.tend(clock[0])
+        hearing.tend(clock[0])
         hearing.listen(eng, 1 / 60, 60)
         return hearing.source.input.name if hearing.source else ""
 
-    return SimpleNamespace(ears=hearing, later=later, studio=studio)
-
-
-WEBCAM, STEREO = Input("webcam", "Webcam", "camera"), Input("stereo", "Stereo", "line")
-PHONE, LAPTOP = Input("phone:1", "Phone", "phone"), Input("computer:1", "Laptop", "computer")
+    return SimpleNamespace(ears=hearing, later=later, studio=studio, playing=playing, opened=opened, now=lambda: clock[0])
 
 
 def test_the_best_input_is_used_as_soon_as_it_is_there(listening):
     later, hearing = listening.later, listening.ears
     assert later() == "" and "No audio input" in hearing.problem
     assert later(WEBCAM) == "Webcam" and not hearing.problem
-    webcam = hearing.source
-    assert later() == "Webcam" and hearing.source is webcam, "nothing has changed, so it goes on without a gap"
-    assert later(WEBCAM, STEREO) == "Stereo" and webcam.closed
-    assert later(WEBCAM, STEREO, PHONE) == "Phone"
+    assert later(WEBCAM, STEREO, seconds=2) == "Stereo" and later(WEBCAM, STEREO, PHONE, seconds=2) == "Phone"
     assert later(WEBCAM) == "Webcam"
+    assert [program.closed for program in listening.opened if program.what in (WEBCAM, STEREO, PHONE)] == [False, True, True], "it went on without a gap"
+
+
+def test_one_that_is_silent_makes_room_for_the_next_best(listening):
+    later, playing = listening.later, listening.playing
+    playing.discard(STEREO.id)
+    assert later(WEBCAM, STEREO) == "Stereo", "it gets a chance first"
+    assert later(seconds=6) == "Stereo" and later(seconds=3) == "Webcam", "nobody has switched the recorder on"
+    playing.add(STEREO.id)
+    assert later(seconds=0.2) == "Webcam" and later(seconds=2) == "Stereo", "there it is, and it is better"
+    playing.clear()
+    assert later(seconds=20) == "Stereo", "with silence everywhere nothing changes"
+    listening.studio.sounds.set("stereo", mute=True)
+    assert later() == "Webcam"
 
 
 def test_what_somebody_has_chosen_comes_first(listening):
     later, studio = listening.later, listening.studio
     assert later(WEBCAM, STEREO) == "Stereo"
     studio.choose_input("webcam")
-    assert later() == "Webcam" and later(STEREO) == "Stereo" and later(WEBCAM, STEREO) == "Webcam"
+    assert later() == "Webcam" and studio.input == "webcam" and later(STEREO) == "Stereo" and later(WEBCAM, STEREO) == "Webcam"
+    listening.playing.clear()
+    assert later(seconds=20) == "Webcam", "also when it is silent"
     studio.choose_input("")
-    assert later() == "Stereo"
+    listening.playing.update((WEBCAM.id, STEREO.id))
+    assert later(seconds=2) == "Stereo" and studio.input == ""
+
+
+def test_several_can_move_the_picture_together(listening):
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    assert later(WEBCAM, STEREO) == "Stereo"
+    hearing.show("webcam", True)
+    assert later() == "Webcam + Stereo" and not sounds.auto, "the one that was on by itself stays"
+    hearing.show("stereo", False)
+    assert later() == "Webcam"
+    hearing.show("webcam", False)
+    assert later() == "" and not hearing.problem and not any(hearing.mixer.picture(1000, listening.now())), "somebody wants it calm, so there is no music of its own"
+    sounds.listen()
+    assert later(seconds=2) == "Stereo" and sounds.auto
+
+
+def test_what_the_raspberry_pi_plays_is_only_open_when_somebody_wants_it(listening):
+    later, hearing = listening.later, listening.ears
+    assert later(INSIDE) == "" and not listening.opened
+    channel = hearing.channels()[0]
+    assert channel["id"] == "inside" and channel["there"] and not channel["open"]
+    hearing.show("inside", True)
+    assert later() == INSIDE.name and listening.opened[0].what == INSIDE
+    with pytest.raises(ValueError, match="already"):
+        listening.studio.sounds.set("inside", speaker=True)
+    listening.studio.choose_input("")
+    assert later() == "" and listening.opened[0].closed
 
 
 def test_a_computer_has_to_be_chosen_once(listening):
     later, studio = listening.later, listening.studio
-    assert later(WEBCAM, LAPTOP) == "Webcam" and listening.ears.link.chosen == "webcam"
-    assert [sound["known"] for sound in listening.ears.status()["inputs"]] == [True, False]
+    assert later(WEBCAM, LAPTOP) == "Webcam" and listening.ears.link.chosen == frozenset()
+    assert listening.ears.status()["strangers"] == [{"id": LAPTOP.id, "name": LAPTOP.name}] and [one["id"] for one in listening.ears.channels()] == ["webcam"]
     studio.choose_input(LAPTOP.id, LAPTOP.name)
-    assert later() == "Laptop" and listening.ears.link.chosen == LAPTOP.id
+    assert later() == "Laptop" and listening.ears.link.chosen == {LAPTOP.id}
     studio.choose_input("")
-    assert later(WEBCAM) == "Webcam" and later(WEBCAM, LAPTOP) == "Laptop"
+    assert later(WEBCAM) == "Webcam" and later(WEBCAM, LAPTOP, seconds=2) == "Laptop"
+
+
+def test_the_sound_of_a_computer_goes_to_its_place(listening):
+    listening.studio.know(LAPTOP.id, LAPTOP.name)
+    listening.playing.clear()
+    listening.later(LAPTOP)
+    before = listening.ears.mixer.heard[0].heard
+    listening.ears._fed(LAPTOP.id, NOTE[:1200])
+    listening.ears._fed("computer:2", NOTE[:1200])
+    assert listening.ears.mixer.heard[0].heard == before + 300
 
 
 def test_a_broken_input_does_not_keep_the_show_from_hearing_another_one(listening):
-    later, broken = listening.later, Input("broken", "silent", "line")
-    assert later(broken, WEBCAM) == "silent"
-    assert later() == "Webcam" and later(seconds=30) == "Webcam" and later(seconds=40) == "silent"
-    # One that has worked before gets its next chance soon.
-    assert later(STEREO, WEBCAM) == "Stereo"
-    listening.ears.source.works = False
-    assert later() == "Webcam" and later(seconds=ears.REST + 0.1) == "Stereo"
-
-
-def test_a_new_search_gives_a_broken_input_another_chance(listening):
-    later, hearing, broken = listening.later, listening.ears, Input("broken", "silent", "line")
-    later(broken, WEBCAM)
-    assert later() == "Webcam" and hearing.failed("broken") and not hearing.failed("webcam")
-    hearing.look()
-    assert hearing.failed("broken")
+    later, hearing, broken = listening.later, listening.ears, Input("silent", "Broken", "line")
+    assert later(broken, WEBCAM) == "Broken"
+    assert later(seconds=2) == "Webcam" and hearing.failed("silent") and later(seconds=30) == "Webcam" and len(listening.opened) == 2
+    later(seconds=40)
+    assert len(listening.opened) == 3, "one that has never worked is not tried often"
     hearing.look(again=True)
-    assert not hearing.failed("broken") and later() == "silent"
-
-
-def test_a_test_sound_comes_out_where_the_music_of_a_phone_does(listening, monkeypatch):
-    played = []
-    monkeypatch.setattr(ears, "play_test", lambda device: not played.append(device))
-    assert not listening.ears.test() and not played, "there is no output"
-    listening.ears.speakers = [("jack", "Headphone jack")]
-    assert listening.ears.test() and played == ["jack"]
-    listening.studio.choose_speaker("off")
-    assert not listening.ears.test()
+    assert not hearing.failed("silent")
+    # One that has worked before gets its next chance soon.
+    assert later(STEREO, WEBCAM, seconds=2) == "Stereo"
+    hearing.mixer.heard[hearing._lines["stereo"].place].over = True
+    assert later() == "Webcam" and later(seconds=ears.REST + 1.5) == "Stereo"
 
 
 def test_an_input_that_cannot_be_opened(listening, monkeypatch):
     def refuse(_sound):
         raise OSError("no such program")
 
-    monkeypatch.setattr(listening.ears, "_open", refuse)
-    assert listening.later(WEBCAM) == "" and listening.later() == ""
+    monkeypatch.setattr(ears, "record", refuse)
+    assert listening.later(WEBCAM) == "" and listening.later() == "" and listening.ears.failed("webcam")
 
 
+# -- where it comes out ----------------------------------------------------------------------------------
 def test_music_of_a_phone_comes_out_somewhere(listening):
-    hearing, studio = listening.ears, listening.studio
-    assert hearing._speaker() == ""
-    hearing.speakers = [("jack", "Headphone jack"), ("hdmi", "HDMI")]
-    assert hearing._speaker() == "jack"
-    for wanted, real in (("hdmi", "hdmi"), ("off", ""), ("unplugged", "jack")):
-        studio.choose_speaker(wanted)
-        assert hearing._speaker() == real
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    hearing.speakers = [("pipewire", "As set in Pi Home"), ("jack", "Headphone jack"), ("hdmi", "HDMI")]
+    later(STEREO)
+    assert not hearing._players, "the sound of a cable is heard somewhere else already"
+    later(STEREO, PHONE)
+    assert list(hearing._players) == ["pipewire"]
+    listening.studio.choose_speaker("jack")
+    sounds.switch("hdmi", True, ["pipewire", "jack", "hdmi"])
+    later()
+    assert list(hearing._players) == ["jack", "hdmi"] and [one["on"] for one in hearing.outputs()] == [False, True, True]
+    assert any(memoryview(hearing.mixer.take(1, 8)).cast("h")), "and there it is"
+    sounds.switch("pipewire", True, ["pipewire", "jack", "hdmi"])
+    later()
+    assert list(hearing._players) == ["pipewire"], "or it would come twice"
+    for wanted, real in (("off", []), ("unplugged", ["pipewire"])):
+        listening.studio.choose_speaker(wanted)
+        later()
+        assert list(hearing._players) == real
+    later(STEREO, seconds=ears.LINGER + 1)
+    assert not hearing._players and all(program.closed for program in listening.opened if program.what in ("pipewire", "jack", "hdmi")), "others may have them now"
+
+
+def test_a_speaker_that_does_not_play_is_tried_again_later(listening):
+    hearing, tries = listening.ears, lambda: [program.what for program in listening.opened].count("jack")
+    hearing.speakers = [("jack", "Headphone jack")]
+    listening.later(PHONE)
+    hearing.mixer.played[0].over = True
+    listening.later()
+    assert not hearing._players and hearing.outputs()[0]["failed"] and tries() == 1
+    listening.later(seconds=ears.REST + 0.5)
+    assert list(hearing._players) == ["jack"] and tries() == 2
+
+
+def test_a_test_sound_comes_out_where_the_music_does(listening, monkeypatch):
+    played = []
+    monkeypatch.setattr(ears, "play_test", lambda device: not played.append(device))
+    assert not listening.ears.test() and not played, "there is no output"
+    listening.ears.speakers = [("jack", "Headphone jack"), ("hdmi", "HDMI")]
+    assert listening.ears.test() and listening.ears.test("hdmi") and played == ["jack", "hdmi"]
+    listening.studio.choose_speaker("off")
+    assert not listening.ears.test()
+
+
+# -- what somebody has set ---------------------------------------------------------------------------------
+def test_what_is_set_reaches_the_mixer_at_once(listening):
+    hearing, sounds = listening.ears, listening.studio.sounds
+    hearing.speakers = [("jack", "Headphone jack")]
+    listening.later(PHONE)
+    strip, way = hearing.mixer.strips[0], hearing.mixer.ways[0]
+    assert (strip.gain, strip.level, strip.gate, strip.picture, strip.speaker, way.level) == (1, 1, 0, 1, 1, 1)
+    sounds.set(PHONE.id, gain=20, level=-6, pan=-50, low_cut=80, bass=3, even=40, gate=-40, side="mixed", voice=True, mute=True)
+    sounds.set_way("jack", level=-60, late=100, side="left")
+    assert [round(number, 3) for number in (strip.gain, strip.level, strip.pan, strip.low_cut, strip.bass, strip.even, strip.gate)] == [10, 0.501, -0.5, 80, 3, 0.4, 0.01]
+    assert (strip.side, strip.voice, strip.mute, way.level, way.late, way.side) == (1, 1, 1, 0, 4410, 2)
+
+
+def test_everything_is_as_before_after_a_restart(listening):
+    sounds = listening.studio.sounds
+    listening.later(WEBCAM, STEREO)
+    sounds.set("stereo", level=-12, solo=True, bass=4)
+    sounds.set("webcam", picture=True, mute=False)
+    sounds.set_way("jack", late=40)
+    sounds.play_to("jack", "hdmi")
+    sounds.set_master(-3)
+    sounds.show("webcam", True, ())
+    again = Sounds(json.loads(json.dumps(sounds.saved())))
+    assert again.places == ["webcam", "stereo"] and again.names["stereo"] == "Stereo" and not again.auto and again.chosen == ["webcam"] and again.master == -3
+    assert again.channel("stereo") == sounds.channel("stereo") | {"solo": False}, "to hear only one is nothing for the next day"
+    assert again.way("jack")["late"] == 40 and again.out == ["jack", "hdmi"] and not again.dirty
+
+
+def test_what_was_chosen_before_there_was_a_mixer_still_holds():
+    assert Sounds(None).auto and Sounds(None).outputs(["jack", "hdmi"]) == ["jack"]
+    old = Sounds(None, input="webcam", speaker="hdmi")
+    assert old.chosen == ["webcam"] and old.outputs(["jack", "hdmi"]) == ["hdmi"] and Sounds(None, speaker="off").outputs(["jack"]) == []
+
+
+@pytest.mark.parametrize("nonsense", ["x", {"auto": 3, "places": "a", "names": [1], "strips": {"a": 5, "b": {"level": "x", "nothing": 1, "bass": 99}}, "ways": [2], "out": "jack", "master": "loud"}])
+def test_nonsense_in_the_settings_does_no_harm(nonsense):
+    sounds = Sounds(nonsense)
+    assert sounds.places == [] and sounds.channel("b")["bass"] in (0, 15) and sounds.channel("b")["level"] == 0 and sounds.master == 0 and sounds.outputs(["jack"]) == ["jack"]
+
+
+def test_wrong_values_are_refused_and_change_nothing():
+    sounds = Sounds()
+    for changes in ({"level": "loud"}, {"level": None}, {"mute": 1}, {"side": "up"}, {"volume": 3}, {"bass": 2, "x": 1}, {"level": float("nan")}):
+        with pytest.raises(ValueError):
+            sounds.set("a", **changes)
+    assert sounds.channel("a") == Sounds.first("a") and not sounds.dirty
+
+
+def test_a_device_keeps_its_place(listening):
+    sounds, later = listening.studio.sounds, listening.later
+    later(WEBCAM, STEREO)
+    later(STEREO)
+    channels = listening.ears.channels()
+    assert [(one["place"], one["name"], one["there"]) for one in channels] == [(0, "Webcam", False), (1, "Stereo", True)], "its fader does not move to another one"
+    sounds.forget("webcam")
+    assert [(one["place"], one["id"]) for one in listening.ears.channels()] == [(1, "stereo")]
+    later(STEREO, PHONE)
+    assert sounds.places == [PHONE.id, "stereo"]
+    others = [Input(f"line{number}", f"Line {number}", "line") for number in range(PLACES)]
+    later(*others)
+    assert len(sounds.places) == PLACES and set(sounds.places) == {one.id for one in others}, "those that are not there make room"
+    later(*others, STEREO)
+    assert "stereo" not in sounds.places and len(listening.ears._lines) == PLACES, "there is no more room"
+
+
+def test_the_meters_show_what_comes_and_what_goes(listening):
+    listening.ears.speakers = [("jack", "Headphone jack")]
+    listening.later(PHONE, STEREO)
+    meters = listening.ears.meters()
+    assert meters["in"][PHONE.id][0] == pytest.approx(9000 / 32768, abs=0.01) and meters["in"]["stereo"][3] == 0
+    assert meters["out"]["jack"][0] > 0.2 and meters["sum"][0] > 0.2 and meters["picture"] > 0.3
+    json.dumps(meters)
 
 
 # -- inputs with a cable -------------------------------------------------------------------------------
@@ -151,14 +311,17 @@ def test_the_microphone_of_a_webcam_comes_last(monkeypatch):
     monkeypatch.setattr(sources.shutil, "which", lambda _: "/usr/bin/arecord")
     monkeypatch.setattr(sources.subprocess, "run", lambda *_, **__: SimpleNamespace(stdout=LISTING))
     monkeypatch.setattr(sources, "_of_a_camera", lambda card: card in (1, 4))
+    monkeypatch.setattr(sources, "MIXER", Path("nothing"))
     assert sources.sound_inputs() == [
         Input("plughw:CARD=Series,DEV=0", "TASCAM DR Series", "line"), Input("plughw:CARD=C920,DEV=0", "HD Pro Webcam C920", "camera"),
         Input("plughw:CARD=C920_1,DEV=0", "HD Pro Webcam C920 (2)", "camera")]
+    monkeypatch.setattr(sources, "MIXER", Path(__file__))
+    assert sources.sound_inputs()[-1] == INSIDE, "with PipeWire it can also hear what the Raspberry Pi plays"
 
 
 @pytest.fixture()
-def recorder(tmp_path, monkeypatch):
-    """A program in the place of arecord that plays a tone for a third of a second, and tee and aplay to go with it."""
+def programs(tmp_path, monkeypatch):
+    """Programs in the place of arecord, which plays a tone for a third of a second, and aplay."""
     if sys.platform == "win32":
         pytest.skip("arecord exists on Linux")
     program = tmp_path / "arecord"
@@ -176,7 +339,7 @@ def recorder(tmp_path, monkeypatch):
     speaker.write_text(textwrap.dedent(f"""\
         #!{sys.executable}
         import sys, time
-        with open({str(played)!r}, "wb") as file:       # it takes as much as can be heard, like a sound card
+        with open({str(played)!r}, "wb", buffering=0) as file:       # it takes as much as can be heard, like a sound card
             begin, taken = time.monotonic(), 0
             while piece := sys.stdin.buffer.read(1764):
                 file.write(piece)
@@ -189,63 +352,66 @@ def recorder(tmp_path, monkeypatch):
     return played
 
 
-@pytest.mark.parametrize("make", [lambda: sources.Recorder(STEREO), lambda: sources.Phone(PHONE), lambda: sources.Phone(PHONE, "jack")], ids=["cable", "phone", "phone and speaker"])
-def test_sound_is_heard_and_missed_when_it_is_gone(recorder, make):
-    source, loudest, until = make(), 0, time.monotonic() + 10
-    while source.works and time.monotonic() < until:
-        sound = source.listen(1 / 60)
-        assert len(sound) == PIECE
-        loudest = max(loudest, *memoryview(sound).cast("h"))
+def test_a_phone_is_heard_by_the_picture_and_at_the_speaker_with_real_programs(studio, eng, programs):
+    hearing, loudest, until = studio.ears, 0, time.monotonic() + 10
+    hearing.found, hearing.speakers = [PHONE], [("jack", "Headphone jack")]
+    hearing.tend(time.monotonic())
+    line = hearing._lines[PHONE.id]
+    while not hearing.mixer.heard[line.place].over and time.monotonic() < until:
+        loudest = max(loudest, *memoryview(hearing.mixer.picture(1024, time.monotonic())).cast("h"))
         time.sleep(0.01)
-    source.close()
-    assert not source.works and source.heard and loudest > 8000
-    if getattr(source, "speaker", ""):
-        played = recorder.read_bytes()
-        begin = next(at for at in range(0, len(played), 4) if any(played[at:at + 4]))
-        assert len(played) - begin > 29.5 * 441 * 4 and max(memoryview(played).cast("h")) > 8000, "all of it has come out of the speaker"
+    time.sleep(0.4)
+    assert loudest > 8000 and hearing.mixer.heard[line.place].heard == 30 * 441
+    hearing.tend(time.monotonic())
+    assert not hearing._lines and hearing.failed(PHONE.id), "the program has ended"
+    raw = programs.read_bytes()
+    sound = memoryview(raw[:len(raw) // 4 * 4]).cast("h")
+    assert max(sound) > 8000 and sum(abs(one) > 50 for one in sound[::2]) > 28 * 441, "all of it has come out of the speaker"
 
 
-def test_clicks_come_out_of_the_speaker_and_are_heard_once_a_second(recorder):
-    source, heard, begin = sources.Clicks("jack"), [], time.monotonic()
-    while time.monotonic() < begin + 2.6:
-        now = time.monotonic() - begin
-        if max(memoryview(source.listen(1 / 60)).cast("h")) > 8000 and (not heard or now - heard[-1] > 0.5):
-            heard.append(now)
-        time.sleep(0.005)
-    source.close()
-    assert len(heard) == 2 and heard[1] - heard[0] == pytest.approx(1.0, abs=0.08)
-    assert max(memoryview(recorder.read_bytes()).cast("h")) > 15000
+def test_clicks_come_out_of_the_speaker_and_the_picture_gets_them_as_well(listening):
+    hearing = listening.ears
+    hearing.speakers = [("jack", "Headphone jack")]
+    listening.later(STEREO)
+    listening.playing.clear()
+    hearing.click(True)
+    assert list(hearing._players) == ["jack"] and hearing.status()["clicks"]
+    heard, seen = [], []
+    for piece in range(3 * RATE // MIXED):
+        hearing.mixer.step(now=listening.now())
+        heard.append(max(memoryview(hearing.mixer.take(0)).cast("h")) > 8000)
+        seen.append(max(memoryview(hearing.mixer.picture(MIXED, listening.now())).cast("h")) > 8000)
+        assert piece or not heard[0]
+    starts = [[at for at in range(1, len(those)) if those[at] and not any(those[max(0, at - 9):at])] for those in (heard, seen)]
+    assert len(starts[0]) == 3 and all(those[1] - those[0] == pytest.approx(RATE / MIXED, abs=2) for those in starts), "one a second"
+    hearing.click(False)
+    listening.later(seconds=ears.LINGER + 1)
+    assert not hearing._players
 
 
 # -- the picture and the sound at the same time ------------------------------------------------------------
-def test_an_older_piece_is_found_although_the_sound_comes_in_jumps():
-    recent, now, at = sources.Recent(), 50.0, 0
-    for step in range(200):             # each sound has its own number. They come in pieces of 40 ms, a little early or late
-        now = 50.0 + step * 0.04
-        recent.add(b"".join((number % 30000).to_bytes(2, "little") * 2 for number in range(at, at + 1764)), now + (step % 3) * 0.004)
-        at += 1764
-    found = []
-    for part in range(8):               # what a picture gets every 5 ms
-        piece = memoryview(recent.piece(now + part * 0.005, 0.15)).cast("h")
-        assert list(piece[::2]) == [(piece[0] + number) % 30000 for number in range(len(piece) // 2)], "without a seam"
-        found.append(piece[-1])
-    steps = [(after - before) % 30000 for before, after in zip(found, found[1:], strict=False)]
-    assert all(200 < step < 240 for step in steps), "evenly, although nothing new has come"
-    assert (at - 1 - found[0]) % 30000 / sources.RATE == pytest.approx(0.15, abs=0.02)
-    assert memoryview(recent.piece(now)).cast("h")[-1] == (at - 1) % 30000, "the newest one"
-
-
-@pytest.mark.parametrize("ahead, offset, ago, shift", [(0.13, 0, 0.13, 0), (0.13, 80, 0.05, 0.08), (0.13, 300, 0.0, 0.13), (0.13, -100, 0.23, -0.1), (0.0, 0, 0, 0), (0.0, 50, 0, 0), (0.0, -100, 0.1, -0.1), (None, -100, 0, 0)])
-def test_the_picture_moves_when_the_music_can_be_heard(listening, ahead, offset, ago, shift):
-    asked, beats = [], []
-    listening.later(PHONE)
-    source = listening.ears.source
-    source.ahead, source.listen = ahead, lambda _dt, ago: asked.append(ago) or SILENCE
-    listening.ears.beat = SimpleNamespace(hear=lambda _sound, when: beats.append(when), forget=lambda: None)
+@pytest.mark.parametrize("offset, line, phone", [(0, (0.0, 0.0), (0.145, 0.0)), (80, (0.0, 0.0), (0.065, 0.08)), (300, (0.0, 0.0), (0.0, 0.145)), (-100, (0.1, -0.1), (0.245, -0.1))])
+def test_the_picture_moves_when_the_music_can_be_heard(listening, monkeypatch, offset, line, phone):
+    """``line`` and ``phone``: how old the sound is that the picture gets, and when the beat in it is heard."""
+    asked, beats, hearing = [], [], listening.ears
+    hearing.speakers = [("jack", "Headphone jack")]
+    hearing.beat = SimpleNamespace(hear=lambda _sound, when: beats.append(when), forget=lambda: None)
     listening.studio.apply({"sync_offset": offset})
-    listening.later()
-    now = ears.time.monotonic()
-    assert asked == [pytest.approx(ago)] and beats == [pytest.approx(now + shift)], "the beat is not moved twice"
+    for sound, (ago, shift), ours in (STEREO, line, 0), (PHONE, phone, 1):
+        listening.later(sound)
+        for _ in range(30):
+            hearing.mixer.take(0)
+        listening.later(seconds=0.1)
+        real = hearing.mixer.picture
+        monkeypatch.setattr(hearing.mixer, "picture", lambda frames, now, *agos, real=real: asked.append(agos) or real(frames, now, *agos))
+        beats.clear()
+        hearing.listen(eng_of(listening), 1 / 60, 60)
+        monkeypatch.setattr(hearing.mixer, "picture", real)
+        assert asked[-1][ours] == pytest.approx(ago, abs=0.006) and beats == [pytest.approx(listening.now() + shift, abs=0.006)], "the beat is not moved twice"
+
+
+def eng_of(_listening):
+    return engine()
 
 
 SINKS = [("alsa_output.usb-Player.analog-stereo", "Player"), ("pi_home_both", ""), ("alsa_output.platform-3f00b840.mailbox.stereo-fallback", "bcm2835 Headphones"), ("alsa_output.platform-3f902000.hdmi.hdmi-stereo", "vc4-hdmi")]
@@ -474,32 +640,29 @@ def test_a_computer_finds_the_studio_and_sends_when_it_is_chosen(network):
     assert sound == Input(f"computer:{LAPTOP_ID.hex()}", "Laptop", "computer")
     network.known[sound.id] = "Laptop"
     assert laptop.hello() == link.OTHER
-    network.chosen = sound.id
-    assert laptop.hello() == link.LISTEN
-    source = sources.Computer(sound, network)
-    assert source.listen(0) == SILENCE
-    for number in range(1, 6):
-        laptop.sound(number)
-    assert soon(lambda: source.listen(0) == (1000).to_bytes(2, "little") * (PIECE // 2))
-    time.sleep(sources.PAUSE + 0.05)
-    assert source.listen(0) == SILENCE, "the music has been stopped"
+    heard = []
+    network.heard = lambda *what: heard.append(what)
+    laptop.sound(1)
+    laptop.hello()
+    network.chosen = {sound.id}
+    assert laptop.hello() == link.LISTEN and not heard, "nobody wanted that one"
+    laptop.sound(2)
+    assert soon(lambda: heard) == [(sound.id, (1000).to_bytes(2, "little") * 600)]
 
 
 def test_sound_that_comes_late_is_left_out(network):
     laptop = Laptop(network)
     laptop.hello()
-    computer = network._computers[f"computer:{LAPTOP_ID.hex()}"]
+    computer, heard = network._computers[f"computer:{LAPTOP_ID.hex()}"], []
+    network.chosen, network.heard = {computer.id}, lambda _number, sound: heard.append(memoryview(sound).cast("h")[0])
     laptop.sound(100, 1)
     laptop.sound(102, 2)
     laptop.sound(101, 3)
     laptop.sound(102, 4)
     laptop.sound(103, 5)
-    assert soon(lambda: computer.number == 103) and set(memoryview(bytes(computer.sound)).cast("h")) == {1, 2, 5}
+    assert soon(lambda: computer.number == 103) and soon(lambda: len(heard) == 3) and heard == [1, 2, 5]
     laptop.sound(5_000_000, 6)     # the app has been started again
-    assert soon(lambda: computer.number == 5_000_000)
-    for number in range(200):
-        laptop.sound(5_000_001 + number)
-    assert soon(lambda: computer.number == 5_000_200) and len(computer.sound) == link.KEEP
+    assert soon(lambda: heard[-1] == 6)
 
 
 @pytest.mark.parametrize("message", [b"", b"MSL1", b"MSL1\x02", b"MSL1\x02" + b"x" * 20, b"MSL1\x04" + b"x" * 40, b"MSL1\x09" + b"x" * 40, b"GET / HTTP/1.1\r\n\r\n", bytes(3000)])
@@ -552,7 +715,8 @@ def test_the_studio_tells_that_a_computer_is_there(studio, monkeypatch):
     monkeypatch.setattr(ears, "speakers", lambda: [])
     asked = []
     monkeypatch.setattr(ears, "Bluetooth", lambda: SimpleNamespace(look=lambda: None, again=lambda: asked.append(1), inputs=[PHONE], paired=[], ready=False, visible=0, close=lambda: None))
-    monkeypatch.setattr(ears, "Link", lambda **_: SimpleNamespace(start=lambda: None, inputs=lambda: [LAPTOP], chosen="", close=lambda: None))
+    monkeypatch.setattr(ears, "Link", lambda **_: SimpleNamespace(start=lambda: None, inputs=lambda: [LAPTOP], chosen="", heard=None, close=lambda: None))
+    monkeypatch.setattr(ears, "record", lambda what: Fake(what))
     hearing = ears.Ears(studio)
     assert soon(lambda: studio.notes == 1) and "Laptop" in studio.toast[0] and hearing.found == [LAPTOP, PHONE, STEREO]
     hearing.look()
