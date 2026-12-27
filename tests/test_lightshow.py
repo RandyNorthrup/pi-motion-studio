@@ -173,6 +173,26 @@ def test_soft_and_loud_music_end_up_equally_strong(eng):
     assert strength(0.0005)[0] < ears.LOUD / 10  # a quiet room is not made loud
 
 
+def test_sensitivity_is_how_far_the_music_moves_a_picture(eng):
+    """The picture grows with the bass. It must do so less at 25 %, more at 400 %, and at 100 % exactly as without any sensitivity."""
+    running = presets.translate(preset(per_frame_="zoom=1+0.1*(bass-1); rot=0.1*(treb_att-1);", warp=0.0), eng.names, eng.operations).data
+
+    def dance(*extra):
+        eng.start(5)
+        picture, grids, quads = eng.open(running), [], np.empty((2000, 80), np.uint8)
+        for i in range(240):
+            eng.hear(tone(60, 0.5 if i % 30 < 6 else 0.05, i / 60), 100, 60, *extra)
+            eng.frame(picture, i / 60, 60, 0, quads.ctypes.data, len(quads))
+            grids.append(eng.grid.copy())
+        return np.array(grids[60:])
+
+    usual, little, much = dance(), dance(0.25), dance(4.0)
+    assert np.array_equal(dance(1.0), usual)
+    moved = [np.abs(np.diff(grids[..., 2:], axis=0)).mean() for grids in (little, usual, much)]
+    assert moved[0] * 2 < moved[1] < moved[2] / 1.5, moved
+    assert min(eng.levels()) >= 0 and np.isfinite(much).all()
+
+
 def test_sound_of_the_wrong_length_is_refused(eng):
     with pytest.raises(ValueError):
         eng.hear(b"123", 1, 60)

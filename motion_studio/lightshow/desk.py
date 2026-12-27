@@ -129,7 +129,7 @@ class Desk:
                    lambda: "It can only be edited while Live is off." if studio.live else "Shapes, letters and surfaces in your room, what each of them shows, and how they move."),
             Button("Effects", lambda: "Locked" if studio.live else f"{count} on" if (count := self._effects_on()) else "None", lambda: self.do("effects"), None,
                    lambda: "They can only be changed here while Live is off. The page on a phone always can." if studio.live else "Blur, trails, mirrors and more, for everything or for one layer, and the crossfader."),
-            Button("This visual", lambda: "Bring back" if self._regrets else "Hide", lambda: self.do("hide"), None,
+            Button("This visual", lambda: "Undo" if self._regrets else "Hide", lambda: self.do("hide"), None,
                    "It never comes again. The same button brings it back at once, and later the page on a phone: Library, Hidden."),
             Button("Live", lambda: "On" if studio.live else "Off", self._go_live, None, self._about_live),
             Button("Settings", lambda: "Sure?" if self._asks("reset") else "Reset", self._reset, None,

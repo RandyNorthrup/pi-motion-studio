@@ -260,7 +260,7 @@ def test_the_button_that_has_hidden_a_visual_brings_it_back(stage, player):
     player.press("A")
     assert f"#{first} is hidden" in studio.toast[0] and "same button brings it back" in studio.toast[0]
     assert stage.run(5, until=lambda: lights.picture.id != first and lights.library.opinion(first)[1])
-    assert desk.buttons[desk.focus].value() == "Bring back"
+    assert desk.buttons[desk.focus].value() == "Undo"
     player.press("A")
     assert stage.run(5, until=lambda: lights.picture.id == first and not lights.library.opinion(first)[1])
     assert f"#{first} is back" in studio.toast[0] and desk.buttons[desk.focus].value() == "Hide" and studio.show_order == "loop"

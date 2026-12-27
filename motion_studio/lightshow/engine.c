@@ -1064,9 +1064,12 @@ API double loudness(const int16_t *sound) {
     return sqrt((power[0] > power[1] ? power[0] : power[1]) / WINDOW) / 32768;
 }
 
+/* A level that swings ``extra`` times as far around 1. */
+static double swing(double level, double extra) { return extra == 1 ? level : fmax(0, 1 + (level - 1) * extra); }
+
 /* Listen to the newest 1024 moments, 44100 of which are a second. ``gain`` brings the sound of this room to a range of
  * about -128 to 128. The more of it a room needs, the more of what is heard is only noise. ``extra`` makes the show
- * react more strongly than that. */
+ * react more strongly than that: the wave is larger, and the levels swing further around 1. */
 API void hear(const int16_t *sound, double gain, double extra, double fps) {
     float left[WINDOW], right[WINDOW];
     double middle[2];
@@ -1112,8 +1115,8 @@ API void hear(const int16_t *sound, double gain, double extra, double fps) {
         S.smooth[band] = S.smooth[band] * rate + sum * (1 - rate);
         S.usual[band] = S.usual[band] * slow + sum * (1 - slow);
         /* All levels are about 1 on average, however loud the music. Without sound they rest at 1. */
-        S.level[band] = (sum + quiet[band]) / (S.usual[band] + quiet[band]);
-        S.level_smooth[band] = (S.smooth[band] + quiet[band]) / (S.usual[band] + quiet[band]);
+        S.level[band] = swing((sum + quiet[band]) / (S.usual[band] + quiet[band]), extra);
+        S.level_smooth[band] = swing((S.smooth[band] + quiet[band]) / (S.usual[band] + quiet[band]), extra);
     }
     S.heard++;
 }
