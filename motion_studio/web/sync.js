@@ -30,10 +30,11 @@ function showSync(state) {
   follow(state);
 
   const there = new Map(state.sources.map((source) => [source.name, source]));
-  const about = ({ tempo, detail, fits, playing }) => [`${tempo.toFixed(1)} BPM`, detail, !playing && "stopped", !fits && "not this music"].filter(Boolean).join(", ");
+  const instead = status.sync_source !== "auto" && state.source && state.source !== status.sync_source;       // the chosen one gives nothing, so the best of the others does
+  const about = ({ name, tempo, detail, fits, playing }) => [instead && name === state.source && "in use meanwhile", `${tempo.toFixed(1)} BPM`, detail, !playing && "stopped", !fits && "not this music"].filter(Boolean).join(", ");
   const kinds = [{ name: "auto", title: "Automatic" }, ...state.kinds];
   listOf("sync-sources", kinds.map(({ name, title }) => ({
-    id: name, name: title, hint: name === "auto" ? (state.title || "") : there.has(name) ? about(there.get(name)) : "",
+    id: name, name: title, hint: name === "auto" ? (state.title || "") : there.has(name) ? about(there.get(name)) : instead && name === status.sync_source ? "gives no beat now" : "",
   })), status.sync_source, (id) => change({ sync_source: id }));
   $("sync-hearing").hidden = state.source !== "audio";
   if (state.osc) showOsc(state.osc);
