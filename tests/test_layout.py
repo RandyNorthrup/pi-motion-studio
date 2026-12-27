@@ -17,6 +17,7 @@ from motion_studio.lightshow.mapdesk import FOUND, LAYERS, MAPPING, MOVEMENT, ZO
 from motion_studio.lightshow.mapping import Content, sent, with_form
 from motion_studio.lightshow.shows import CATALOG
 from motion_studio.lightshow.sources import Input, Speaker
+from motion_studio.lightshow.sync.clock import KINDS as BEATS
 from motion_studio.lightshow.sync.hub import Sync
 
 LONG = "Geiss + Flexi + Martin - Bipolar Disorder Remix (Astral Projection Dub) nz+ textured shifter 3"
@@ -86,6 +87,23 @@ def test_the_bar_and_its_explanations(screen):
             screen.desk.focus = number
             screen.check(button.caption)
     screen.studio.apply({"live": False})
+
+
+def test_the_bar_at_its_ends_and_whoever_gives_the_beat(screen):
+    desk, studio = screen.desk, screen.studio
+    desk.open, captions = "bar", [button.caption for button in desk.buttons]
+    for caption, settings in ("Sensitivity", {"show_sensitivity": 400}), ("Sensitivity", {"show_sensitivity": 25}), ("Stays for", {"show_seconds": 600, "show_order": "one"}), ("Stays for", {"show_seconds": 5, "show_order": "one"}):
+        studio.apply(settings)
+        desk.focus = captions.index(caption)
+        screen.check(settings)
+    desk.focus = captions.index("Tempo")
+    for gives in "", "stagelinq":
+        for chosen in "auto", *BEATS:
+            studio.apply({"sync_source": chosen})
+            if gives:
+                studio.clock.report(gives, 1.0, 128.0)
+            studio.sync.tick(monotonic())
+            screen.check(f"{chosen} is chosen, and {gives or 'nobody'} gives the beat")
 
 
 def test_the_help_for_every_screen(screen, monkeypatch):

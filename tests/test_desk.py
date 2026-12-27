@@ -754,7 +754,7 @@ def test_the_bar_and_the_keys_tap_and_move_the_beat(stage, player):
             studio.clock.tick(100 + beat / 2)
             studio.clock.tap(100 + beat / 2)
         studio.clock.tick(101.6)
-        assert (button.caption, button.value()) == ("Tempo", "120") and "your taps" in button.about()
+        assert (button.caption, button.value()) == ("Tempo", "120") and button.about().endswith("the best one, your taps.")
         desk._show("bar")
         for focus in (0, 8):
             desk.focus = focus
@@ -766,12 +766,35 @@ def test_the_bar_and_the_keys_tap_and_move_the_beat(stage, player):
         # Up and down go through the sources that are there, and to "whatever is best".
         studio.clock.report("link", 1.0, 128.0, now=101.6)
         seen = []
-        for _ in range(4):
+        for _ in range(5):
             button.change(1)
             seen.append(studio.sync_source)
-        assert set(seen) == {"auto", "link", "tap"} and seen[0] == seen[3] and "beat" in studio.toast[0].lower()
+        assert seen == ["link", "audio", "tap", "auto", "link"] and "beat" in studio.toast[0].lower()
         desk.do("tap")
         assert studio.clock._taps
+    finally:
+        desk._worker.shutdown()
+        studio.sync.close()
+        studio.sync = studio.clock = None
+
+
+@pytest.mark.parametrize(("chosen", "gives", "says"), [
+    ("auto", "", "the best one (no beat yet)"), ("auto", "audio", "the best one, the sound"), ("audio", "", "the sound (no beat yet)"), ("audio", "audio", "the sound"), ("tap", "", "your taps (no beat yet)"),
+    ("link", "", "Ableton Link (no beat yet)"), ("link", "audio", "Ableton Link (no beat now, so the sound does)"), ("link", "link", "Ableton Link")])
+def test_the_bar_says_who_shall_give_the_beat_before_who_does(stage, chosen, gives, says):
+    """In a quiet room nobody gives any, and then up and down seemed to change nothing."""
+    studio = stage.studio
+    studio.sync = Sync(studio, network=False)
+    studio.clock = studio.sync.clock
+    desk = Desk(studio, stage.gfx, stage.show.lights)
+    try:
+        studio.apply({"sync_source": chosen})
+        now = time.monotonic()
+        if gives:
+            studio.clock.report(gives, 1.0, 128.0, now=now)
+        studio.sync.tick(now + 0.1)
+        button = next(button for button in desk.buttons if button.caption == "Tempo")
+        assert button.about() == f"Press in time to set the beat. Up and down: who gives it, now {says}."
     finally:
         desk._worker.shutdown()
         studio.sync.close()
@@ -1030,7 +1053,7 @@ def test_what_silences_everything_is_named_and_ends_in_one_press(sound, monkeypa
     player.press("B")
     player.desk.do("bar")
     button = player.desk.buttons[player.desk.focus]
-    assert button.caption == "Sound" and button.value() == "Solo on" and button.about().startswith(f"Solo is on: {WEBCAM.name}. ")
+    assert button.caption == "Sound" and button.value() == "Solo on" and button.about().startswith(f"Solo is on: {WEBCAM.name}, so nothing can be heard. ")
     player.press("A")
     player.press("LEFTSTICK")
     assert not own.channel("webcam")["solo"] and not sound.desk.trouble and f"Now: {LINE.name}" in words()

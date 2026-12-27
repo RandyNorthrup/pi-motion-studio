@@ -28,7 +28,7 @@ from .mapdesk import KEYS as MAP, PATIENCE as MAP_PATIENCE, MapDesk
 from .shapepicker import ShapePicker
 from .showdesk import ReadyDesk
 from .shows import CATALOG
-from .sounddesk import KEYS as SOUND, SoundDesk
+from .sounddesk import KEYS as SOUND, NOTHING, SoundDesk
 from .sync.clock import KINDS
 from .sync.hub import STEP
 
@@ -87,6 +87,16 @@ def _seconds(value):
     return f"{value} s" if value < 60 else f"{value / 60:g} min"
 
 
+def _end(values, now):
+    """What an explanation has to add when a value is at one of its ends, where one of the two ways changes nothing."""
+    return " This is the most." if now >= values[-1] else " This is the least." if now <= values[0] else ""
+
+
+def _giver(source):
+    """Who gives the beat, within a sentence."""
+    return {"auto": "the best one", "audio": "the sound", "tap": "your taps"}.get(source) or KINDS[source].title
+
+
 def _less(name):
     """A name, and then the same with one word less each time, for a narrow button."""
     words = name.split()
@@ -118,7 +128,7 @@ class Desk:
         away = self.away
         self.buttons = [
             Button("Visual", self._number, lambda: self.do("number"), lambda by: self.do("next" if by > 0 else "back"),
-                   lambda: "Each visual has a number. Press to go to one. Up and down: another one, and the one before." if not self.away() else f"{self._whose()} has visuals of its own. Up and down: {'the next part, and the one before' if len(studio.shows.parts()) > 1 else 'another one'}. Press to play one of all visuals instead.",
+                   lambda: f"Each visual has a number. Press to go to one. {'Up and down: another one, and the one before' if len(lights.past) > 1 else 'Up: another one. There was none before this one'}." if not self.away() else f"{self._whose()} has visuals of its own. Up and down: {'the next part, and the one before' if len(studio.shows.parts()) > 1 else 'another one'}. Press to play one of all visuals instead.",
                    idle=lambda: "" if self._goes_on() else self.away()),
             Button("Blackout", lambda: "On" if studio.blackout else "Off", lambda: self.do("blackout"), None, "Makes the projection dark at once. The show goes on behind it.", "blackout"),
             Button("Favorite", lambda: "Yes" if self._liked() else "No", lambda: self.do("like"), None, "Remembers this visual. The show can play only favorites, see Play from.", idle=away),
@@ -126,11 +136,11 @@ class Desk:
                    lambda by: self._set("show_order", tuple(ORDERS), by, around=True), lambda: ORDERS_ABOUT[studio.show_order], "show_order", away),
             Button("Stays for", lambda: _seconds(studio.show_seconds), lambda: self._set("show_seconds", TIMES, 1, around=True),
                    lambda by: self._set("show_seconds", TIMES, by),
-                   lambda: "How long each visual stays." if studio.show_order != "one" else "How long each visual stays. It only counts for Loop and Shuffle, and the sequence is Hold now.", "show_seconds", away),
+                   lambda: f"How long each visual stays.{_end(TIMES, studio.show_seconds)}{' It only counts for Loop and Shuffle, and the sequence is Hold now.' if studio.show_order == 'one' else ''}", "show_seconds", away),
             Button("Play from", lambda: POOLS[studio.show_pool], lambda: self._set("show_pool", tuple(POOLS), 1, around=True),
                    lambda by: self._set("show_pool", tuple(POOLS), by, around=True), "Which visuals Next, Loop and Shuffle use: all of them, the best ones, or your favorites.", "show_pool", away),
             Button("Sensitivity", lambda: f"{studio.show_sensitivity} %", lambda: self._set("show_sensitivity", REACTIONS, 1, around=True),
-                   lambda by: self._set("show_sensitivity", REACTIONS, by), "How strongly the visuals react to the music. More for quiet music, less for loud music.", "show_sensitivity"),
+                   lambda by: self._set("show_sensitivity", REACTIONS, by), lambda: f"How strongly the visuals react to the music. More for quiet music, less for loud music.{_end(REACTIONS, studio.show_sensitivity)}", "show_sensitivity"),
             Button("Sound", self._input, lambda: self.do("sound"), self._listen,
                    self._about_sound, lambda: studio.choose_input("") or "The best input"),
             Button("Library", lambda: "Browse", lambda: self.do("list"), None, "All visuals as pictures. Search by name or number, and choose one."),
@@ -149,7 +159,7 @@ class Desk:
         ]
         if studio.sync is not None:
             self.buttons.insert(8, Button("Tempo", lambda: f"{studio.clock.tempo:.0f}" if studio.clock.tempo else "Tap", lambda: self.do("tap"), self._follow,
-                                          lambda: f"The beat of the music. Press in time to set it. Up and down: where it comes from, now {self._beat_from()}.", "sync_source"))
+                                          self._about_beat, "sync_source"))
         if studio.home:
             self.buttons.append(Button("Pi Home", lambda: "Sure?" if self._asks("home") else "Leave", self._go_home, None, "Ends the show and goes back to the home screen. Press it twice."))
         self.map, self.keys, self.sound, self.shapes, self.sheet = MapDesk(self), keypad.Keypad(gfx), SoundDesk(self), ShapePicker(self), HelpSheet(self)
@@ -203,29 +213,41 @@ class Desk:
         return self._called[1]
 
     def _about_sound(self):
-        source, trouble, quiet = self.lights.ears.source, self.lights.ears.trouble(), self.lights.ears.quiet
+        """What somebody has chosen comes first, and only then what can be heard. In a quiet room, up and down would change nothing otherwise."""
+        ears = self.lights.ears
+        trouble, quiet, missing, name = ears.trouble(), ears.quiet, ears.missing(), ears.source.input.name if ears.source else "nothing"
+        others = "Up and down: another one." if len(ears.found) > 1 else "It is the only one."
+        if not ears.found:
+            return f"{NOTHING} Press for phones and outputs."
         if trouble:
-            return f"{trouble.text}. Nothing can be heard because of that. Press for the mixer, where one more press ends it."
+            return f"{trouble.text}, so nothing can be heard. Press for the mixer, which ends that. Up and down: the input, now {missing or name}."
+        if missing:
+            return f"Now {missing} gives no sound, {f'and {quiet}' if quiet else f'so {name} moves the picture'}. Press for the mixer. {others}"
         if quiet:
-            return f"{quiet}. {self.lights.ears.advice} Press for the mixer. Up and down: another input."
-        return f"What the show listens to{f', now {source.input.name}' if source else ''}. Press for all inputs, phones and outputs. Up and down: another input."
+            return f"{quiet}. {ears.advice} Press for the mixer. {others}"
+        return f"What the show listens to: {'the best input, now ' if self.studio.sounds.auto else ''}{name}. Press for all inputs, phones and outputs. {others}"
 
     def _listen(self, by):
         """Go to another audio input."""
         ears = self.lights.ears
         inputs = {sound.id: sound for sound in ears.found}
         if inputs:
-            sound = inputs[beside(inputs, ears.source.input.id, by, around=True) if ears.source and ears.source.input.id in inputs else next(iter(inputs))]
+            now = self.studio.input or ears.source and ears.source.input.id     # what is chosen may not give any sound, and another one takes its place then
+            sound = inputs[beside(inputs, now, by, around=True) if now in inputs else next(iter(inputs))]
             self.studio.choose_input(sound.id, sound.name)
             self.studio.set_toast(f"Audio input: {sound.name}")
 
-    def _beat_from(self):
-        source = self.studio.clock.source
-        return {"audio": "the sound", "tap": "your taps"}.get(source, KINDS[source].title) if source else "nothing"
+    def _about_beat(self):
+        """Who shall give the beat, and only then who does. In a quiet room nobody does, whoever is chosen."""
+        chosen, clock = self.studio.sync_source, self.studio.clock
+        silent = f"no beat {'now' if clock.tempo else 'yet'}"
+        gives = f" ({silent})" if not clock.source else f", {_giver(clock.source)}" if chosen == "auto" else f" ({silent}, so {_giver(clock.source)} does)" if clock.source != chosen else ""
+        return f"Press in time to set the beat. Up and down: who gives it, now {_giver(chosen)}{gives}."
 
     def _follow(self, by):
-        """Take the beat from another source."""
-        self._set("sync_source", ("auto", *(source["name"] for source in sorted(self.studio.clock.sources, key=lambda source: source["title"]))), by, around=True)
+        """Take the beat from another source. The sound and taps can always give one, and what is chosen has its place even while it is not there."""
+        there = {"audio", "tap", self.studio.sync_source, *(source["name"] for source in self.studio.clock.sources)} - {"auto"}
+        self._set("sync_source", ("auto", *sorted(there, key=lambda name: KINDS[name].title)), by, around=True)
         chosen = self.studio.sync_source
         self.studio.set_toast("The best source gives the beat" if chosen == "auto" else f"Beat from: {KINDS[chosen].title}")
 

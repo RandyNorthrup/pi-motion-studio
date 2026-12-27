@@ -539,7 +539,7 @@ class Ears:
         """The names of what somebody has chosen for the picture while none of it is there, and nothing otherwise."""
         with self._lock:
             chosen = self.sounds.chosen
-            return "" if set(chosen) & self._lines.keys() else self._names(chosen)
+            return "" if not chosen or set(chosen) & self._lines.keys() else self._names(chosen) or "your input"        # settings from before the mixer have no names
 
     def meters(self):
         """What moves all the time: [left, right, how much the compressor holds it back, how often it was too loud] for each input and output, and the sum."""

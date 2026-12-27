@@ -104,8 +104,8 @@ class GfxEngine:
         return text, min(1.0, fit / self.width(text, size))
 
     def told(self, about, value, size, fit):
-        """An explanation, or the whole value in its place if that has no room on its button."""
-        return about if self.fitted(value, size, fit)[0] == value else value
+        """An explanation, or the whole value in its place if that has no room on its button and the explanation does not say it."""
+        return about if value in about or self.fitted(value, size, fit)[0] == value else value
 
     def text(self, text, x, y, size=40, color=WHITE, *, align=0.5, alpha=1.0, fit=None):
         """Draw text around (x, y). ``align`` 0 puts its left edge there, 1 its right edge. ``fit`` is the most it may be wide."""
