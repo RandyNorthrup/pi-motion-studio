@@ -138,7 +138,7 @@ class SoundDesk(Rows):
                               tuple((name, one[name], lambda one=one, name=name: self._flip(one, name)) for name in names))
         for sound in list(ears.found):
             if sound.kind == "computer" and sound.id not in studio.computers:
-                yield Row(sound.id, sound.name, "New", ABOUT["stranger"], lambda sound=sound: (studio.know(sound.id, sound.name), ears.look()))
+                yield Row(f"new {sound.id}", sound.name, "New", ABOUT["stranger"], lambda sound=sound: (studio.know(sound.id, sound.name), ears.look()))
         if outputs:
             yield Row("", "Where it comes out")
         for one in outputs:
@@ -324,7 +324,9 @@ class SoundDesk(Rows):
             picture, speaker, mute, solo, back, pages = ("Square", "R2", "Triangle", "L2", "Circle", "L1, R1") if inputs.playstation else ("X", "RT", "Y", "LT", "B", "LB, RB")
         else:
             picture, speaker, mute, solo, back, pages = "P", "L", "M", "S", "Esc", "Page up, down"
-        first = f"{picture}: picture     {speaker}: speakers     {mute}: mute     {solo}: solo     " if self.open not in ("phones", "together") else ""
+        names = {name for name, *_ in self.row.switches} or {row.key for row in self.rows if deep}      # in its row, or on its page
+        keys = (("picture", picture, "picture"), ("on", picture, "on, off"), ("speaker", speaker, "speakers"), ("mute", mute, "mute"), ("solo", solo, "solo"))
+        first = "".join(f"{key}: {does}     " for name, key, does in keys if name in names)
         return f"{first}{pages}: {'the next one' if deep and first else 'sensitivity'}     {back}: {'back' if deep else 'close'}"
 
     def draw(self, alpha):
