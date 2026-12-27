@@ -140,6 +140,7 @@ copied = copy_engine()
 
 from motion_studio import auth, config
 from motion_studio.engine import gl as G
+from motion_studio.engine.render import SCREEN_H as H, SCREEN_W as W
 
 
 # -- a graphics chip that does nothing ----------------------------------------------------------------------------------------
@@ -437,6 +438,34 @@ def display(scene):
         x = 0.3 + places[0]
         scene.act("edit", gesture="drag", edits=[{"part": "zones", "id": six[0], "value": {"points": [[x, 0.3], [x + 0.13, 0.3], [x + 0.13, 0.6], [x, 0.6]]}}])
     frames(scene, "  the same while a shape is dragged", drag)
+
+    def fingers(what, *places):
+        """Fingers on a touch screen that go to and fro around their places, and around each other. The first frames, in which they land, do not count."""
+        middle, turn = np.mean(places, 0), [0.0]
+
+        def touch(kind):
+            desk.idle, turn[0] = 0.0, turn[0] + 0.04
+            much, angle = np.sin(turn[0]), 0.4 * np.sin(turn[0] * 0.7)
+            for number, place in enumerate(places):
+                x, y = (place - middle) * (W, H) * (1 + 0.2 * much)
+                x, y = (x * np.cos(angle) - y * np.sin(angle)) / W + middle[0] + 0.03 * much, (x * np.sin(angle) + y * np.cos(angle)) / H + middle[1] + 0.03 * much
+                desk.inputs.handle(SimpleNamespace(type=kind, finger_id=number, x=x, y=y, dx=0.001, dy=0.001))
+        touch(pygame.FINGERDOWN)
+        for _ in range(20):
+            scene.frame()
+            touch(pygame.FINGERMOTION)
+        took = frames(scene, what, lambda: touch(pygame.FINGERMOTION))
+        touch(pygame.FINGERUP)
+        scene.run(0.2)
+        return took
+    desk.map.page = 0
+    scene.run(0.3)
+    x, y = np.mean(studio.plans.mapping.zone(six[0]).points, 0)
+    fingers("  a shape with one finger", (x, y))
+    x, y = np.mean(studio.plans.mapping.zone(six[0]).points, 0)
+    fingers("  a shape with two, moved, turned and sized", (x - 0.03, y - 0.03), (x + 0.03, y + 0.03))
+    fingers("  two shapes, a finger for each", *(np.mean(studio.plans.mapping.zone(zone).points, 0) for zone in (six[0], six[4])))
+    desk.map.page = MOVEMENT
     desk.map.add()
     scene.run(1)
     frames(scene, "  the wall of shapes", lambda: setattr(desk, "idle", 0.0))
@@ -494,7 +523,7 @@ def osc(scene):
     scene.zones(6, travel=True)
     scene.sync.hold(128.0)
 
-    def go(what, devices, fader, seconds=3):
+    def go(what, devices, fader, seconds=3, fingers=0):
         server.clients.clear()
         names = [f"10.0.0.{number + 1}" for number in range(devices)]
         for name in names:
@@ -515,6 +544,10 @@ def osc(scene):
             if fader:
                 for part in 0, 1:
                     server.read(message("/layer/1/opacity", 0.5 + ((number * 2 + part) % 50) / 100), names[0], 50000, Clock.now)
+            for part in range(3 if fingers else 0):     # sixty times a second
+                turn = (number * 3 + part) / 25
+                places = [(finger, 0.085 + 0.03 * np.sin(turn) + side * 0.03 * np.cos(turn / 3), 0.19 + side * 0.05) for finger, side in zip(range(1, fingers + 1), (-1, 1), strict=False)]
+                server.read(message("/map/fingers", number * 3 + part + 1, 1, 0.03, *(float(value) if place else value for finger in places for place, value in enumerate(finger))), names[0], 50000, Clock.now - 0.05 + (part + 1) / 60)
             server.tick(Clock.now)
             took.append((time.perf_counter() - start) * 1000)
         row(what, ms(statistics.median(took)), ms(max(took)), f"{sum(took) / seconds / 10:6.1f} %", f"{(wire.packets - before[0]) / seconds:6.0f}", f"{(wire.bytes - before[1]) / seconds / 1000:6.1f}")
@@ -522,6 +555,8 @@ def osc(scene):
     go("on, but nobody is there", 0, False, 2)
     first = go("1 device, idle", 1, False)
     go("1 device, a fader moves (40/s)", 1, True)
+    go("1 device, one finger on a shape (60/s)", 1, False, fingers=1)
+    go("1 device, two fingers on a shape (60/s)", 1, False, fingers=2)
     go("8 devices, idle", 8, False)
     go("8 devices, a fader of one moves", 8, True)
     row("what a device gets when it says hello, kB", f"{first / 1000:8.1f}")
@@ -592,6 +627,7 @@ def page(scene):
     ask("status, OSC is on", "/api/status", 3)
     edit = {"action": "edit", "gesture": "drag", "brief": True, "edits": [{"part": "zones", "id": zones[0], "value": {"points": [[0.31, 0.3], [0.44, 0.3], [0.44, 0.6], [0.31, 0.6]]}}]}
     ask("a shape is dragged, 6 shapes", "/api/mapping", 16, edit)
+    ask("two shapes at once, a finger on each", "/api/mapping", 16, {**edit, "edits": [{**edit["edits"][0], "id": zone} for zone in (zones[0], zones[4])]})
     ask("a fader of a setting", "/api/config", 16, {"brightness": 88})
     big = scene.zones(12, visuals=6, travel=True)
     for number in range(4):
