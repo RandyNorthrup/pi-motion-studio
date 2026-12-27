@@ -4,8 +4,10 @@ Needs ``pip install playwright`` and Microsoft Edge or Google Chrome. Without th
 """
 
 from contextlib import suppress
+from io import BytesIO
 import re
 
+from PIL import Image
 import pytest
 
 from motion_studio.auth import AuthManager
@@ -284,6 +286,57 @@ def test_the_projection_gets_the_code_that_the_page_shows(guest):
     assert page.studio.card_page == 0
     page.page.locator("[data-setting=live]").tap()
     page.until("told.live && !$('on-the-wall').checked")
+
+
+def test_whoever_changes_the_password_stays_signed_in(guest):
+    """A question that was on its way meanwhile comes back with a refusal, because it carries the key of before."""
+    page, waiting = guest(tab="system"), []
+    page.page.route("**/api/status", lambda route: waiting.append(route))
+    for _ in range(100):
+        if waiting:
+            break
+        page.page.wait_for_timeout(20)
+    page.page.fill("#new-password", "another-word")
+    page.tap("Change password")
+    page.until("$('toast').textContent === 'Password changed'")
+    late = len(waiting)
+    for route in waiting:
+        route.fulfill(status=401, json={"error": "Please sign in"})
+    waiting.clear()
+    page.page.wait_for_timeout(300)
+    page.page.unroute("**/api/status")
+    assert late and page.page.locator("#studio").is_visible() and page.page.locator("#gate").is_hidden()
+    page.tap("Show")
+    page.tap("Blackout")
+    page.until("told.blackout")
+
+
+@pytest.mark.parametrize("size", [PHONE, WIDE_PHONE, TABLET], ids=lambda size: f"{size[0]}x{size[1]}")
+def test_a_note_does_not_cover_what_it_is_about(guest, size):
+    page = guest(size, tab="effects")
+    page.until("document.querySelector('#fx-head .main')")
+    page.tap("Add effect")
+    page.rest()
+    page.page.locator(".kinds button", has_text="Levels").first.tap()
+    page.until("$('toast').classList.contains('show') && document.querySelector('.effect')")
+    page.page.wait_for_timeout(250)
+    note, effect = (page.page.locator(what).bounding_box() for what in ("#toast", ".effect"))
+    assert note["y"] >= 0 and note["y"] + note["height"] <= effect["y"]
+
+
+def test_a_note_can_be_read_in_front_of_a_dialog(guest):
+    page = guest(tab="ready")
+    page.page.locator(".ready-card", has_text="Wedding").tap()
+    page.until("$('map-dialog').open")
+    page.page.locator("#map-dialog input").first.fill("\U0001f382")
+    page.rest()
+    page.tap("Start", "#map-dialog")
+    page.until("$('toast').classList.contains('show')")
+    page.page.wait_for_timeout(250)
+    assert "leave it out" in page.said and page.asked == "Wedding"
+    note = page.page.locator("#toast").bounding_box()
+    seen = Image.open(BytesIO(page.page.screenshot(clip={"x": note["x"] + note["width"] / 2, "y": note["y"] + 4, "width": 1, "height": 1}))).convert("RGB").getpixel((0, 0))
+    assert min(seen) > 220, "nothing dims it"
 
 
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):

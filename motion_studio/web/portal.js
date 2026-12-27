@@ -54,14 +54,15 @@ let heard = 0, looked = 0;                // when the last answer came, and when
 
 /* ---------- talking to the studio ---------- */
 async function get(path, more) {
-  const answer = await fetch(path, { cache: "no-store", ...more });
-  if (answer.status === 401) signedOut();
+  const key = csrf, answer = await fetch(path, { cache: "no-store", ...more });
+  if (answer.status === 401) refused(key);
   if (answer.status === 404 && (path === "/api/status" || path === "/api/me")) location.replace("/");  // the home screen has come back, with a page of its own
   if (!answer.ok) throw new Error(`${path}: ${answer.status}`);
   return answer.json();
 }
 
 async function post(path, data = {}) {
+  const key = csrf;
   let answer;
   try {
     answer = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify(data) });
@@ -71,7 +72,7 @@ async function post(path, data = {}) {
   }
   const result = await answer.json().catch(() => ({}));
   if (answer.ok) return result;
-  if (answer.status === 401 && path !== "/api/login" && path !== "/api/link") signedOut();
+  if (answer.status === 401 && path !== "/api/login" && path !== "/api/link") refused(key);
   return { error: result.error || "That did not work" };
 }
 
@@ -127,6 +128,7 @@ async function audio(data) {
 function toast(text) {
   const box = $("toast");
   box.textContent = text;
+  if (box.showPopover) { box.popover = "manual"; if (box.matches(":popover-open")) box.hidePopover(); box.showPopover(); }      // in front of a dialog as well
   box.classList.add("show");
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => box.classList.remove("show"), Math.max(2600, text.length * 65));
@@ -142,6 +144,12 @@ function signedOut() {
   $("gate").hidden = false;
   $("studio").hidden = true;
   showEye();
+}
+
+/* The studio does not know this device. If a question was still on its way while the password changed, the answer is for the ``key`` of before, and says nothing about the new one. */
+let changing = false;
+function refused(key) {
+  if (key === csrf && !changing) signedOut();
 }
 
 let word = new URLSearchParams(location.search).get("in");       // from the code on the projection
@@ -552,9 +560,11 @@ $("sign-in").onsubmit = async (e) => {
 };
 $("change-password").onsubmit = async (e) => {
   e.preventDefault();
+  changing = true;
   const form = e.target, result = await post("/api/password", { password: $("new-password").value });
   form.querySelector(".error").textContent = result.error || "";
   if (!result.error) { csrf = result.csrf; form.reset(); toast("Password changed"); }
+  changing = false;
 };
 let beats = 0;
 setInterval(() => {
