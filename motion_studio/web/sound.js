@@ -307,7 +307,7 @@ function moreOf(id) {
   const channel = status.audio.channels.find((each) => each.id === id), output = status.audio.outputs.find((each) => each.id === id);
   if (output) {
     openMore(output, [
-      soundSlider("way", output, "late", "Later than the others", [0, 500, 5], (value) => `${value} ms`, "For speakers that are heard too early, such as the ones on the stage when the TV is late. The picture waits for the first output that is on."),
+      soundSlider("way", output, "late", "Later than the others", [0, 500, 5], (value) => `${value} ms`, "For speakers that are heard too early, such as the ones on the stage when the TV is late. The picture waits for the first output that is on. For headphones with Bluetooth, the others wait by themselves."),
       el("h3", { textContent: "Sides" }), sideChoice("way", output, ["both", "mixed", "left", "right"]), el("p", { textContent: "Mono is right for one single speaker." }),
     ]);
     return;

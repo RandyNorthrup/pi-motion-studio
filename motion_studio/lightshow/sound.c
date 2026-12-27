@@ -39,6 +39,7 @@
 #define FAR 11025                       /* frames of too much, from when on it is not worth to be gentle: a quarter of a second */
 #define LONG 3528                       /* the same for what is usual: 80 ms */
 #define MOST_STOCK 17640                /* what a stock may grow to by itself: 0.4 s */
+#define MOST_LATE RATE                  /* the most that somebody can want on top of that: 1 s */
 #define SHIFT 0.004                     /* the most that a stock is read faster or slower */
 #define PULL 0.15                       /* of what is too much in a stock goes away in a second */
 #define CALM 1.5                        /* seconds over which the size of a stock is looked at */
@@ -575,7 +576,7 @@ static void step(Desk *desk) {
         o->now = now;
         measure(&o->meter, sound);
         for (int i = 0; i < PIECE * 2; i++) whole[i] = (int16_t)lrintf(sound[i / 2][i % 2] * 32767.0f);
-        int late = o->set.late < 0 ? 0 : o->set.late > RATE / 2 ? RATE / 2 : o->set.late;
+        int late = o->set.late < 0 ? 0 : o->set.late > MOST_LATE ? MOST_LATE : o->set.late;
         if (late != o->stock.extra) stock_later(&o->stock, late);
         stock_put(&o->stock, whole, PIECE);
     }

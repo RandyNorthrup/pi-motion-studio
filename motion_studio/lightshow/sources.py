@@ -29,6 +29,7 @@ STEP, LONG_STEP = 0.01, 0.028   # seconds of music that it takes at once, and wi
 AHEAD, LONGER = 0.13, 0.035     # seconds from when music goes to the player until it can be heard, less the time that a picture takes to the display, and what the long steps add to that. See ``ahead``
 MIXER = Path("/usr/share/alsa/alsa.conf.d/50-pipewire.conf")    # lets aplay play through PipeWire, which Pi Home sets up
 BOTH = "pi_home_both"           # its output for the TV and the audio jack together
+WIRELESS, FAR = "bluez_output.", 0.2        # how PipeWire calls headphones and speakers with Bluetooth, and by how many seconds those are late as long as they have not said it. Many never do
 
 INSIDE = "Other apps"
 OURS = "motion_studio_"         # the names of what we connect to PipeWire begin with this
@@ -36,7 +37,7 @@ APPS = 2.0                      # seconds between two looks for other apps that 
 
 # ``kind`` is "computer", "phone", "line" for anything with a cable, "camera" for the simple microphone of a webcam, or "inside" for what the Raspberry Pi plays itself.
 Input = namedtuple("Input", "id name kind")
-Speaker = namedtuple("Speaker", "id name usual", defaults=(False,))         # ``usual``: it plays if nobody has chosen anything
+Speaker = namedtuple("Speaker", "id name usual late", defaults=(False, 0.0))         # ``usual``: it plays if nobody has chosen anything. ``late``: seconds that the way to it takes, for headphones with Bluetooth
 
 
 def _listing(program):
@@ -64,6 +65,14 @@ def sound_inputs():
         found.append(Input(f"plughw:CARD={card},DEV={device}", name if seen[name] == 1 else f"{name} ({seen[name]})", "camera" if _of_a_camera(number) else "line"))
     found.sort(key=lambda sound: sound.kind == "camera")
     return [*found, *([Input("inside", INSIDE, "inside")] if MIXER.exists() and shutil.which("pw-record") else [])]
+
+
+def _on_the_way(thing):
+    """By how many seconds a pair of headphones is late. PipeWire knows it from the first time on that they play."""
+    for one in ((thing.get("info") or {}).get("params") or {}).get("Latency") or ():
+        if one.get("direction") == "Input" and one.get("minNs"):
+            return round(min(1.0, one["minNs"] / 1e9), 3)
+    return FAR
 
 
 def _mixed():
@@ -94,8 +103,8 @@ def _mixed():
             place, label = 2, "Audio jack"
         else:
             place, label = 3, str(about.get("alsa.card_name") or about.get("node.description") or name)
-        found.append((place, label, name))
-    return [Speaker(f"pipewire:NODE={name}", label, name == usual or usual == BOTH and place < 3) for place, label, name in sorted(found)]
+        found.append((place, label, name, _on_the_way(thing) if name.startswith(WIRELESS) else 0.0))
+    return [Speaker(f"pipewire:NODE={name}", label, name == usual or usual == BOTH and place < 3, late) for place, label, name, late in sorted(found)]
 
 
 def speakers():

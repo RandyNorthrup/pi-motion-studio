@@ -246,14 +246,14 @@ def test_an_output_can_be_later_than_the_others(mixer):
     assert soft.max() == pytest.approx(first.max() / 2, abs=0.01) and mute.max() == 0
 
 
-@pytest.mark.parametrize("late", [22050, 220])
+@pytest.mark.parametrize("late", [44100, 22050, 220])
 def test_another_delay_makes_no_silence(mixer, late):
     """The last of the music comes once more, or some of it is left out. While somebody moves the slider, nobody wants to hear half a second of nothing."""
     mixer.open(0)
     mixer.play_to(0)
     sound, out = tone(2000, 0.1, 0.5), []
     for piece in range(700):
-        mixer.ways[0].late = late if 200 <= piece < 500 else 0
+        mixer.ways[0].late = late if 210 <= piece < 500 else 0
         at = piece % 20 * PIECE
         mixer.feed(0, packed(sound[at:at + PIECE]))
         mixer.step()

@@ -887,7 +887,77 @@ def test_the_music_goes_where_pi_home_says(monkeypatch, tmp_path, usual, plays):
     assert found[1].id == "pipewire:NODE=alsa_output.platform-3f00b840.mailbox.stereo-fallback"
     monkeypatch.setattr(sources, "MIXER", tmp_path / "nothing")
     monkeypatch.setattr(sources, "_listing", lambda _program: [("Headphones", "bcm2835 Headphones", 0, 0)])
-    assert sources.speakers() == [("sysdefault:CARD=Headphones", "Audio jack", False)]
+    assert sources.speakers() == [Speaker("sysdefault:CARD=Headphones", "Audio jack")]
+
+
+# -- headphones with Bluetooth ----------------------------------------------------------------------------
+PHONES = Speaker("pipewire:NODE=bluez_output.AA_00_00_00_00_11.1", "My Headphones", True, 0.3)
+
+
+@pytest.mark.parametrize(("says", "late"), [([{"direction": "Input", "minNs": 320187499}, {"direction": "Output", "minNs": 0}], 0.32), ([{"direction": "Input", "minNs": 0}], sources.FAR), ([], sources.FAR), (None, sources.FAR), ([{"direction": "Input", "minNs": 9e12}], 1.0)])
+def test_headphones_are_one_more_output_and_say_how_late_they_are(monkeypatch, tmp_path, says, late):
+    """They do so from the first time on that they play. Before that, what is usual counts."""
+    things = [{"info": {"props": {"media.class": "Audio/Sink", "node.name": name, "alsa.card_name": card}, "params": {"Latency": [{"direction": "Input", "minNs": 5000000}]}}} for name, card in SINKS]
+    things.append({"info": {"props": {"media.class": "Audio/Sink", "node.name": "bluez_output.AA_00_00_00_00_11.1", "node.description": "My Headphones"}, "params": {} if says is None else {"Latency": says}}})
+    things.append({"metadata": [{"key": "default.audio.sink", "value": {"name": "bluez_output.AA_00_00_00_00_11.1"}}]})
+    monkeypatch.setattr(sources, "MIXER", tmp_path)
+    monkeypatch.setattr(sources.shutil, "which", lambda name: name)
+    monkeypatch.setattr(sources.subprocess, "run", lambda *_, **__: SimpleNamespace(stdout=json.dumps(things)))
+    assert {speaker.name: (speaker.usual, speaker.late) for speaker in sources.speakers()} == {"TV or monitor (HDMI)": (False, 0), "Audio jack": (False, 0), "Player": (False, 0), "My Headphones": (True, pytest.approx(late))}
+
+
+def test_the_others_and_the_picture_wait_for_the_headphones(listening):
+    """Or the TV would be heard first, and the picture would move before anybody with the headphones hears why."""
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    hearing.speakers = [HDMI]
+    later(PHONE)
+    alone = hearing.lag
+    hearing.speakers = [HDMI, PHONES]
+    later()
+    assert list(hearing._players) == [PHONES.id], "where all sound is now"
+    assert hearing.lag == pytest.approx(alone + PHONES.late + sources.LONGER, abs=0.02)
+    for first in HDMI, PHONES:
+        sounds.play_to(HDMI.id, PHONES.id)
+        sounds.set_way(HDMI.id, late=40)
+        hearing.speakers = [first, PHONES if first is HDMI else HDMI]
+        later()
+        assert {line.id: hearing.mixer.ways[line.place].late for line in hearing._players.values()} == {HDMI.id: round(0.34 * RATE), PHONES.id: 0}
+        assert [out["late"] for out in hearing.outputs() if out["id"] == HDMI.id] == [40], "what somebody has set stays as it is"
+        sounds.set_way(HDMI.id, late=0)
+    hearing.speakers = [HDMI]
+    later()
+    assert list(hearing._players) == [HDMI.id] and [hearing.mixer.ways[line.place].late for line in hearing._players.values()] == [0], "nobody has to wait any more"
+
+
+def test_an_output_that_somebody_has_chosen_stays_when_headphones_come(listening):
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    hearing.speakers = [HDMI._replace(usual=True), JACK]
+    sounds.play_to("jack")
+    later(PHONE)
+    hearing.speakers = [HDMI, JACK, PHONES]
+    later()
+    assert list(hearing._players) == ["jack"]
+    sounds.switch(PHONES.id, True, hearing.speakers)
+    later()
+    assert set(hearing._players) == {"jack", PHONES.id}
+    hearing.speakers = [HDMI._replace(usual=True), JACK]
+    later()
+    assert list(hearing._players) == ["jack"], "they are off"
+    hearing.speakers = [HDMI, JACK, PHONES]
+    later()
+    assert set(hearing._players) == {"jack", PHONES.id}, "and back"
+
+
+def test_headphones_that_come_are_noticed_and_asked_again_when_they_play(listening, monkeypatch, tmp_path):
+    monkeypatch.setattr(bluetooth, "RADIOS", tmp_path)
+    before = ears._plugged_in()
+    (tmp_path / "hci0-12").mkdir()
+    assert ears._plugged_in() != before
+    hearing = listening.ears
+    for speaker, again in (HDMI, False), (PHONES, True):
+        hearing._cards, hearing.speakers = before, [speaker]
+        listening.later(PHONE)
+        assert list(hearing._players) == [speaker.id] and (hearing._cards is None) == again
 
 
 # -- Bluetooth -------------------------------------------------------------------------------------------
@@ -995,6 +1065,17 @@ def test_a_controller_is_no_phone(bus):
     bus.phone("hci0", "AA:BB:CC:DD:EE:00", "Pixel", Icon="phone")
     radio.look()
     assert radio.paired == [("AA:BB:CC:DD:EE:00", "Pixel", True)] and not radio.forget("AA:BB:CC:DD:EE:FF")
+
+
+@pytest.mark.parametrize(("facts", "phone"), [
+    ({"Icon": "audio-headphones"}, False), ({"Icon": "audio-headset", "UUIDs": ["0000110b-0000-1000-8000-00805f9b34fb", "0000111e-0000-1000-8000-00805f9b34fb"]}, False), ({"UUIDs": ["0000110B-0000-1000-8000-00805F9B34FB"]}, False),
+    ({"Icon": "audio-card", "UUIDs": ["0000110a-0000-1000-8000-00805f9b34fb"]}, True), ({"Icon": "computer", "UUIDs": ["0000110a-0000-1000-8000-00805f9b34fb", "0000110b-0000-1000-8000-00805f9b34fb"]}, True), ({"Icon": "phone"}, True), ({}, True)])
+def test_headphones_are_no_phone(bus, facts, phone):
+    """They want to get music and send none. A record player with Bluetooth sends some, and a computer can do both."""
+    radio = bluetooth.Bluetooth()
+    bus.phone("hci0", "AA:BB:CC:DD:EE:FF", "It", **facts)
+    radio.look()
+    assert bool(radio.paired) == phone and any("Trusted" in words for words in bus.said) == phone
 
 
 def test_a_dongle_is_better_than_the_radio_beside_the_wifi(bus):

@@ -15,7 +15,7 @@ from pathlib import Path
 import threading
 import time
 
-from .bluetooth import Bluetooth
+from .bluetooth import Bluetooth, connections
 from .link import Link
 from .soundmix import OUTPUTS, RATE, Mixer
 from .sounds import OFF, SIDES, on_meter, times
@@ -71,7 +71,7 @@ class Loudness:
 
 
 def _plugged_in():
-    """Changes whenever a sound device comes or goes, and when somebody chooses another output for all apps, such as in Pi Home. WirePlumber writes that down."""
+    """Changes whenever a sound device comes or goes, also headphones with Bluetooth, and when somebody chooses another output for all apps, such as in Pi Home. WirePlumber writes that down."""
     try:
         cards = Path("/proc/asound/cards").read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -80,7 +80,7 @@ def _plugged_in():
         chosen = (Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "wireplumber/default-nodes").stat().st_mtime_ns
     except OSError:
         chosen = 0
-    return cards, chosen
+    return cards, chosen, connections()
 
 
 class Ears:
@@ -122,8 +122,8 @@ class Ears:
                     cards = _plugged_in()
                     if cards != self._cards:
                         changed = now
-                    if cards != self._cards or changed and now - changed > SETTLED:    # once more a little later, because PipeWire needs a moment for a new one
-                        changed = changed if cards != self._cards else 0.0
+                    if cards != self._cards or changed:         # and a few times more, because PipeWire needs a moment for a new one, and headphones need even longer
+                        changed = changed if now - changed <= SETTLED else 0.0
                         cables, self.speakers, self._cards = sound_inputs(), speakers(), cards
                     self.bluetooth.look()
                     computers = self.link.inputs()
@@ -311,6 +311,8 @@ class Ears:
                 line = self._players[device] = Line(device, next(place for place in range(OUTPUTS) if place not in taken), program)
                 self._settle()
                 self.mixer.play_to(line.place, program.file, round(STOCK["player"] * RATE))
+                if any(speaker.id == device and speaker.late for speaker in self.speakers):
+                    self._cards = None          # headphones only tell how late they are when they play, so they are looked at once more
                 return
         program.close()
 
@@ -366,6 +368,11 @@ class Ears:
         if self.link is not None:
             self.link.chosen = frozenset(number for number in self._lines if number in self.studio.computers and (self.sounds.auto or number in ids or self.sounds.channel(number)["speaker"]))
 
+    def _wait(self, device):
+        """By how many seconds an output has to wait for the headphones that play as well, or everybody without them would hear the music first."""
+        late = {speaker.id: speaker.late for speaker in self.speakers}
+        return max((late.get(one, 0.0) for one in self.sounds.outputs(self.speakers)), default=0.0) - late.get(device, 0.0)
+
     def _late(self):
         """How late our own speakers are, in seconds. An output that waits for something to play counts as if it played, or the picture would jump as soon as it does."""
         on = self.sounds.outputs(self.speakers)
@@ -373,7 +380,8 @@ class Ears:
             return 0.0
         first = next((device for device in on if device in self._players), on[0])
         stock = self.mixer.meters()[1][self._players[first].place].stock / RATE if first in self._players else 0.0
-        return ahead(first) + (stock or STOCK["player"] + self.sounds.way(first)["late"] / 1000)
+        on_the_way = next(speaker.late for speaker in self.speakers if speaker.id == first)
+        return ahead(first) + on_the_way + (stock or STOCK["player"] + self.sounds.way(first)["late"] / 1000 + self._wait(first))
 
     # -- what somebody has set ---------------------------------------------------------------------
     def _changed(self):
@@ -396,7 +404,7 @@ class Ears:
                 strip.picture, strip.speaker = line.id in self.heard, own["speaker"] and line.id != "inside"
             for line in self._players.values():
                 own, way = self.sounds.way(line.id), self.mixer.ways[line.place]
-                way.level, way.mute, way.side, way.late = times(own["level"]), own["mute"], SIDES.index(own["side"]), round(own["late"] * RATE / 1000)
+                way.level, way.mute, way.side, way.late = times(own["level"]), own["mute"], SIDES.index(own["side"]), round((own["late"] / 1000 + max(0.0, self._wait(line.id))) * RATE)
             self.mixer.settle()
 
     def show(self, number, on):
@@ -568,7 +576,7 @@ class Ears:
         with self._lock:
             on = self.sounds.outputs(self.speakers)
             return [{"id": device, "name": name, "on": device in on, "open": device in self._players, "failed": self.failed(device), "waits": device in on and device not in self._players and not self.failed(device),
-                     **self.sounds.way(device)} for device, name, _ in self.speakers]
+                     **self.sounds.way(device)} for device, name, *_ in self.speakers]
 
     def missing(self):
         """The names of what somebody has chosen for the picture while none of it is there, and nothing otherwise."""

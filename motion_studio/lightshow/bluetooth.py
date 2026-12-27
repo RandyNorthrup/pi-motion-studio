@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 
 NAME = "Motion Studio"
 ADAPTER, DEVICE, PCM = "org.bluez.Adapter1", "org.bluez.Device1", "org.bluealsa.PCM1"
+SENDS, PLAYS = "0000110a", "0000110b"           # how the numbers begin with which a device says that it can send music, and that it can play some
 VISIBLE = 120           # seconds in which new phones can connect
 RADIOS = Path("/sys/class/bluetooth")
 SETTLES = 10.0          # seconds after a change in which each look asks: the name of a phone and its music come a moment later than its connection
@@ -30,6 +31,12 @@ def _is_down(volume):
     return bool(channels) and all(one & 128 or not one & 127 for one in channels)
 
 
+def _is_phone(about):
+    """Whether a device may send music to the studio. A controller and a keyboard have none, and headphones want to get some: Pi Home looks after those, and here they are an output."""
+    icon, can = about.get("Icon", ""), {str(one)[:8].lower() for one in about.get("UUIDs") or ()}
+    return SENDS in can or not (icon.startswith("input-") or icon in ("audio-headphones", "audio-headset") or PLAYS in can)
+
+
 def _change(path, interface, name, kind, value):
     return ask("set-property", "org.bluez", path, interface, name, kind, value) is not None
 
@@ -39,7 +46,7 @@ def _built_in(adapter):
     return "/usb" not in str(Path(f"/sys/class/bluetooth/{adapter.rsplit('/', 1)[-1]}/device").resolve())
 
 
-def _connections():
+def connections():
     """The radios, and what is connected to them. Each connection is a folder of its own, so the kernel tells this without any program."""
     try:
         return sorted((place.name, place.stat().st_ino) for place in RADIOS.iterdir())
@@ -77,7 +84,7 @@ class Bluetooth:
 
     def _is_due(self, now):
         """Whether there may be something new. Two programs start for each question, and that takes a Raspberry Pi longer than a frame."""
-        links = _connections()
+        links = connections()
         if links != self._links:
             self._links = links
             self.again()
@@ -95,8 +102,7 @@ class Bluetooth:
         if best and (best != self.adapter or not known[best][ADAPTER].get("Powered")):
             self._use(best, adapters[1:])
         self.adapter, self._powered = best, bool(best and known[best][ADAPTER].get("Powered"))
-        phones = {path: its[DEVICE] for path, its in known.items() if path.startswith(f"{best}/") and DEVICE in its and its[DEVICE].get("Paired")
-                  and not its[DEVICE].get("Icon", "").startswith("input-")}     # a controller or a keyboard plays no music
+        phones = {path: its[DEVICE] for path, its in known.items() if path.startswith(f"{best}/") and DEVICE in its and its[DEVICE].get("Paired") and _is_phone(its[DEVICE])}
         for path, phone in phones.items():
             if not phone.get("Trusted"):  # or else it may not send any music
                 _change(path, DEVICE, "Trusted", "b", "true")

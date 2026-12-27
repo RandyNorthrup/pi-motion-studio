@@ -157,6 +157,10 @@ if command -v bluealsa-aplay >/dev/null; then
   systemctl disable --now bluealsa-aplay 2>/dev/null || true
   systemctl enable bluetooth bluealsa
   systemctl restart bluetooth bluealsa || true
+  # Pi Home sends sound to headphones, and tells BlueALSA to leave those alone. That file is up to Pi Home, so it is only looked at here.
+  if grep -qs a2dp_source /etc/wireplumber/wireplumber.conf.d/50-pi-home.conf && [[ ! -e /etc/systemd/system/bluealsa.service.d/50-pi-home.conf ]]; then
+    echo "  headphones with Bluetooth will not work: run scripts/sound.sh of Pi Home once more, and then this"
+  fi
 else
   echo "  skipped: bluez-alsa-utils is not installed"
 fi
