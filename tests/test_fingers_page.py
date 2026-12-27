@@ -35,8 +35,8 @@ def browser():
 class Tablet:
     """A page with fingers on it. Places are points of the projection."""
 
-    def __init__(self, page, studio):
-        self.page, self.studio, self.fingers = page, studio, {}
+    def __init__(self, page, studio, room=None):
+        self.page, self.studio, self.room, self.fingers = page, studio, room, {}
         self.wire = page.context.new_cdp_session(page)
         self.posts, self.errors = [], []
         page.on("request", lambda request: self.posts.append(request.post_data_json) if request.method == "POST" else None)
@@ -54,9 +54,9 @@ class Tablet:
     def js(self, code):
         return self.page.evaluate(code)
 
-    def until(self, code):
+    def until(self, code, seconds=4):
         """Wait for something on the page, which does not let anybody evaluate text by itself."""
-        for _ in range(200):
+        for _ in range(50 * seconds):
             if self.js(f"Boolean({code})"):
                 return
             self.page.wait_for_timeout(20)
@@ -131,7 +131,7 @@ def tablet(browser, studio, tmp_path):
         page.press("#password", "Enter")
         page.wait_for_selector("#studio:not([hidden])")
         page.click('#tabs [data-tab="mapping"]')
-        found = Tablet(page, studio)
+        found = Tablet(page, studio, running.RequestHandlerClass.room)
         found.until("plan && document.querySelectorAll('[data-zone]').length === 3")
         page.locator("#map-canvas").scroll_into_view_if_needed()
         page.evaluate("$('map-snap').click()")

@@ -12,6 +12,7 @@ from .lightshow.board import Board
 from .lightshow.download import Download
 from .lightshow.finder import Finder
 from .lightshow.mapping import CHANGES, Plans
+from .lightshow.mixer import why_dark
 from .lightshow.parameters import controls
 from .lightshow.shows.start import ReadyShows
 from .lightshow.sounds import Sounds
@@ -95,10 +96,10 @@ class Studio:
         self.sync = self.clock = None       # who follows the beat, see lightshow/sync
         self.osc_paired = [str(address) for address in _list(saved.get("osc_paired"))]
         self.download = Download()
-        self.card_wish, self.joined = 0, 0.0    # to the next code of the card for phones, and when a device has come into the hotspot
+        self.card_wish, self.card_page, self.joined = 0, None, 0.0      # to the next code of the card for phones, the code that a page shows as well, and when a device has come into the hotspot
         self.first_password = ""  # on display until somebody has signed in with it
         self.fps, self.temperature, self.power_ok, self.problem = 0.0, "n/a", True, ""
-        self.toast, self.notes = ("", SOFT, 0.0), 0
+        self.toast, self.told, self.notes = ("", SOFT, 0.0), ("", 0.0), 0      # the note on the projection, the same one for control surfaces, and how many there have been
         self.menu = ""          # which one is open at the projection, see desk.py
 
     # -- changes ------------------------------------------------------------------
@@ -120,6 +121,8 @@ class Studio:
                     setattr(self, name, value)
                     if name == "show_order" and value != "one":
                         self.moving = value
+                    if name == "live" and value and not self.first_password:        # nothing but the show, and that begins now
+                        self.show_qr_overlay = False
                     self._dirty = self._dirty or setting.keep
         return refused
 
@@ -127,14 +130,15 @@ class Studio:
         """Put these settings back to how they were in the beginning, or all of them with the audio input and output.
 
         What somebody has made or allowed stays: favorites, mappings, setlists, the password, phones and computers. So does
-        ``live``, because the audience may be there. All of them take the effects and the sides of the crossfader away as well,
-        and undo brings those back.
+        ``live``, because the audience may be there. All of them end a ready show, which would not be itself without its effects,
+        and take the effects and the sides of the crossfader away as well. Undo brings those back.
         """
         self.apply({name: DEFAULTS[name] for name in names or DEFAULTS if names or name != "live"})
         if "mix" in names or not names:
             self.mix_goal = None
         if not names:
             with self.plans.lock:
+                self.shows.end()
                 self.plans.change(self.plans.mapping.without_effects())
             self.sounds.reset()
 
@@ -217,11 +221,11 @@ class Studio:
             config.update(**entries)
 
     def set_toast(self, text, kind="info", seconds=2.4, *, quiet=False):
-        """A short note on the projection, and on the phones as well. A ``quiet`` one never covers a running show: the projection has it only while a menu is open."""
-        if quiet and not self.menu and not self.show_qr_overlay:
-            seconds = 0
+        """A short note on the projection, on the phones and on control surfaces. A ``quiet`` one never covers a running show: the projection has it only while a menu is open."""
+        now = time.monotonic()
         with self.lock:
-            self.toast = (text, TOAST_COLORS[kind], time.monotonic() + seconds)
+            self.toast = text, TOAST_COLORS[kind], 0.0 if quiet and not self.menu and not self.show_qr_overlay else now + seconds
+            self.told = text, now + seconds
             self.notes += bool(text)
 
     # -- reports ------------------------------------------------------------------
@@ -232,5 +236,5 @@ class Studio:
                 **{name: getattr(self, name) for name in SETTINGS}, "defaults": DEFAULTS, "show": self.show, "audio": self.ears.status() if self.ears else {}, "download": self.download.report(),
                 "moving": self.moving, "problem": self.problem, "note": [self.notes, self.toast[0]], "fps": round(self.fps, 1), "temperature": self.temperature,
                 "power_ok": self.power_ok, "home": self.home, "sync": self.sync.status() if self.sync else None,
-                "mapping": {"revision": self.plans.revision, "on": self.plans.on, **self.stage_report}, "ready": ready,
+                "mapping": {"revision": self.plans.revision, "on": self.plans.on, "show": self.plans.show_is_on, "dark": why_dark(self.plans.mapping, self.mix) if self.plans.on else "", **self.stage_report}, "ready": ready,
             }

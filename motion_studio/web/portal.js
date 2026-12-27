@@ -8,6 +8,11 @@ const ORDER_HELP = {
   loop: "The visuals follow each other in the order of the library.",
   shuffle: "Random order. Each visual comes once before any comes twice.",
 };
+const POOL_HELP = {
+  all: "Next, Loop and Shuffle take any visual of the library.",
+  best: "Next, Loop and Shuffle only take the best visuals: those with the most color, detail and movement.",
+  liked: "Next, Loop and Shuffle only take your favorites. As long as you have none, they take all.",
+};
 const NOTHING = {
   all: "There are no visuals.",
   liked: "No favorites yet. Press Favorite while a visual is on.",
@@ -35,24 +40,29 @@ const KEYS = [  // what, and how: controller, keyboard, mouse
   ["Back to a default", "Press the right stick, in a menu", "Home, in a menu", ""],
 ];
 const TO_HOME = ["Home screen", "Hold the Xbox, PS or Steam button", "", ""];     // only if there is one
+const CYCLES = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600];      // seconds that a visual may stay, as at the projection
 const POLL = 330;         // milliseconds between two looks at the state while the show page is open. Otherwise every third.
 
 let csrf = "";
 let status = {};
-let list = { pool: "all", page: 0, shown: 0, asked: 0 };
+let list = { pool: "all", page: 0, shown: 0, count: 0, asked: 0 };
 let notes = null;         // how many notes of the studio have been shown
 const held = new Map();   // settings that are being changed: the studio may lag behind
+const told = {};          // the state as the studio has told it the last time, without what somebody has just changed here
+const SILENT = 3000;      // milliseconds without an answer until the page says so
+let heard = 0, looked = 0;                // when the last answer came, and when the page has looked the last time
 
 /* ---------- talking to the studio ---------- */
-async function get(path) {
-  const answer = await fetch(path, { cache: "no-store" });
-  if (answer.status === 401) signedOut();
+async function get(path, more) {
+  const key = csrf, answer = await fetch(path, { cache: "no-store", ...more });
+  if (answer.status === 401) refused(key);
   if (answer.status === 404 && (path === "/api/status" || path === "/api/me")) location.replace("/");  // the home screen has come back, with a page of its own
   if (!answer.ok) throw new Error(`${path}: ${answer.status}`);
   return answer.json();
 }
 
 async function post(path, data = {}) {
+  const key = csrf;
   let answer;
   try {
     answer = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify(data) });
@@ -62,18 +72,27 @@ async function post(path, data = {}) {
   }
   const result = await answer.json().catch(() => ({}));
   if (answer.ok) return result;
-  if (answer.status === 401 && path !== "/api/login" && path !== "/api/link") signedOut();
+  if (answer.status === 401 && path !== "/api/login" && path !== "/api/link") refused(key);
   return { error: result.error || "That did not work" };
 }
 
-// Shows the change at once. Returns whether the studio has accepted it.
+// Shows the change at once, and takes it back if it does not arrive. Returns whether the studio has accepted it.
 async function change(data) {
   Object.assign(status, data);
   show();
   const { error } = await post("/api/config", data);
-  if (error) toast(error);
+  if (error) {
+    toast(error);
+    takeBack(Object.keys(data));
+  }
   await refresh();
   return !error;
+}
+
+/* What somebody has changed here has not arrived. So the page shows again what the studio has told. */
+function takeBack(names) {
+  for (const name of names) { held.delete(name); status[name] = told[name]; }
+  show();
 }
 
 async function lights(data) {
@@ -85,11 +104,20 @@ async function lights(data) {
 
 /* Another visual takes a moment to load, and nobody should press twice because nothing seems to happen. */
 const asked = { id: null, until: 0 };
-function want(data) {
+function loading() {
   Object.assign(asked, { id: status.show?.id, until: Date.now() + 700 });      // by then the studio says so itself
   show();
+}
+function want(data) {
+  loading();
   return lights(data);
 }
+
+/* Whoever taps twice hits what has just come or gone under the finger. So a tap does not count for a moment after a dialog has opened or closed. A key does. */
+const BOUNCE = 500;
+let turned = 0;
+new MutationObserver(() => { turned = Date.now(); }).observe($("map-dialog"), { attributes: true, attributeFilter: ["open"] });
+document.addEventListener("click", (e) => { if (e.detail && Date.now() - turned < BOUNCE) { e.preventDefault(); e.stopPropagation(); } }, true);
 
 async function audio(data) {
   const { error } = await post("/api/audio", data);
@@ -100,6 +128,7 @@ async function audio(data) {
 function toast(text) {
   const box = $("toast");
   box.textContent = text;
+  if (box.showPopover) { box.popover = "manual"; if (box.matches(":popover-open")) box.hidePopover(); box.showPopover(); }      // in front of a dialog as well
   box.classList.add("show");
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => box.classList.remove("show"), Math.max(2600, text.length * 65));
@@ -116,6 +145,12 @@ function signedOut() {
   $("studio").hidden = true;
   showEye();
   followMeters();
+}
+
+/* The studio does not know this device. If a question was still on its way while the password changed, the answer is for the ``key`` of before, and says nothing about the new one. */
+let changing = false;
+function refused(key) {
+  if (key === csrf && !changing) signedOut();
 }
 
 let word = new URLSearchParams(location.search).get("in");       // from the code on the projection
@@ -160,7 +195,7 @@ function showWay() {
   $("way-next").hidden = way.all.length < 2;
   text("way-next", !next ? "Back to the first code" : now.joins ? "It is in the Wi-Fi now: next code" : "The device is not in this Wi-Fi");
 }
-$("way-next").onclick = () => { way.now = (way.now + 1) % way.all.length; showWay(); };
+$("way-next").onclick = () => { way.now = (way.now + 1) % way.all.length; showWay(); if (status.show_qr_overlay) post("/api/way", { n: way.now }); };
 
 async function enter(token) {
   csrf = token;
@@ -174,11 +209,23 @@ async function enter(token) {
 /* ---------- showing the state ---------- */
 async function refresh() {
   try {
-    const fresh = await get("/api/status");
+    const fresh = await get("/api/status", { signal: AbortSignal.timeout?.(5000) });      // in a Wi-Fi that is gone, a question may wait for minutes
+    heard = Date.now();
+    Object.assign(told, fresh);
     for (const [name, until] of held) if (until > Date.now()) delete fresh[name]; else held.delete(name);
     Object.assign(status, fresh);
     show();
   } catch { /* the next look tries again */ }
+  showLost();
+}
+
+/* Without an answer, the page would look as if everything were all right. */
+function showLost() {
+  const lost = Date.now() - heard > SILENT;
+  if (lost !== $("lost").hidden) return;
+  $("lost").hidden = !lost;
+  if (lost) takeBack([...held.keys()]);
+  else if (plan) loadMapping();       // what somebody has changed there meanwhile has not arrived
 }
 
 function picture(image, number) {
@@ -192,19 +239,27 @@ function show() {
   picture($("now-picture"), now.id);
   const coming = now.coming || asked.id === now.id && asked.until > Date.now();
   text("now-name", !now.name ? "Loading visuals…" : coming ? "The visual that you want is loading…" : `#${now.id}  ${now.name}`);
-  for (const id of ["back", "next", "like", "hide"]) $(id).disabled = !now.id || id === "back" && now.first && !coming;
+  const away = status.mapping?.show === false;        // the mapping or a ready show has visuals of its own, so nobody sees this one
+  for (const id of ["back", "next", "like", "hide"]) $(id).disabled = !now.id || id === "back" && now.first && !coming && !away || away && (id === "like" || id === "hide");
   $("like").setAttribute("aria-pressed", String(Boolean(now.liked)));
-  $("blackout").setAttribute("aria-pressed", String(Boolean(status.blackout)));
-  $("fade").setAttribute("aria-pressed", String(Boolean(status.fade)));
-  $("black").hidden = !status.blackout && !status.fade;
-  text("black", status.blackout ? "Blackout" : "Faded out");
-  $("left").style.width = now.left === null || now.left === undefined ? "0" : `${now.left / status.show_seconds * 100}%`;
+  for (const id of ["blackout", "fade"]) {
+    $(id).setAttribute("aria-pressed", String(Boolean(status[id])));
+    $(id).lastElementChild.textContent = status[id] ? "Tap to bring the light back" : "";
+  }
+  showWhy();
+  $("left").style.width = away || now.left === null || now.left === undefined ? "0" : `${now.left / status.show_seconds * 100}%`;
   $("level").style.setProperty("--level", `${Math.round((now.level || 0) * 40) * 2.5}%`);
   const sound = status.audio || {};
   text("ear", sound.now ? sound.now.name : !now.id ? "" : sound.auto === false && !sound.wanted ? "Nothing, as you have chosen" : "No input: made-up music");
   text("order-help", ORDER_HELP[status.show_order] || "");
-  $("cycle").hidden = status.show_order === "one";
+  text("pool-help", POOL_HELP[status.show_pool] || "");
   const staying = status.show_order === "one";
+  $("cycle").hidden = staying;
+  text("every", withUnit(status.show_seconds, " s"));
+  for (const [by, end] of [["-1", 0], ["1", -1]]) $("cycle").querySelector(`[data-every="${by}"]`).disabled = status.show_seconds === CYCLES.at(end);
+  $("order").hidden = $("stay").hidden = away;
+  $("order-away").hidden = !away;
+  if (away) text("order-away", status.ready?.on ? `${status.ready.title} has an order of its own. ${status.ready.parts.length > 1 ? "Next and Back go from one part to the other." : "Next brings another visual of it."}` : "The mapping has visuals of its own. Give a layer a setlist there, and Next and Back go through it.");
   $("stay").setAttribute("aria-pressed", String(staying));
   text("stay-name", staying ? "Staying on this one" : "Stay on this one");
   text("stay-help", staying ? "Tap to let the visuals change by themselves again" : now.left === null || now.left === undefined ? "" : `The next one comes in ${withUnit(now.left, " s")}`);
@@ -217,12 +272,13 @@ function show() {
     if (value === undefined) continue;
     if (box.type === "checkbox") box.checked = value;
     else if (box.type === "range") { box.value = value; showOutput(box); }
-    else all("button", box).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === value)));
+    else all("button", box).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === String(value))));
     showDefault(box, value);
   }
 
   all(".visual[data-visual]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.visual) === now.id)));
   if (now.id && !list.asked) loadVisuals(true);
+  if (away) text("now-name", "The mapping is on");
   showAudio(sound);
   showSync(status.sync);
   showCollection(status.download || {}, now);
@@ -237,6 +293,19 @@ function show() {
   notes = count;
 }
 
+/* Why the projection is dark, in the picture of every page. Otherwise somebody looks for a fault that is not there. */
+function showWhy() {
+  const [what, how] = status.blackout ? ["Blackout", "Tap Blackout on the Show page to bring the light back."] : status.fade ? ["Faded out", "Tap Fade out on the Show page to bring the light back."]
+    : status.brightness === 0 ? ["Brightness is at 0 %", "Raise it on the Show page."] : status.mapping?.dark ? ["Nothing to see", status.mapping.dark] : [];
+  const known = `${what} ${how}`;
+  if (showWhy.known === known) return;
+  showWhy.known = known;
+  for (const box of all(".why")) {
+    box.hidden = !what;
+    box.replaceChildren(...(what ? [el("b", { textContent: what }), el("span", { textContent: how })] : []));
+  }
+}
+
 const withUnit = (value, unit) => (unit === " s" && value >= 60 ? `${Math.floor(value / 60)} min${value % 60 ? ` ${value % 60} s` : ""}` : `${value}${unit}`);
 function showOutput(input) {
   input.parentElement.querySelector("output").textContent = withUnit(Number(input.value), input.dataset.unit);
@@ -247,19 +316,21 @@ function showDefault(box, value) {
   const name = box.dataset.setting, first = status.defaults?.[name];
   if (first === undefined || box.type === "checkbox") return;
   if (!box.back) {
-    const says = box.type === "range" ? withUnit(first, box.dataset.unit) : all("button", box).find((b) => b.dataset.value === first).textContent;
+    const says = box.type === "range" ? withUnit(first, box.dataset.unit) : all("button", box).find((b) => b.dataset.value === String(first)).textContent;
     box.back = Object.assign(document.createElement("button"), { type: "button", className: "default", textContent: `Back to default: ${says}`, onclick: () => { held.delete(name); change({ [name]: first }); } });
-    (box.closest("label") || box).after(box.back);
+    (box.closest("label, .every") || box).after(box.back);
   }
   box.back.hidden = value === first;
 }
 
-/* A button that has to be tapped twice. */
+/* A button that has to be tapped twice. The second half of a double tap is no answer: nobody has read the question by then. */
 function twice(button, question, action) {
   const label = button.textContent;
   let until = 0;
   button.onclick = () => {
-    if (Date.now() < until) { until = 0; button.textContent = label; action(); return; }
+    const left = until - Date.now();
+    if (left > 4000 - BOUNCE) return;
+    if (left > 0) { until = 0; button.textContent = label; action(); return; }
     until = Date.now() + 4000;
     button.textContent = question;
     setTimeout(() => { if (Date.now() >= until) button.textContent = label; }, 4050);
@@ -324,23 +395,44 @@ async function loadVisuals(fresh) {
   }));
   list.shown += found.pictures.length;
   list.page += 1;
-  const count = found.count.toLocaleString("en-US"), one = found.count === 1;
-  text("found", !found.count ? ($("search").value.trim() ? "No visual has this name or number." : NOTHING[list.pool])
-    : list.pool === "hidden" ? `${count} hidden. Tap one to bring it back.` : `${count} ${one ? "visual" : "visuals"}. Tap one to play it.`);
-  $("more").hidden = list.shown >= found.count;
+  list.count = found.count;
+  showCount();
+}
+
+function showCount() {
+  const count = list.count.toLocaleString("en-US");
+  text("found", !list.count ? ($("search").value.trim() ? "No visual has this name or number." : NOTHING[list.pool])
+    : list.pool === "hidden" ? `${count} hidden. Tap one to bring it back.` : `${count} ${list.count === 1 ? "visual" : "visuals"}. Tap one to play it.`);
+  $("more").hidden = list.shown >= list.count;
 }
 
 async function choose(visual) {
-  if (list.pool === "hidden") {
-    if (await lights({ action: "hide", id: visual.id, on: false })) { toast(`${visual.name} is back`); loadVisuals(true); }
-  } else if (await want({ action: "show", id: visual.id })) toast("Coming up. It stays until you change it.");
+  if (list.pool !== "hidden") playVisual(visual.id);
+  else if (await lights({ action: "hide", id: visual.id, on: false })) { toast(`${visual.name} is back`); loadVisuals(true); }
+}
+
+/* The studio asks back if nobody would see this visual, because a ready show or a mapping is on, and if it strobes. */
+async function playVisual(id, sure = false) {
+  const { error, ask } = await post("/api/lights", { action: "show", id, sure });
+  if (ask) {
+    openDialog(ask.title, [el("p", { textContent: ask.text }), press(ask.yes, () => { closeDialog(); playVisual(id, true); }, { className: "main" }), press("Leave it as it is", closeDialog)]);
+    return;
+  }
+  toast(error || "Coming up. It stays until you change it.");
+  if (!error) loading();
+  await refresh();
 }
 
 async function judge(action, on) {
-  const { id } = status.show;
-  if (!await (action === "hide" ? want : lights)({ action, id, on })) return;
-  if (action === "hide") toast(`Number ${id} will not come up anymore. It is in the library, under Hidden.`);
-  if (list.pool !== "all") loadVisuals(true);
+  const { id } = status.show, { error } = await post("/api/lights", { action, id, on });
+  if (error) { toast(error); return; }
+  if (action === "hide") {
+    toast(`Number ${id} is hidden and will not come up anymore. In the library, under Hidden, you find it again.`);
+    loading();
+    if (list.pool !== "hidden") all(`#visuals [data-visual="${id}"]`).forEach((card) => { card.remove(); list.shown -= 1; list.count -= 1; showCount(); });
+  }
+  if (list.pool === (action === "hide" ? "hidden" : "liked")) loadVisuals(true);
+  await refresh();
 }
 
 /* ---------- events ---------- */
@@ -368,8 +460,19 @@ for (const box of all("[data-setting]")) {
       clearTimeout(box.timer);
       box.timer = setTimeout(() => change({ [name]: Number(box.value) }), 150);
     };
-  } else box.onclick = (e) => { if (e.target.dataset.value) change({ [name]: e.target.dataset.value }); };
+  } else box.onclick = ({ target: { dataset: { value } } }) => { if (value) change({ [name]: typeof status[name] === "number" ? Number(value) : value }); };
 }
+all("[data-every]").forEach((b) => {
+  b.onclick = () => {
+    const now = status.show_seconds, next = b.dataset.every === "1" ? CYCLES.find((each) => each > now) : CYCLES.findLast((each) => each < now);
+    held.set("show_seconds", Date.now() + 1000);       // somebody taps several times, and the answers come later
+    if (next) change({ show_seconds: next });
+  };
+});
+$("on-the-wall").onchange = async (e) => {        // the same code as here
+  if (e.target.checked) await post("/api/way", { n: way.now });
+  change({ show_qr_overlay: e.target.checked });
+};
 $("stay").onclick = () => change({ show_order: status.show_order === "one" ? status.moving : "one" });
 $("next").onclick = () => want({ action: "next" });
 $("back").onclick = () => want({ action: "back" });
@@ -385,7 +488,7 @@ $("search").oninput = () => {
 // A number and Enter play this visual at once.
 $("search").onkeydown = async (e) => {
   const number = e.key === "Enter" && e.target.value.trim().match(/^#?\s*(\d{1,9})$/);
-  if (number && await want({ action: "show", id: Number(number[1]) })) { toast(`Number ${number[1]} is coming up`); e.target.blur(); }
+  if (number) { playVisual(Number(number[1])); e.target.blur(); }
 };
 all("[data-pool]").forEach((b) => {
   b.onclick = () => {
@@ -417,12 +520,18 @@ $("sign-in").onsubmit = async (e) => {
 };
 $("change-password").onsubmit = async (e) => {
   e.preventDefault();
+  changing = true;
   const form = e.target, result = await post("/api/password", { password: $("new-password").value });
   form.querySelector(".error").textContent = result.error || "";
   if (!result.error) { csrf = result.csrf; form.reset(); toast("Password changed"); }
+  changing = false;
 };
 let beats = 0;
 setInterval(() => {
+  const now = Date.now();
+  if (document.hidden || !csrf || now - looked > 1500) heard = now;       // nobody has asked, or the device has slept
+  looked = now;
+  showLost();
   if (!document.hidden && !csrf && beats++ % 4 === 0) get("/api/me").catch(() => {});
   // The meter wants quicker news than the rest.
   if (!document.hidden && csrf && document.body.dataset.tab === "system" && Date.now() - way.asked > 45000) loadWays();     // a code is good for a minute and a half

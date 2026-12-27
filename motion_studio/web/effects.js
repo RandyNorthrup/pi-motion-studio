@@ -85,8 +85,8 @@ function moving(label, value, now, turn, drive, key, options = []) {
   return el("div", { className: "knob" }, body, moves(label, now, key), open ? mover(now, drive, key) : null);
 }
 
-const moves = (label, now, key) => press(now ? catalog.sources[now.source] : "Move", () => { openKnob = openKnob === key ? "" : key; drawMapping(); },
-  { className: "moves", "aria-pressed": String(Boolean(now)), "aria-expanded": String(openKnob === key), "aria-label": now ? `${label} moves: ${catalog.sources[now.source]}` : `Let ${label} move by itself`, key: `moves ${key}` });
+const moves = (label, now, key) => press(now ? catalog.sources[now.source] : "Follow the music", () => { openKnob = openKnob === key ? "" : key; drawMapping(); },
+  { className: "moves", "aria-pressed": String(Boolean(now)), "aria-expanded": String(openKnob === key), "aria-label": now ? `${label} moves: ${catalog.sources[now.source]}` : `Let ${label} follow the music, or move by itself`, key: `moves ${key}` });
 
 const knobKey = (each, number) => `${whose || "all"} ${each.id} ${number}`;
 const driven = (each, number) => (drive, gesture) => rewire(each.id, { do: "drive", knob: number, drive }, gesture);
@@ -144,11 +144,13 @@ function effectCard(each, at, count) {
     kind.knobs.map((_, i) => (kind.pad && i < 2 ? null : knob(each, kind, i + 1))));
 }
 
+const redoes = () => (plan.redo && status.ready?.redo) || "";       // the ready show that would begin again
+
 function chainHead(chain) {
   const full = chain.length >= catalog.most;
   return [press("Add effect", addEffect, { className: "main", disabled: full, key: "add effect" }),
     el("span", { textContent: full ? `All ${catalog.most} places are taken` : chain.length ? `${chain.length} of ${catalog.most}` : "" }),
-    el("span", { className: "last" }, press("Undo", () => act("undo"), { disabled: !plan.undo }), press("Redo", () => act("redo"), { disabled: !plan.redo }),
+    el("span", { className: "last" }, press("Undo", () => act("undo"), { disabled: !plan.undo }), press(redoes() ? `Redo: ${redoes()}` : "Redo", () => act("redo"), { disabled: !plan.redo, key: "redo" }),
       press("Remove all", () => rechain({ do: "clear" }), { disabled: !chain.length }))];
 }
 
@@ -174,7 +176,7 @@ function drawEffects() {
   const names = up.map((each) => [each.id, each.name, each.effects.length]);
   fill($("fx-whose"), JSON.stringify([whose, names, plan.mapping.effects.length]), () => [["", "Everything", plan.mapping.effects.length], ...names].map(([id, name, count]) => press(count ? `${name} · ${count}` : name,
     () => { whose = id; openEffect = openKnob = ""; drawMapping(); }, { "aria-pressed": String(id === whose), style: { "--mark": id ? colorOf(id) : "var(--bone)" }, key: `whose ${id}` })));
-  fill($("fx-head"), JSON.stringify([whose, chain.length, plan.undo, plan.redo]), () => chainHead(chain));
+  fill($("fx-head"), JSON.stringify([whose, chain.length, plan.undo, plan.redo, redoes()]), () => chainHead(chain));
   fill($("fx-chain"), JSON.stringify([whose, chain, openEffect, openKnob]), () => (chain.length ? chain.map((each, at) => effectCard(each, at, chain.length)) : el("p", { textContent: EMPTY })));
   $("fx-layer").hidden = !now;
   if (now) fill($("fx-layer"), JSON.stringify([now.id, now.opacity, now.move, now.blend, openKnob === `opacity ${now.id}`]), () => layerMix(now));
@@ -213,7 +215,7 @@ async function glide(mix) {
     const place = glide.next;
     glide.next = null;
     const { error } = await post("/api/config", { mix: place });
-    if (error) toast(error);
+    if (error) { toast(error); takeBack(["mix"]); }
     await new Promise((done) => { setTimeout(done, 60); });
   }
   glide.busy = false;

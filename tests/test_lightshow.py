@@ -593,6 +593,11 @@ def test_the_card_follows_the_network(stage, monkeypatch):
     stage.studio.card_wish = 1
     stage.run(0.1)
     assert "192.168.4.1" in words
+    assert not card.led
+    stage.studio.card_page = 0
+    words.clear()
+    stage.run(0.1)
+    assert "TestNet" in words and "Then press right" not in words, "whoever leads the card with a page has nothing to press here"
     network |= {"wifi": "Home", "addresses": ["http://192.168.1.20"]}
     assert soon(stage, lambda: "In the Wi-Fi Home" in words)
     assert "192.168.1.20" in words and len(card.codes) == 3, "devices in the other network need nothing else, so their code comes first"

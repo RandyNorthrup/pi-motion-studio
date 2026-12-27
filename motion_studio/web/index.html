@@ -27,6 +27,7 @@
 </main>
 
 <div id="studio" hidden>
+  <p id="lost" class="lost" role="alert" hidden><b>No connection to the studio.</b> Nothing that you tap arrives there now. Is this device still in the same Wi-Fi? The page goes on by itself as soon as the studio answers.</p>
   <header class="top">
     <h1>Motion Studio</h1>
     <nav id="tabs" aria-label="Sections">
@@ -40,17 +41,21 @@
       <p id="problem" class="problem" role="status" hidden></p>
       <div id="stranger" class="problem line" role="status" hidden><span id="stranger-name"></span><button id="stranger-use" class="main">Use it</button></div>
       <article class="monitor">
-        <div class="screen" data-eye><img id="now-picture" alt=""><video id="eye" muted playsinline aria-label="What is on the projection now"></video><b id="black" hidden>Blackout</b><i id="left" aria-hidden="true"></i></div>
+        <div class="screen" data-eye><img id="now-picture" alt=""><video id="eye" muted playsinline aria-label="What is on the projection now"></video><p class="why" hidden></p><i id="left" aria-hidden="true"></i></div>
         <h2 id="now-name"></h2>
       </article>
       <div class="transport">
         <button id="back">Back</button>
         <button id="next" class="main">Next</button>
         <button id="stay" aria-pressed="false"><span id="stay-name">Stay on this one</span><small id="stay-help"></small></button>
-        <button id="blackout" aria-pressed="false">Blackout</button>
-        <button id="fade" aria-pressed="false">Fade out</button>
+        <button id="blackout" aria-pressed="false">Blackout<small></small></button>
+        <button id="fade" aria-pressed="false">Fade out<small></small></button>
         <button id="like" aria-pressed="false">Favorite</button>
         <button id="hide">Hide</button>
+      </div>
+
+      <div class="panel stack">
+        <label class="fader">Brightness <output></output><input type="range" min="0" max="100" step="5" data-setting="brightness" data-unit=" %"></label>
       </div>
 
       <div id="ready-now" class="panel stack ready-now"></div>
@@ -67,42 +72,51 @@
         <div class="beat"><b id="tempo"></b><div id="beats" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>
         <p id="track" hidden></p>
         <div class="taps"><button id="tap">Tap</button><button id="downbeat">Beat 1 now</button></div>
+        <p>If the light comes before the beat, tap Later. If it comes after the beat, tap Earlier.</p>
         <div class="nudge"><button data-nudge="-10">Later</button><span id="offset"></span><button data-nudge="10">Earlier</button></div>
       </div>
 
       <div class="panel stack">
         <h3>Sequence</h3>
-        <div class="choice" data-setting="show_order">
-          <button data-value="one">Hold</button><button data-value="loop">Loop</button><button data-value="shuffle">Shuffle</button>
-        </div>
-        <p id="order-help"></p>
-        <div id="cycle" class="stack">
-          <label class="fader">Change every <output></output><input type="range" min="5" max="600" step="5" data-setting="show_seconds" data-unit=" s"></label>
-          <div class="line"><h3>Play from</h3></div>
+        <p id="order-away" hidden></p>
+        <div id="order" class="stack">
+          <div class="choice" data-setting="show_order">
+            <button data-value="one">Hold</button><button data-value="loop">Loop</button><button data-value="shuffle">Shuffle</button>
+          </div>
+          <p id="order-help"></p>
+          <div id="cycle" class="stack" role="group" aria-label="Change every">
+            <div class="line"><span>Change every</span><output id="every"></output></div>
+            <div class="every">
+              <button data-every="-1" aria-label="More often">−</button>
+              <div class="choice" data-setting="show_seconds"><button data-value="10">10 s</button><button data-value="20">20 s</button><button data-value="30">30 s</button><button data-value="60">1 min</button><button data-value="300">5 min</button></div>
+              <button data-every="1" aria-label="Less often">+</button>
+            </div>
+          </div>
+          <h3>Play from</h3>
           <div class="choice" data-setting="show_pool">
             <button data-value="all">All</button><button data-value="best">Best</button><button data-value="liked">Favorites</button>
           </div>
-        </div>
-        <h3>Transition</h3>
-        <div class="choice" data-setting="show_change">
-          <button data-value="melt">Melt</button><button data-value="fade">Fade</button><button data-value="cut">Cut</button><button data-value="black">Black</button>
+          <p id="pool-help"></p>
+          <h3>Transition</h3>
+          <div class="choice" data-setting="show_change">
+            <button data-value="melt">Melt</button><button data-value="fade">Fade</button><button data-value="cut">Cut</button><button data-value="black">Black</button>
+          </div>
         </div>
       </div>
     </section>
 
     <section data-page="ready" class="stack ready">
       <div class="line ready-top"><button id="ready-back">Back</button><h2>Ready shows</h2></div>
-      <div class="panel stack ready-now"></div>
-      <div class="screen only-eye" data-eye></div>
+      <div class="ready-head"><div class="panel stack ready-now"></div><div class="screen only-eye" data-eye><p class="why" hidden></p></div></div>
       <div id="ready-wall" class="stack"></div>
     </section>
 
     <section data-page="library" class="stack">
       <div class="find">
         <input id="search" type="search" enterkeyhint="go" placeholder="Name or number" aria-label="Search visuals" autocomplete="off">
-        <div id="pool" class="choice">
+        <div class="show-me"><span>Show me</span><div id="pool" class="choice" role="group" aria-label="Show me">
           <button data-pool="all" aria-pressed="true">All</button><button data-pool="liked" aria-pressed="false">Favorites</button><button data-pool="hidden" aria-pressed="false">Hidden</button>
-        </div>
+        </div></div>
       </div>
       <p id="found"></p>
       <div id="visuals" class="visuals"></div>
@@ -117,17 +131,21 @@
         <div class="map-load"><span>Pi load</span><div class="meter" aria-hidden="true"><i id="map-load"></i></div><b id="map-percent"></b></div>
       </div>
       <div class="map-stage" data-eye>
+        <canvas id="map-room" width="0" height="0" aria-hidden="true" hidden></canvas>
         <svg id="map-canvas" tabindex="0" role="application" aria-label="Zones on the projection. Arrow keys move the chosen zone or corner."></svg>
         <div class="map-notes">
+          <p class="why" role="status" hidden></p>
           <p id="map-off" hidden></p>
           <p id="map-crowded" role="status" hidden>Too much for the Raspberry Pi. Turn a layer off, or let it show a picture or a color.</p>
+          <p id="map-room-note" role="status" hidden></p>
         </div>
         <div class="map-tools">
           <button id="map-zoom">Zoom</button>
           <button id="map-figure" aria-label="Add a ready shape">+ Shape</button><button id="map-text" aria-label="Add letters or a number">+ Text</button>
           <button data-add-zone="rectangle" aria-label="Add a rectangle">+ Rectangle</button><button data-add-zone="ellipse" aria-label="Add an ellipse">+ Ellipse</button><button data-add-zone="polygon" aria-label="Add a polygon">+ Polygon</button>
-          <button id="map-snap" aria-pressed="true">Snap</button><button id="map-outlines" aria-pressed="false">Outlines on the wall</button><button id="map-room" aria-pressed="true" hidden>Room</button>
+          <button id="map-snap" aria-pressed="true">Snap</button><button id="map-outlines" aria-pressed="false">Outlines on the wall</button><button id="map-camera" aria-pressed="false">Camera</button>
         </div>
+        <div id="map-room-tools" class="map-tools" hidden></div>
       </div>
       <div class="map-side">
         <div class="choice" role="group" aria-label="Parts of the mapping"><button data-part="zones">Zones</button><button data-part="layers">Layers</button><button data-part="setlists">Setlists</button></div>
@@ -139,7 +157,7 @@
 
     <section data-page="effects" class="effects">
       <div id="fx-off" class="problem line" hidden><span id="fx-told"></span><button id="fx-zones">Mapping on</button></div>
-      <div class="screen only-eye" data-eye></div>
+      <div class="screen only-eye" data-eye><p class="why" hidden></p></div>
       <div class="fx-main">
         <div id="fx-whose" class="chips" role="group" aria-label="Whose effects"></div>
         <div id="fx-head" class="line"></div>
@@ -198,10 +216,11 @@
     </section>
 
     <section data-page="system">
+      <div class="stack">
       <div class="panel stack">
         <h3>In front of people</h3>
         <label class="switch">Only the show on the projection <input type="checkbox" data-setting="live"></label>
-        <p>Keeps menus, notes and the outlines of the mapping off the projection. Nothing else changes, and this page works as always. At the projection, this is called Live, and the bar with the menus then opens when somebody holds the Menu button, Enter or the right mouse button.</p>
+        <p>Keeps menus, notes, codes and the outlines of the mapping off the projection. Nothing else changes, and this page works as always. At the projection, this is called Live, and the bar with the menus then opens when somebody holds the Menu button, Enter or the right mouse button.</p>
       </div>
       <div id="collection" class="panel stack" hidden>
         <h3 id="collection-title"></h3>
@@ -224,6 +243,8 @@
         <label class="fader">Show ahead of the music <output></output><input type="range" min="-500" max="500" step="10" data-setting="sync_offset" data-unit=" ms"></label>
         <p>Projectors take a moment. Raise this if the picture comes after the beat.</p>
       </div>
+      </div>
+      <div class="stack">
       <div id="osc-box" class="panel stack" hidden>
         <h3>TouchOSC and other OSC</h3>
         <div class="choice" data-setting="osc">
@@ -255,6 +276,8 @@
         </div>
         <details><summary>What each button does</summary><dl id="keys"></dl></details>
       </div>
+      </div>
+      <div class="stack">
       <div class="panel stack">
         <h3>Connect another device</h3>
         <figure class="code">
@@ -263,11 +286,11 @@
           <figcaption><b id="way-line"></b><span id="way-detail"></span></figcaption>
         </figure>
         <button id="way-next" hidden></button>
-        <label class="switch">Show this on the projection <input type="checkbox" data-setting="show_qr_overlay"></label>
+        <label class="switch">Show this on the projection <input id="on-the-wall" type="checkbox" data-setting="show_qr_overlay"></label>
       </div>
       <div class="panel stack">
         <h3>Defaults</h3>
-        <p>Puts all settings back to how they were at first, and takes away all effects. Favorites, mappings, setlists, the password, phones and computers stay. Undo on the Effects page brings the effects back.</p>
+        <p>Puts all settings back to how they were at first, ends a ready show, and takes away all effects. Favorites, mappings, setlists, the password, phones and computers stay. Undo on the Effects page brings the effects back.</p>
         <button id="reset">Reset all settings</button>
       </div>
       <form id="change-password" class="panel stack">
@@ -281,6 +304,7 @@
         <h3>Raspberry Pi</h3>
         <dl id="facts"></dl>
         <div class="line"><button id="home" hidden>Back to the home screen</button><button id="sign-out">Sign out</button></div>
+      </div>
       </div>
     </section>
   </div>
@@ -296,6 +320,7 @@
 <script src="/fingers.js"></script>
 <script src="/effects.js"></script>
 <script src="/mapping.js"></script>
+<script src="/camera.js"></script>
 <script src="/shows.js"></script>
 <script src="/sound.js"></script>
 <script src="/help.js"></script>

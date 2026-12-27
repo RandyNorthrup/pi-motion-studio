@@ -60,6 +60,7 @@ class ConnectCard:
     def __init__(self, gfx, invite=None):
         self.gfx, self.invite = gfx, invite     # ``invite`` gives the word that signs in the device that reads the code
         self.ways, self.codes, self.page = [], [], 0
+        self.wanted, self.led = None, False     # the number of the code that somebody has on their page, and whether that page leads this card
         self._looked, self._drawn, self._turned, self.current = -1e9, -1e9, 0.0, False
         self.picture, self.shown = None, None
         self._asked, self._found = threading.Event(), deque(maxlen=1)
@@ -81,7 +82,7 @@ class ConnectCard:
         """Take over what the other thread has found."""
         now = time.monotonic()
         if now - self._drawn > 5:       # the card has just come. What the network was like the last time does not count
-            self.current, self._looked, self.page = False, -1e9, 0
+            self.current, self._looked, self.page, self.led = False, -1e9, 0, False
             self._found.clear()
         self._drawn = now
         if now - self._looked >= self.LOOK:
@@ -98,13 +99,19 @@ class ConnectCard:
 
     def turn(self, step):
         """To the next code, or back."""
-        self.page, self._turned = (self.page + step) % max(1, len(self.ways)), time.monotonic()
+        self._to(self.page + step)
+
+    def _to(self, page, led=False):
+        self.page, self._turned, self.led, self.shown = page % max(1, len(self.ways)), time.monotonic(), led, None
 
     def draw(self, first_password="", joined=0.0):
         """``joined`` is when a device has come into the hotspot for the last time."""
         self._look()
         if not self.current:
             return              # it takes a moment
+        if self.wanted is not None:
+            wanted, self.wanted = self.wanted, None
+            self._to(wanted, led=True)
         if self.ways[self.page].joins and joined > self._turned:
             self.turn(1)
         ren, wanted = self.gfx.ren, (self.page, first_password)
@@ -124,7 +131,7 @@ class ConnectCard:
         gfx.plate(W / 2, 304, self.CODE, self.CODE, (255, 255, 255), 1.0, 8)
         if code is not None:
             gfx.picture(code, W / 2, 304, self.CODE - 24, self.CODE - 24)
-        lines = [(way.line, 32, WHITE), (way.detail, 24, SOFT), (f"Without a camera, the password is  {first_password}" if first_password and not way.joins else "", 24, AMBER), (way.hint, 24, SOFT)]
+        lines = [(way.line, 32, WHITE), (way.detail, 24, SOFT), (f"Without a camera, the password is  {first_password}" if first_password and not way.joins else "", 24, AMBER), ("" if self.led else way.hint, 24, SOFT)]
         lines = [line for line in lines if line[0]]
         for number, (line, size, color) in enumerate(lines):
             gfx.text(line, W / 2, 548 + number * 38, size, color, fit=room)

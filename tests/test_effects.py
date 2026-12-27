@@ -372,6 +372,25 @@ def test_faders_that_nobody_moves_are_not_counted_again(studio):
     assert fader.shares(moving, mover)["z", "c"] == 0.75
 
 
+def test_a_dark_projection_has_a_reason(stage):
+    """What the page says about a black picture, and what the renderer shows."""
+    begin(stage)
+    studio, white = stage.studio, Content("color", color=(255, 255, 255))
+    lower, upper = Layer("a", "Sky", white), Layer("b", "Front", white)
+    for layers, mix, words in (((lower, upper), 0, ""), ((replace(lower, side="a"),), 0, ""), ((replace(lower, side="a"),), 60, ""), ((replace(lower, side="a"),), 100, "crossfader is at B"),
+                               ((replace(lower, side="b"), replace(upper, side="b")), 0, "crossfader is at A"), ((replace(lower, blend="multiply"),), 0, "Sky is set to Multiply"),
+                               ((replace(lower, blend="darken"), replace(upper, blend="subtract")), 0, "Sky is set to Darken"), ((lower, replace(upper, blend="multiply")), 0, ""),
+                               ((replace(lower, side="b"), replace(upper, blend="multiply")), 0, "Front is set to Multiply"), ((replace(lower, on=False),), 0, "No zone"), ((replace(lower, opacity=0),), 0, "No zone"), ((), 0, "No zone")):
+        studio.apply({"mix": mix})
+        studio.plans.change(Mapping(layers, (Zone("z", "Wall", layers=tuple(layer.id for layer in layers)),)))
+        studio.plans.switch(True)
+        stage.run(1)
+        why = studio.status()["mapping"]["dark"]
+        assert words in why and bool(words) == bool(why) == (stage.gfx.ren.screenshot().max() < 8), (words, why)
+    studio.plans.switch(False)
+    assert studio.status()["mapping"]["dark"] == ""
+
+
 def test_the_crossfader_goes_to_the_other_side_by_itself(studio):
     fader = mixer.Crossfader(studio)
     studio.apply({"mix_seconds": 2})

@@ -17,6 +17,7 @@ from .paths import RESTS
 from .shapes import WHOLE, box, inverse, perspective, pixels, proportion, rectangle
 
 STILL = 3e-5            # of the stage. Corners that keep their distance as exactly as that have moved together
+STRETCH = 2.0           # how much larger or smaller an image may be shown while somebody sizes its shape
 
 _PLACE = """
 precision highp float; varying vec2 uv; varying vec3 spot; uniform float u_much;
@@ -76,13 +77,32 @@ def _turned(turn, flip):
     return matrix
 
 
-def _moved(box, shift, around):
-    """What a zone that travels covers now: (the rectangle to draw, two rows that lead from there into the image of its outline).
+def _then(first, second):
+    """Two ways as one. A way is (a, b, x, y): a place (p, q) goes to (a p - b q + x, b p + a q + y), so it may turn and size what moves along."""
+    a, b, x, y = first
+    cos, sin, right, down = second
+    return cos * a - sin * b, sin * a + cos * b, cos * x - sin * y + right, sin * x + cos * y + down
+
+
+def _way(old, new):
+    """The way that leads from corners to others, or None if the shape is another one now."""
+    from_x, from_y = (old - old.mean(0)).T
+    to_x, to_y = (new - new.mean(0)).T
+    size = float((from_x ** 2 + from_y ** 2).sum()) or 1.0
+    a, b = float((from_x * to_x + from_y * to_y).sum()) / size, float((from_x * to_y - from_y * to_x).sum()) / size
+    if not 1 / STRETCH <= math.hypot(a, b) <= STRETCH or max(np.abs(a * from_x - b * from_y - to_x).max(), np.abs(b * from_x + a * from_y - to_y).max()) > STILL * SCREEN_W:
+        return None
+    (x, y), (right, down) = old.mean(0).tolist(), new.mean(0).tolist()
+    return a, b, right - a * x + b * y, down - b * x - a * y
+
+
+def _moved(box, way, around):
+    """What a zone covers that is not where its image was made: (the rectangle to draw, two rows that lead from there into the image of its outline).
 
     With ``around`` that is the whole display.
     """
     left, top, right, bottom = box
-    cos, sin, x, y = shift
+    cos, sin, x, y = way
     if around:
         area = WHOLE
     else:
@@ -91,6 +111,8 @@ def _moved(box, shift, around):
         area = (max(0.0, math.floor(min(across))), max(0.0, math.floor(min(down))), min(WHOLE[2], math.ceil(max(across))), min(WHOLE[3], math.ceil(max(down))))
     wide, high, from_x, from_y = right - left, bottom - top, area[0] - x, area[1] - y
     size_x, size_y = area[2] - area[0], area[3] - area[1]
+    size = cos * cos + sin * sin
+    cos, sin = cos / size, sin / size       # the way back
     return area, ((cos * size_x / wide, sin * size_y / wide, (cos * from_x + sin * from_y - left) / wide),
                   (-sin * size_x / high, cos * size_y / high, (cos * from_y - sin * from_x - top) / high))
 
@@ -112,8 +134,9 @@ class Place:
     The image of a zone that travels has all of the outline, also what is outside of the display
     now, and a rim that is empty in every size. What lies beyond the image looks like that rim.
 
-    A shape that somebody moves takes its image along (``lent``), because a new one for each step costs more than the
-    whole zone. It then lies between the points of the display, so it gets one of its ``own`` as soon as it rests.
+    A shape that somebody moves, turns or sizes takes its image along (``lent``), because a new one for each step costs more
+    than the whole zone. It then lies between the points of the display, so it gets one of its ``own`` as soon as it rests.
+    ``box`` and ``first`` are where the image and the corners were made, and ``way`` leads from there to where they are now.
     """
 
     RIM = 12
@@ -121,7 +144,8 @@ class Place:
     def __init__(self, zone, before=None):
         self.zone, self.facts, self.made = zone, self._facts(zone), 0
         self.lent, self.own, self._warps, self._columns = False, None, {}, {}
-        self.points = points = pixels(zone.points)
+        self.points = self.first = points = pixels(zone.points)
+        self.way = None
         if before is not None and self._take_along(before):
             return
         left, top, right, bottom = box(points, 1)
@@ -137,13 +161,17 @@ class Place:
             self.mask = masks.Mask(outline, self.box, zone.soft * size / 2, zone.outside and not zone.travels)
 
     def _take_along(self, before):
-        """Go on with the image of an earlier place, if the outline is still the same or has only moved."""
+        """Go on with the image of an earlier place, if the outline is still the same or has only moved, or was turned and sized as a whole."""
         old, new = before.zone.points, self.zone.points
         if before.mask is None or before.facts[0] != self.facts[0] or len(old) != len(new):
             return False
         x, y = new[0][0] - old[0][0], new[0][1] - old[0][1]
-        if any(abs(b[0] - a[0] - x) > STILL or abs(b[1] - a[1] - y) > STILL for a, b in zip(old, new, strict=True)):
-            return False
+        if before.way or any(abs(b[0] - a[0] - x) > STILL or abs(b[1] - a[1] - y) > STILL for a, b in zip(old, new, strict=True)):
+            way = _way(before.first, self.points) if self.zone.travels or not self.zone.outside and _within(before.box) else None
+            if way is None:
+                return False
+            self.masked, self.mask, self.box, self.first, self.way, self.lent = True, before.mask, before.box, before.first, way, True
+            return True
         left, top, right, bottom = before.box
         moved = left + x * SCREEN_W, top + y * SCREEN_H, right + x * SCREEN_W, bottom + y * SCREEN_H
         if x or y:
@@ -262,15 +290,15 @@ class Compositor:
         if not place.visible or much <= 0:
             return
         area, values, travels = place.box, {}, place.zone.travels
-        if travels:
-            area, (values["u_across"], values["u_down"]) = _moved(place.box, shift, place.zone.outside)
+        if travels or place.way:
+            area, (values["u_across"], values["u_down"]) = _moved(place.box, _then(place.way, shift) if place.way else shift, place.zone.outside)
             if area[2] - area[0] < 1 or area[3] - area[1] < 1:
                 return      # it is not on the stage now
         color = picture if isinstance(picture, tuple) else None
         clear = isinstance(picture, Texture) and picture.fmt == RGBA or getattr(getattr(picture, "tex", None), "clear", False)  # a picture may have holes, and a visual has none
         blend = self.ren.blend(blend)
         edge = color is None and place.zone.fit == "contain"
-        shader = self.ren.patch_shader(_shader(color is not None, clear, place.masked, edge, blend == "darken", travels, travels and place.zone.outside))
+        shader = self.ren.patch_shader(_shader(color is not None, clear, place.masked, edge, blend == "darken", bool(travels or place.way), travels and place.zone.outside))
         if color is not None:
             textures, warp = [None], _UNIT
             values["u_color"] = tuple(c / 255 for c in color)

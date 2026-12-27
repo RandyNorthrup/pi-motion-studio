@@ -88,7 +88,7 @@ A ready show is a complete light show: shapes, words, movement in time with the 
 3. **Start.** The show runs by itself. **Next part** goes on when you want it to.
 4. **Make it yours.** The editor for the mapping opens with everything in it. Move, change or delete what you like, and save it under a name.
 
-Nothing of yours is lost. **Undo** brings back what was there before, what you saved stays, and a setup that you had not saved is kept under a name of its own. The studio remembers the words for the next time.
+Nothing of yours is lost. **End this show** brings back what was there before, what you saved stays, and a setup that you had not saved is kept under a name of its own. The studio remembers the words for the next time.
 
 Every ready show is made for a Raspberry Pi 3 Model B+: it plays one visual at a time and has few zones. `python3 scripts/bench_shows.py` measures all of them on your device.
 
@@ -96,7 +96,7 @@ Every ready show is made for a Raspberry Pi 3 Model B+: it plays one visual at a
 
 ![The Mapping page with zones on a picture of the room](docs/screenshots/mapping.jpg)
 
-**Zones** are places on your stage, **layers** are the pictures that play there. Drag a zone onto a thing in your room, with the light on the wall as your guide. **Find shapes** does the first part of the work: with a camera at the Raspberry Pi, the projector shows stripes for half a minute, and the studio proposes the zones. Everything can be undone, and a mapping can be saved for each place where you play.
+**Zones** are places on your stage, **layers** are the pictures that play there. Drag a zone onto a thing in your room, with the light on the wall as your guide. **Find shapes** does the first part of the work: with a camera at the Raspberry Pi, the projector shows stripes for half a minute, and the studio proposes the zones. **Camera** puts the live picture of the room behind the shapes on the page, so that you can draw on it. Everything can be undone, and a mapping can be saved for each place where you play.
 
 A Raspberry Pi 3 Model B+ shows about three demanding visuals at once. The studio measures that all the time and draws layers with fewer points before any picture comes late.
 

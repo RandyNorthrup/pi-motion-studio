@@ -53,7 +53,7 @@ def test_a_show_is_chosen_with_a_controller(stage, player, gallery):
     stage.run(0.2)
     assert plans.on and not stage.studio.show_wish
     player.press("DPAD_LEFT", "DPAD_LEFT")
-    assert list(gallery._buttons())[gallery.row][0] == "undo" and "My setup 1" in list(gallery._buttons())[gallery.row][2]
+    assert list(gallery._buttons())[gallery.row][0] == "end" and "My setup 1" in list(gallery._buttons())[gallery.row][2]
     player.press("A")
     assert plans.mapping == before and not desk.open and not plans.saved
 

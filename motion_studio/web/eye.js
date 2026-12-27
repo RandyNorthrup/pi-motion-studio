@@ -32,12 +32,12 @@ function closeEye() {
 }
 
 async function openEye() {
-  const cancel = new AbortController(), mine = eye.run += 1, { video } = eye;
+  const cancel = new AbortController(), mine = eye.run += 1, key = csrf, { video } = eye;
   eye.news = Date.now() + 15000;              // the first picture may take longer
   eye.stop = () => { eye.run += 1; cancel.abort(); video.removeAttribute("src"); video.srcObject = null; video.load(); };
   try {
     const answer = await fetch("/live.mp4", { cache: "no-store", signal: cancel.signal });
-    if (answer.ok) await feedEye(answer, mine); else if (answer.status === 401) signedOut();
+    if (answer.ok) await feedEye(answer, mine); else if (answer.status === 401) refused(key);
   } catch (reason) {
     if (mine === eye.run) console.info("no video of the projection:", reason);
   }

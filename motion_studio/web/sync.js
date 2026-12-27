@@ -22,11 +22,11 @@ function showSync(state) {
   $("osc-box").hidden = !state?.osc;
   if (!state) return;
   text("tempo", state.tempo ? state.tempo.toFixed(1) : "");
-  text("beat-from", Date.now() < tapping && !state.tempo ? "Go on: tap with each beat" : state.title || "Nobody gives a beat. Tap along.");
+  text("beat-from", Date.now() < tapping && !state.tempo ? "Go on: tap with each beat" : state.title || (state.tempo ? "Goes on with the last tempo" : "Nobody gives a beat. Tap along."));
   $("downbeat").disabled = !state.tempo;
   $("track").hidden = !state.track;
   text("track", state.track ? [state.track.artist, state.track.title].filter(Boolean).join(" – ") : "");
-  text("offset", `${status.sync_offset > 0 ? "+" : ""}${status.sync_offset} ms`);
+  text("offset", status.sync_offset ? `${Math.abs(status.sync_offset)} ms ${status.sync_offset > 0 ? "earlier" : "later"}` : "On time");
   follow(state);
 
   const there = new Map(state.sources.map((source) => [source.name, source]));

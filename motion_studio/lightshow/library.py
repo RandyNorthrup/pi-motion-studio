@@ -216,6 +216,11 @@ class Library:
         rows = self._rows(f"{_LIKED}, {_HIDDEN}", "id = ?", (number,))
         return tuple(map(bool, rows[0])) if rows else None
 
+    def strobes(self, number):
+        """Whether a picture flashes so often that it can cause seizures."""
+        rows = self._rows("flashes", "id = ?", (number,))
+        return bool(rows) and rows[0][0] > STROBE
+
     def judge(self, number, *, liked=None, hidden=None):
         """Remember what somebody thinks of a picture. Returns False if there is no such picture."""
         with self._lock:    # in one step, because somebody else may judge it at the same time

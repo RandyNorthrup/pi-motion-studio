@@ -21,7 +21,7 @@ def get_ready(handler, _query):
 
 
 def post_ready(handler, data):
-    """Start a show, or bring back what was there before it."""
+    """Start a show, or end it, which brings back what was there before."""
     shows, action = handler.studio.shows, data.get("action")
     if action == "start":
         words = data.get("words")
@@ -33,14 +33,14 @@ def post_ready(handler, data):
             said = str(error)
             handler.refuse(409, said[:1].upper() + said[1:])
             return
-    elif action == "undo":
-        if not shows.back():
-            handler.refuse(409, "Something has been changed since then. Undo on the Mapping page goes back step by step.")
+    elif action == "end":
+        if not shows.end():
+            handler.refuse(409, "No ready show is on")
             return
     else:
         handler.refuse(400, "Unknown action")
         return
-    handler.json({"ok": True, **shows.state()})
+    handler.json({"ok": True, **shows.state(), "kept": shows.kept})
 
 
 def get_picture(handler, path):

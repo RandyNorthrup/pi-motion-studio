@@ -11,7 +11,7 @@
 .taps { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }
 .taps button { min-height: 72px; }
 #tap { font-size: 1.4rem; }
-.nudge { display: grid; grid-template-columns: 1fr minmax(84px, auto) 1fr; gap: 8px; align-items: center; text-align: center; }
+.nudge { display: grid; grid-template-columns: 1fr minmax(96px, auto) 1fr; gap: 8px; align-items: center; text-align: center; }
 .nudge span { color: var(--soft); font-variant-numeric: tabular-nums; }
 #sync-sources small { text-align: right; font-variant-numeric: tabular-nums; }
 .button { flex: 1; min-height: 52px; display: grid; place-items: center; padding: 6px 16px; background: var(--key); border-radius: 6px; color: var(--bone); font-weight: 600; text-decoration: none; }

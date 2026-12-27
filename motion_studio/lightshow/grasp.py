@@ -9,6 +9,7 @@ import math
 
 import numpy as np
 
+from ..engine.render import SCREEN_H, SCREEN_W
 from . import forms, shapes
 from .gestures import Hands, carried
 from .mapping import FAR
@@ -64,8 +65,8 @@ def nearest(points, x, y, reach):
 
 def _saved(places, before):
     """Places as they are kept. What has not moved stays exactly as it was."""
-    fresh = (np.asarray(places, np.float64) / shapes.STAGE).round(5).tolist()
-    return tuple(old if math.dist(old, new) < 1e-5 else tuple(new) for old, new in zip(before, fresh, strict=True))
+    fresh = [(round(x / SCREEN_W, 5), round(y / SCREEN_H, 5)) for x, y in (places.tolist() if isinstance(places, np.ndarray) else places)]
+    return tuple(old if math.dist(old, new) < 1e-5 else new for old, new in zip(before, fresh, strict=True))
 
 
 class Sight:
@@ -195,7 +196,8 @@ class Grasp:
         points = shapes.pixels(zone.points)
         path = shapes.pixels(zone.path) if zone.path else None
         main = path if self.travels and path is not None else points
-        how = self.hands.change(grip, slack=TWIST, least=min(1.0, LEAST / max(1e-6, float(np.ptp(main, 0).min()))))
+        thin = min(max(line) - min(line) for line in main.T.tolist())
+        how = self.hands.change(grip, slack=TWIST, least=min(1.0, LEAST / max(1e-6, thin)))
         if how is None:
             return None
         if main is path:
@@ -203,10 +205,10 @@ class Grasp:
             along = fresh[0] - path[0]
             return {"path": _saved(fresh, zone.path), "points": _saved(points + along, zone.points),
                     **({"frame": _saved(shapes.pixels(zone.frame) + along, zone.frame)} if zone.frame else {})}
-        fresh = np.array(carried(how, points.tolist()))
+        fresh = carried(how, points.tolist())
         changes = {"points": _saved(fresh, zone.points)}
         if zone.frame:
             changes["frame"] = _saved(carried(how, shapes.pixels(zone.frame).tolist()), zone.frame)
         if path is not None:
-            changes["path"] = _saved(np.clip(path + fresh.mean(0) - points.mean(0), shapes.STAGE * -FAR, shapes.STAGE * (1 + FAR)), zone.path)
+            changes["path"] = _saved(np.clip(path + np.mean(fresh, 0) - points.mean(0), shapes.STAGE * -FAR, shapes.STAGE * (1 + FAR)), zone.path)
         return changes
