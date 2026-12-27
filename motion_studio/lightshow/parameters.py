@@ -10,10 +10,12 @@ from functools import partial
 import math
 import threading
 
-from .board import FAVORITES, LAYERS, SCENES, SETLISTS, ZONES
+from ..settings import Number, Switch
+from .board import FAVORITES, INPUTS, LAYERS, OUTPUTS, SCENES, SETLISTS, ZONES
 from .effects import KNOBS, MOST
 from .mapping import BLENDS, CHANGES, Content, rewired
 from .shows import CATALOG
+from .sounds import STRIP, WAY, level_at, share
 
 KINDS = "float", "int", "bool", "choice", "trigger"
 MOST_VISUALS = 9_999_999    # the highest number that a visual can have
@@ -236,7 +238,52 @@ def controls(studio):
                 add(knob, "float", "", lambda see=see, number=number: standing(see(), number),
                     lambda to, change=change, knob=knob, number=number: change("turn", gesture=knob, turns=[[number, to]]),
                     named=False, text=False, of=mapping)
+    _sound(add, studio)
     return table
+
+
+def _sound(add, studio):
+    """The sound mixer: its inputs by their places there, and the outputs in their order."""
+    board, sounds = studio.board, studio.sounds
+    units = {"gain": " dB", "bass": " dB", "middle": " dB", "treble": " dB", "gate": " dB", "low_cut": " Hz", "middle_at": " Hz", "even": "%", "late": " ms"}
+
+    def strip(path, settings, see, write):
+        for name, setting in settings.items():
+            def get(name=name):
+                one = see()
+                return None if one is None else share(one["level"]) if name == "level" else one[name]
+
+            def put(value, name=name):
+                if one := see():
+                    write(one, name, level_at(value) if name == "level" else value)
+            label, about = name.replace("_", " ").capitalize(), {"named": False, "of": board.desk}
+            if name == "level":
+                add(f"{path}/level", "float", label, get, put, text=False, **about)
+            elif isinstance(setting, Number):
+                add(f"{path}/{name}", "int", label, get, put, setting.low, setting.high, unit=units.get(name, ""), **about)
+            elif isinstance(setting, Switch):
+                add(f"{path}/{name}", "bool", label, get, put, **about)
+            else:
+                add(f"{path}/{name}", "choice", label, get, put, choices=setting.options, **about)
+
+    def set_input(one, name, value):
+        if name == "picture":
+            studio.ears.show(one["id"], value)
+        else:
+            sounds.set(one["id"], **{name: value})
+
+    def set_output(one, name, value):
+        if name == "on":
+            sounds.switch(one["id"], value, studio.ears.speakers)
+        else:
+            sounds.set_way(one["id"], **{name: value})
+
+    for number in range(INPUTS):
+        strip(f"/sound/{number + 1}", STRIP, partial(board.heard, number), set_input)
+    for number in range(OUTPUTS):
+        strip(f"/sound/out/{number + 1}", {"on": Switch(True), **WAY}, partial(board.played, number), set_output)
+    add("/sound/out/level", "float", "All outputs", lambda: share(sounds.master), lambda place: sounds.set_master(level_at(place)), text=False)
+    add("/sound/auto", "bool", "Best input by itself", lambda: sounds.auto, lambda on: sounds.listen(*() if on or studio.ears is None else studio.ears.heard))
 
 
 def going_to(studio):

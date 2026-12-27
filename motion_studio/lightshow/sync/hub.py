@@ -45,7 +45,7 @@ class Sync:
             for parts in self._parameters():
                 registry.add(make(*parts))
             board = studio.board
-            self.osc = Osc(self.loop, registry, self.announcer, paired=studio.osc_paired, news=[(self._news, 0.0), (board.quick, 0.1), (board.effects, 0.1), (board.points, 0.05), (board.slow, 1.0)],
+            self.osc = Osc(self.loop, registry, self.announcer, paired=studio.osc_paired, news=[(self._news, 0.0), (board.quick, 0.1), (board.effects, 0.1), (board.mixer, 0.1), (board.points, 0.05), (board.slow, 1.0)],
                            tablets=Tablets(studio))
             self.osc.welcome = lambda address: self.pair(address, True)
             own = str(load_wifi_info()["bluetooth"]).removeprefix("http://")

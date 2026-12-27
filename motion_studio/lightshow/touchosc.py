@@ -23,7 +23,7 @@ import uuid
 import zlib
 
 from ..pace import easy
-from .board import FAVORITES, LAYERS, SCENES, SETLISTS, ZONES
+from .board import FAVORITES, INPUTS, LAYERS, OUTPUTS, SCENES, SETLISTS, ZONES
 from .effects import KNOBS, MOST
 from .mapping import MOST_POINTS, MOST_ZONES
 from .osc import ALIVE, ASK, HELLO
@@ -1030,12 +1030,78 @@ class Layout:
             self.within(frame, lambda inside, number=number: self.press(inset(inside, 1), f"/mapping/load/{number}", "", f"/mapping/load/{number}/label", lines=True),
                         there=f"/mapping/load/{number}/there")
 
+    def mixer(self, area):
+        """The sound: a strip for each input and each output."""
+        head, rest = split(inset(area, 12), 56, 1, across=False)
+        self.moves(head)
+        columns = grid(rest, INPUTS + OUTPUTS + 1)
+        for number, frame in enumerate(columns[:INPUTS], 1):
+            self.within(frame, lambda inside, number=number: self.channel(inside, f"/sound/{number}", f"Input {number}", ("picture", "speaker", "mute", "solo")), there=f"/sound/{number}/there")
+        for number, frame in enumerate(columns[INPUTS:-1], 1):
+            self.within(frame, lambda inside, number=number: self.channel(inside, f"/sound/out/{number}", f"Output {number}", ("on", "mute")), there=f"/sound/out/{number}/there")
+        self.within(columns[-1], lambda inside: self.channel(inside, "/sound/out", "All outputs", ()))
+
+    def moves(self, frame):
+        """What moves the picture, and how loud that is."""
+        auto, now, level = split(frame, *((150, 1, 60) if self.phone else (230, 0.5, 0.5)))
+        self.switch(auto, "/sound/auto", "Best by itself" if self.phone else None)
+        self.text(now, "", "/sound/input", align=1, size=self.usual, lines=self.phone)
+        self.add(meter(inset(level, 8), "/sound/level"))
+
+    def channel(self, frame, path, name, switches):
+        """An input or an output with a standing fader. All have room for the same switches, so that the faders are of one length."""
+        self.add(box(frame))
+        head, level, said, *keys = split(inset(frame, 6), 64, 1, 24, *[50] * 4, across=False, gap=6)
+        self.text(head, name, "" if name == "All outputs" else f"{path}/name", color=BONE, lines=True)
+        way, loud = split(level, 1, 14, gap=8)
+        self.level(way, f"{path}/level")
+        self.add(meter(loud, f"{path}/meter"))
+        self.text(said, "", f"{path}/level/text", color=BONE)
+        self.lamps(keys, path, switches)
+
+    def lamps(self, frames, path, switches):
+        colors = {"picture": GREEN, "mute": RED, "solo": BLUE}
+        for frame, what in zip(frames, switches, strict=False):
+            self.switch(frame, f"{path}/{what}", {"speaker": "Speakers"}.get(what), color=colors.get(what, LIT), size=self.small)
+
+    def channel_row(self, frame, path, name, switches):
+        """The same for a phone: the fader lies."""
+        self.add(box(frame))
+        if len(switches) == 4:
+            head, level, loud, keys = split(inset(frame, 5), 24, 0.5, 10, 0.5, across=False, gap=5)
+        else:       # there is room for them beside the fader
+            head, level, loud = split(inset(frame, 5), 24, 1, 10, across=False, gap=5)
+            level, keys = split(level, 0.6, 0.4)
+        words, said = split(head, 0.7, 0.3)
+        self.text(words, name, "" if name == "All outputs" else f"{path}/name", size=self.usual, color=BONE, align=1)
+        self.text(said, "", f"{path}/level/text", align=3)
+        self.level(level, f"{path}/level")
+        self.add(meter(loud, f"{path}/meter"))
+        self.lamps(grid(keys, len(switches) or 1, gap=6), path, switches)
+
+    def sound(self, area):
+        """On a phone, the beat and the mixer have one page together."""
+        def inputs(first):
+            def fill(inside):
+                head, rest = split(inset(inside, 6), 48, 1, across=False)
+                self.moves(head)
+                for number, frame in enumerate(grid(rest, 1, INPUTS // 2, 6), first):
+                    self.within(frame, lambda one, number=number: self.channel_row(one, f"/sound/{number}", f"Input {number}", ("picture", "speaker", "mute", "solo")), there=f"/sound/{number}/there")
+            return fill
+
+        def outputs(inside):
+            *frames, last = grid(inset(inside, 6), 1, OUTPUTS + 1, 6)
+            for number, frame in enumerate(frames, 1):
+                self.within(frame, lambda one, number=number: self.channel_row(one, f"/sound/out/{number}", f"Output {number}", ("on", "mute")), there=f"/sound/out/{number}/there")
+            self.within(last, lambda one: self.channel_row(one, "/sound/out", "All outputs", ()))
+        self.pager(area, [("Beat", self.beat), ("In 1–4", inputs(1)), ("In 5–8", inputs(5)), ("Out", outputs)], size=self.inner, name="sounds")
+
     def beat(self, area):
         area = inset(area, 10 if self.phone else 12)
-        head, lights, keys, fine, sources, *foot = split(area, *((0.2, 50, 0.4, 0.13, 0.27, 72, 72) if self.phone else (0.28, 64, 0.32, 0.16, 0.24, 78)), across=False)
+        head, lights, keys, fine, sources, *foot = split(area, *((0.2, 44, 0.3, 0.14, 0.36, 66, 66) if self.phone else (0.28, 64, 0.32, 0.16, 0.24, 78)), across=False)
         self.add(box(head))
         number, about = split(inset(head, 8), 0.44, 0.56)
-        self.text(number, "–", "/sync/bpm", size=52 if self.phone else 88, color=BONE)
+        self.text(number, "–", "/sync/bpm", size=42 if self.phone else 88, color=BONE)
         source, track = split(about, 0.4, 0.6, across=False, gap=0)
         self.text(source, "", "/sync/now", size=self.usual if self.phone else self.large, color=AMBER, align=1)
         self.text(track, "", "/sync/track", align=1, lines=True)
@@ -1052,10 +1118,10 @@ class Layout:
         self.slide(two[1], "/sync/tempo", "Tempo by hand")
 
     def build(self):
-        pages = [("Show", self.show), ("Visuals", self.visuals), ("Layers", self.layers), ("Effects", self.effects), ("Zones", self.zones), ("Setlists", self.setlists), ("Beat", self.beat)]
+        pages = [("Show", self.show), ("Visuals", self.visuals), ("Layers", self.layers), ("Effects", self.effects), ("Zones", self.zones), ("Setlists", self.setlists), ("Beat", self.beat), ("Sound", self.mixer)]
         if self.phone:
             pages[1:1] = [("Hands", self.hands)]
-            pages[4], pages[6] = ("FX", self.effects), ("Sets", self.setlists)
+            pages[4], pages[6:] = ("FX", self.effects), [("Sets", self.setlists), ("Sound", self.sound)]
         self.top()
         self.pager((0, self.bar, self.wide, self.high - self.bar), pages, size=self.tabs, bottom=self.phone)
         self.offline()

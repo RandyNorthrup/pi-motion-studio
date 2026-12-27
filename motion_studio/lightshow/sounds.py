@@ -4,6 +4,7 @@ What moves the picture is either found by itself (``auto``), or as somebody has 
 """
 
 import itertools
+import math
 import threading
 
 from ..settings import Choice, Number, Switch
@@ -37,6 +38,16 @@ def level_at(place):
     """The level in dB of a place of a fader. It likes to stay at 0."""
     level = _between(TAPER, place, 0, 1)
     return 0 if abs(level) < 0.7 else round(level * 2) / 2
+
+
+def on_meter(peak):
+    """Where the light of a meter ends, from 0 to 1. ``peak`` is from 0 to 1 too."""
+    return min(1.0, max(0.0, 1 - 20 * math.log10(max(peak, 1e-5)) / OFF))
+
+
+def decibels(level):
+    """For people."""
+    return "Off" if level <= OFF else f"{level:+g} dB" if level else "0 dB"
 
 
 def _between(table, x, of, to):

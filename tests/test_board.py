@@ -5,7 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from motion_studio.lightshow import board as board_module, effects
+from band import LINE, PHONE, WEBCAM, Band
+from motion_studio.lightshow import board as board_module, ears, effects
 from motion_studio.lightshow.board import FAVORITES, LAYERS, SCENES, SETLISTS, ZONES
 from motion_studio.lightshow.mapping import BLENDS, Content, Entry, Layer, Mapping, Setlist, Zone
 
@@ -276,3 +277,53 @@ def test_a_studio_that_has_just_been_switched_on(studio):
     ears, studio.ears = studio.ears, None
     assert studio.board.slow()["/sound/input"] == ""
     studio.ears = ears
+
+
+# -- the sound mixer ---------------------------------------------------------------------------------------
+@pytest.fixture
+def mixing(studio, monkeypatch):
+    """A studio with a recorder, a webcam and a phone at its mixer, and two outputs."""
+    for name in "record", "player":
+        monkeypatch.setattr(ears, name, getattr(ears, name))
+    studio.band = Band(studio.ears, (LINE, WEBCAM, PHONE))
+    return studio
+
+
+def test_the_mixer_from_outside(mixing):
+    table, sounds, board = mixing.parameters, mixing.sounds, mixing.board
+    names = [board.mixer()[f"/sound/{number}/name"] for number in range(1, 5)]
+    assert names == [LINE.name, WEBCAM.name, PHONE.name, ""] and board.mixer()["/sound/4/there"] == 0 == board.mixer()["/sound/out/3/there"]
+    for path, value, name, after in (("level", 0.5, "level", -12), ("mute", 1, "mute", True), ("bass", 6, "bass", 6), ("side", "mixed", "side", "mixed"), ("low_cut", 5000, "low_cut", 400), ("voice", 1, "voice", True)):
+        table.set(f"/sound/2/{path}", value)
+        assert sounds.channel("webcam")[name] == after
+    assert table.get("/sound/2/level").get() == 0.5 and board.mixer()["/sound/2/level/text"] == "-12 dB"
+    table.set("/sound/8/level", 1)
+    assert table.get("/sound/8/level").get() is None, "there is no such input"
+    table.set("/sound/2/picture", 1)
+    mixing.band.play(0.1)
+    assert set(mixing.ears.heard) == {"webcam", PHONE.id} and not table.get("/sound/auto").get()
+    table.set("/sound/auto", 1)
+    assert sounds.auto
+    table.set("/sound/auto", 0)
+    assert set(sounds.chosen) == set(mixing.ears.heard), "what moves the picture now goes on"
+
+
+def test_the_outputs_from_outside(mixing):
+    table, sounds, board = mixing.parameters, mixing.sounds, mixing.board
+    assert [table.get(f"/sound/out/{number}/on").get() for number in (1, 2, 3)] == [True, False, None]
+    table.set("/sound/out/2/on", 1)
+    table.set("/sound/out/2/late", 40)
+    table.set("/sound/out/level", 0.75)
+    assert sounds.out == ["hdmi", "jack"] and sounds.way("jack")["late"] == 40 and sounds.master == 0 and board.mixer()["/sound/out/level/text"] == "0 dB"
+    mixing.band.play(0.5)
+    seen = board.quick()
+    assert 0.5 < seen["/sound/1/meter"] <= 1 and 0.5 < seen["/sound/out/2/meter"] <= 1 and seen["/sound/7/meter"] == 0 < seen["/sound/out/meter"]
+
+
+def test_the_mixer_is_not_described_again_while_nothing_changes(mixing):
+    board, (stamp, _) = mixing.board, mixing.parameters.changed()
+    before = board.mixer()
+    mixing.band.play(0.3)
+    assert board.mixer() is before
+    mixing.sounds.set("line", level=-3)
+    assert board.mixer() is not before and mixing.parameters.changed(stamp)[1] == {"/sound/1/level": pytest.approx(0.6875)}

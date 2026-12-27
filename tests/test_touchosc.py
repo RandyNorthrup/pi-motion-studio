@@ -42,6 +42,7 @@ LEFT_OUT = {
     r"/zone/\d+/soft": "edges are set up before the show",
     r"/zone/\d+/moves": "paths are set up before the show, and a zone without one has nothing to stop",
     r"/show/number": "a fader through all numbers would be no use. Other programs type them",
+    r"/sound/\d/(gain|low_cut|bass|middle|middle_at|treble|pan|side|even|gate|voice)|/sound/out/\d/(side|late)": "tone, sides and delays are set up before the show, at the mixer in the controls",
     r"/ready/(show|undo)": "a ready show is chosen by its picture. During the show, a wrong touch must not take away everything",
 }
 
@@ -139,9 +140,9 @@ def test_the_file_has_the_structure_of_those_of_the_app(root):
 def test_pages(root, size):
     names = ["/".join(trail) for trail, _ in pages(root)]
     if size == "tablet":
-        assert [name for name in names if "/" not in name] == ["Show", "Visuals", "Layers", "Effects", "Zones", "Setlists", "Beat"]
+        assert [name for name in names if "/" not in name] == ["Show", "Visuals", "Layers", "Effects", "Zones", "Setlists", "Beat", "Sound"]
     else:
-        assert [name for name in names if "/" not in name] == ["Show", "Hands", "Visuals", "Layers", "FX", "Zones", "Sets", "Beat"]
+        assert [name for name in names if "/" not in name] == ["Show", "Hands", "Visuals", "Layers", "FX", "Zones", "Sets", "Sound"]
     assert len(set(names)) == len(names)
 
 
@@ -217,7 +218,7 @@ def told(studio):
     return {
         *(parameter.path for parameter in paths), *(f"{parameter.path}/text" for parameter in paths if parameter.kind != "bool"), *(f"{parameter.path}/label" for parameter in paths if parameter.named),
         *(f"{parameter.path}/{choice}" for parameter in paths for choice in parameter.choices),
-        *studio.sync._news(), *full(studio).quick(), *full(studio).slow(), *studio.board.effects(), *studio.board.points(), tablets.CHOSEN,
+        *studio.sync._news(), *full(studio).quick(), *full(studio).slow(), *studio.board.effects(), *studio.board.mixer(), *studio.board.points(), tablets.CHOSEN,
     }
 
 
@@ -276,7 +277,7 @@ def test_faders_have_the_range_of_their_parameters_and_show_the_state(studio, ro
         assert (osc.find("receive").text == "0") == address.startswith("/hand/")
         assert written(node, "response") == "1", "a touch must not make the light jump"
         faders += 1
-    assert faders == 5 + 3 + board.LAYERS + board.ZONES + 2 + (board.LAYERS + 1) * MOST * (1 + KNOBS), "also the crossfader and its time, and the effects"
+    assert faders == 5 + 3 + board.LAYERS + board.ZONES + 2 + (board.LAYERS + 1) * MOST * (1 + KNOBS) + board.INPUTS + board.OUTPUTS + 1, "also the crossfader and its time, the effects, and the sound mixer"
 
 
 def test_what_somebody_calls_things_never_gets_into_the_file(studio, size):

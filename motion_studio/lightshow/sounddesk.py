@@ -4,13 +4,12 @@ Each input and each output is a row with its fader, its meter, and what can be s
 mixer, and everything about one of them.
 """
 
-import math
 from time import monotonic
 
 from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, GREEN, KEY, RED, SOFT, WHITE
 from .rows import Row, Rows
-from .sounds import OFF, SIDES, STRIP, WAY, level_at, share
+from .sounds import OFF, SIDES, STRIP, WAY, decibels, level_at, on_meter, share
 
 KEYS = {
     **{f"{device}{way}": way for device in ("", "pad ", "stick ") for way in ("up", "down", "left", "right")},
@@ -59,10 +58,6 @@ LABELS = {
 STRIP_PAGE = "level", "picture", "speaker", "mute", "solo", "gain", "low_cut", "bass", "middle", "middle_at", "treble", "side", "pan", "voice", "even", "gate"
 
 
-def decibels(value):
-    return "Off" if value <= OFF else f"{value:+g} dB" if value else "0 dB"
-
-
 def _hertz(value):
     return f"{value / 1000:g} kHz" if value >= 1000 else f"{value} Hz"
 
@@ -71,11 +66,6 @@ SAYS = {
     "low_cut": lambda value: _hertz(value) if value else "Off", "middle_at": _hertz, "pan": lambda value: f"{abs(value)} % {'left' if value < 0 else 'right'}" if value else "Middle",
     "even": lambda value: f"{value} %", "gate": lambda value: "Off" if value <= STRIP["gate"].low else f"{value} dB", "late": lambda value: f"{value} ms", "side": SIDE_NAMES.get,
 }
-
-
-def on_meter(peak):
-    """Where the light of a meter ends, from 0 to 1."""
-    return min(1.0, max(0.0, 1 - 20 * math.log10(max(peak, 1e-5)) / OFF))
 
 
 class SoundDesk(Rows):
