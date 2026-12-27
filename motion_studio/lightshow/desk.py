@@ -66,7 +66,9 @@ SURE = 3.0              # seconds in which something has to be pressed again
 POINTER = 2.5           # seconds until the pointer of the mouse disappears
 SWIPED = {"list", "sound", "effects"}   # pages with more than has room: a finger that moves on goes through them, and one that is lifted where it came down presses
 SLACK, SWIPE, SCROLL = 16, 90, 40       # points: a finger is never quite still, how far it goes for another page, and for another row
+FLICK, FLICKED = 160, 0.6              # points that a finger goes to the side for another visual, and the seconds in which it does so
 LOW = H - 60            # below here the mouse opens the bar
+SIDES = 0.35            # of a button in the bar: where a finger goes back or on
 COLUMNS, ROWS = 4, 3
 CARD, STEP_X, STEP_Y, TOP = (272, 153), 296, 194, 194
 BAR_Y, PLACE = 652, 97        # and the most room for one of its buttons,
@@ -97,6 +99,7 @@ class Desk:
         self._sure = 0.0                # until when a second press puts all settings back
         self._zoom_wheel = 0.0
         self._finger = None             # (page, where a finger came down on it, how far it has gone since then, whether that is more than a tap)
+        self._flicked = None            # (seconds, points to the right, points down) of a finger on the picture
         self.text, self.pool, self.page, self.spot = "", "all", 0, 0
         self.entries, self.count = [], 0
         self._pictures, self._wanted, self._coming = {}, None, None
@@ -466,6 +469,12 @@ class Desk:
             return at if 0 <= column < COLUMNS and 0 <= row < ROWS and at < len(self.entries) else None
         return None
 
+    def _part(self, number, x):
+        """What a finger means that is on a button of the bar: at its sides, the value before or the next one."""
+        middle, wide = self._bar_places()[number]
+        side = (x - middle) / wide + 0.5
+        return "ok" if not self.inputs.touched or not self.buttons[number].change or SIDES < side < 1 - SIDES else "down" if side < 0.5 else "up"
+
     def _bar_places(self):
         """(middle, width) of every button. When it gets narrow, those with short words leave more room to those with long ones."""
         count = len(self.buttons)
@@ -522,6 +531,21 @@ class Desk:
             what = "page on" if way[0 if sideways else 1] < 0 else "page back"
             self._in_list(what) if page == "list" else self.effects.press(what)
 
+    def _flick(self, dt, pressed, drags):
+        """A quick stroke of one finger to the side, on the picture, brings the next visual or the one before."""
+        inputs = self.inputs
+        if inputs.touched and not self.open and "mouse" in pressed:
+            self._flicked = 0.0, np.zeros(2)
+        if self._flicked is None:
+            return
+        seconds, way = self._flicked[0] + dt, self._flicked[1] + np.sum([drag[2:] for drag in drags], 0) if drags else self._flicked[1]
+        others = sum(what == "down" for what, *_ in inputs.touches) - ("mouse" in pressed)
+        self._flicked = None if self.open or others > 0 or seconds > FLICKED else (seconds, way)
+        if self._flicked and not inputs.held("", "mouse"):
+            self._flicked = None
+            if abs(way[0]) > max(FLICK, 2 * abs(way[1])):
+                self.do("next" if way[0] < 0 else "back")
+
     def _click(self, x, y):
         if self.inputs.touched and self._beside(x, y):
             self.close_menu()
@@ -540,7 +564,7 @@ class Desk:
             return
         if under is not None:
             self._focus(under)
-            (self._in_bar if self.open == "bar" else self._in_list)("ok")
+            (self._in_bar if self.open == "bar" else self._in_list)(self._part(under, x) if self.open == "bar" else "ok")
         elif self.open and not (self.open == "bar" and y > BAR_Y - 130):
             self.close_menu()
         elif not self.open:
@@ -614,6 +638,7 @@ class Desk:
         for name in pressed:
             self._press(name)
         self._swipe(drags)
+        self._flick(dt, pressed, drags)
         self._hold()
         if typed and before == self.open:
             if before == "list":
@@ -743,10 +768,10 @@ class Desk:
 
     def _draw_bar(self, alpha):
         studio, picture = self.studio, self.lights.picture
-        buttons = [(button.caption() if callable(button.caption) else button.caption, button.value(), button.caption == self._beat_from) for button in self.buttons]
+        buttons = [(button.caption() if callable(button.caption) else button.caption, button.value(), button.caption == self._beat_from, bool(button.change)) for button in self.buttons]
         beat = int(studio.clock.bar_position) if studio.clock and studio.clock.tempo else None
         about = self.buttons[self.focus].about
-        shown = 1.0, f"#{picture.id}  {picture.name}" if picture else "", about() if callable(about) else about, self.hint(), studio.live, studio.blackout, self.focus, beat, buttons
+        shown = 1.0, f"#{picture.id}  {picture.name}" if picture else "", about() if callable(about) else about, self.hint(), studio.live, studio.blackout, self.focus, beat, self.inputs.touched, buttons
         self.gfx.keep("bar", shown, lambda: self._paint_bar(*shown), alpha, (1 - alpha) * 24)
 
     def hint(self):
@@ -755,7 +780,7 @@ class Desk:
             return {"bar": "Tap the picture: close", "map": "Two fingers: turn and size it"}.get(self.open, "")
         return f"{self.inputs.home}: help     Press right stick: default" if self.inputs.pads else "F1: help     Home: default"
 
-    def _paint_bar(self, alpha, name, about, hint, live, blackout, focus, now, buttons):
+    def _paint_bar(self, alpha, name, about, hint, live, blackout, focus, now, finger, buttons):
         gfx, y, places = self.gfx, BAR_Y, self._bar_places()
         gfx.rect(0, y - 110, W, H, PANEL, 0.95 * alpha)
         gfx.text(name, 22, y - 86, 24, SOFT, align=0.0, alpha=alpha, fit=W - 520)
@@ -764,16 +789,21 @@ class Desk:
         if live:
             gfx.plate(W - 52, y - 86, 64, 28, RED, alpha, 4)
             gfx.text("LIVE", W - 52, y - 86, 20, WHITE, alpha=alpha)
-        for number, (caption, value, ticks) in enumerate(buttons):
+        for number, (caption, value, ticks, changes) in enumerate(buttons):
             (x, wide), chosen = places[number], number == focus
             on = caption == "Blackout" and blackout or caption == "Live" and live
             gfx.plate(x, y + 8, wide - 4, 76, AMBER if chosen else RED if on else KEY, alpha, 6)
-            gfx.text(caption, x, y - 10, 18, BLACK if chosen else WHITE if on else SOFT, alpha=alpha, fit=wide - 7)
-            gfx.text(value, x, y + 18, 25, BLACK if chosen else WHITE, alpha=alpha, fit=wide - 12)
+            ways = finger and changes
+            up = 7 * ways
+            gfx.text(caption, x, y - 10 - up, 18, BLACK if chosen else WHITE if on else SOFT, alpha=alpha, fit=wide - 7)
+            gfx.text(value, x, y + 18 - up, 25, BLACK if chosen else WHITE, alpha=alpha, fit=wide - 12)
+            for sign, side in (("<", -1), (">", 1)) if ways else ():
+                gfx.text(sign, x + side * (wide / 2 - 14), y + 34, 24, BLACK if chosen else WHITE, alpha=alpha)
             if ticks and now is not None:   # four little lights, one for each beat of the bar
+                room, size = (wide - 48, 6) if ways else (wide - 16, 12)
                 for beat in range(4):
                     lit = now == beat
-                    gfx.rect(x + (beat - 1.5) * (wide - 16) / 4 - 6, y + 36, 12, 4, (BLACK if chosen else AMBER) if lit else SOFT, alpha * (1.0 if lit else 0.35))
+                    gfx.rect(x + (beat - 1.5) * room / 4 - size / 2, y + 36, size, 4, (BLACK if chosen else AMBER) if lit else SOFT, alpha * (1.0 if lit else 0.35))
 
     def _draw_keys(self, alpha):
         if self.keys.back == "list":

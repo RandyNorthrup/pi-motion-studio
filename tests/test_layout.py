@@ -23,7 +23,7 @@ ZONE, LAYER, PLACE, PHONE = "The big window above the bar on the left", "A layer
 COUPLE = "Maximiliana Zoë & Bartholomäus Jørgensen"
 CARD = "Focusrite Scarlett 18i20 3rd Generation USB Audio"
 NAMES = LONG[:12], ZONE[:12], LAYER[:12], PLACE[:12], PHONE[:12], CARD[:12]
-CONTROLLERS = {"xbox": "Xbox Series X Controller", "playstation": "DualSense Wireless Controller", "steam": "Steam Deck Controller", "keyboard": ""}
+CONTROLLERS = {"xbox": "Xbox Series X Controller", "playstation": "DualSense Wireless Controller", "steam": "Steam Deck Controller", "keyboard": "", "finger": ""}
 
 
 class Longest:
@@ -51,7 +51,8 @@ def studio(studio):
 def screen(request, stage, player, monkeypatch):
     """A function that checks what is open now."""
     desk = player.desk
-    desk.inputs.pads = {1: SimpleNamespace(name=CONTROLLERS[request.param], get_axis=lambda _axis: 0)} if request.param != "keyboard" else {}
+    desk.inputs.pads = {1: SimpleNamespace(name=CONTROLLERS[request.param], get_axis=lambda _axis: 0)} if CONTROLLERS[request.param] else {}
+    desk.inputs.touched = request.param == "finger"
     monkeypatch.setattr(desk, "lights", Longest(desk.lights))
 
     def check(what):
