@@ -10,8 +10,8 @@ from motion_studio.lightshow.ears import TEND
 from motion_studio.lightshow.soundmix import PIECE, RATE, Mixer
 from motion_studio.lightshow.sources import INSIDE, Input, Music, Speaker
 
-LINE, WEBCAM, LAPTOP = Input("line", "USB Audio Interface", "line"), Input("webcam", "HD Webcam", "camera"), Input("computer:1", "DJ-LAPTOP", "computer")
-PHONE, OWN = Input("phone:AA", "Alex's phone", "phone"), Input("inside", INSIDE, "inside")
+LINE, WEBCAM, LAPTOP = Input("line", "USB sound card", "line"), Input("webcam", "HD Webcam", "camera"), Input("computer:1", "DJ laptop", "computer")
+PHONE, OWN = Input("phone:AA", "Living room phone", "phone"), Input("inside", INSIDE, "inside")
 EVERYTHING = LINE, WEBCAM, LAPTOP, PHONE, OWN
 SPEAKERS = Speaker("hdmi", "TV or monitor (HDMI)", usual=True), Speaker("jack", "Audio jack")
 AT_ONCE = 8                     # pieces of 5 ms
@@ -48,6 +48,7 @@ class Band:
         ears.link = SimpleNamespace(chosen=frozenset(), close=lambda: None)
         ears.found, ears.speakers = list(inputs), list(speakers)
         self._music, self._rest, self._played, self._tended = {}, 0.0, 0, 0.0
+        self.soft = {}                  # how loud one of them is, from 0 to 1, by its id
         for sound in inputs:
             if sound.kind == "computer":
                 ears.studio.computers[sound.id] = sound.name
@@ -72,6 +73,9 @@ class Band:
             for line in [line for line in self.ears._lines.values() if line.id in devices]:
                 music = self._of(devices[line.id])
                 at = self._played * PIECE * 4 % (len(music) // 2)
-                self.ears.mixer.feed(line.place, music[at:at + pieces * PIECE * 4])
+                piece = music[at:at + pieces * PIECE * 4]
+                if line.id in self.soft:
+                    piece = (np.frombuffer(piece, "<i2") * self.soft[line.id]).astype("<i2").tobytes()
+                self.ears.mixer.feed(line.place, piece)
             self._played += pieces
             self.ears.mixer.step(pieces, time.monotonic())

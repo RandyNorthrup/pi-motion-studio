@@ -45,7 +45,7 @@ from motion_studio.lightshow.mapdesk import LAYERS, MAPPING, MOVEMENT, ZONES
 from motion_studio.lightshow.sync.hub import Sync
 from motion_studio.studio import Studio
 from motion_studio.web import mapping as actions, server as web
-from band import LAPTOP, LINE, Band, two_phones
+import band
 from stagehand import Pad, Player
 from test_finder import Room
 
@@ -74,8 +74,8 @@ class Scene:
         self.studio = Studio()
         self.studio.home, self.studio.temperature, self.studio.power_ok = True, "52.1 °C", True
         self.studio.ears = Ears(self.studio, invent=True)
-        self.studio.choose_input(LINE.id)
-        self.band = Band(self.studio.ears)
+        self.studio.choose_input(band.LINE.id)
+        self.band = band.Band(self.studio.ears)
         self.studio.sync = Sync(self.studio, network=False)
         self.studio.clock = self.studio.sync.clock
         self.show, self.now = Show(self.studio, self.gfx, self.studio.ears), time.monotonic()
@@ -139,6 +139,19 @@ class Scene:
 
     def act(self, action, **data):
         return actions.ACTIONS[action](self.studio, {"action": action, **data})
+
+    def turn_down(self, phone):
+        """Let this phone move the picture, and turn it down to nothing."""
+        ears = self.studio.ears
+        self.studio.choose_input(phone.id)
+        self.band.soft[phone.id] = 0
+        self.wait(lambda: "silent" in ears.quiet, "nobody has noticed that it is silent")
+        ears.bluetooth.turned_down = frozenset({phone.id})
+
+    def turn_up(self, phone):
+        self.band.soft.pop(phone.id)
+        self.studio.ears.bluetooth.turned_down = frozenset()
+        self.studio.choose_input(band.LINE.id)
 
     def look_at_the_room(self):
         """Let the finder look at an invented room, as it does with a camera."""
@@ -220,6 +233,36 @@ def pads(scene, *names):
     desk.inputs.pads.clear()
     for number in range(len(names)):
         desk.inputs.handle(SimpleNamespace(type=pygame.CONTROLLERDEVICEADDED, device_index=number))
+
+
+def sound_at_the_projection(scene):
+    """The mixer, the pages behind it, and what it says when nothing can be heard."""
+    ears, own, desk, snap = scene.studio.ears, scene.studio.sounds, scene.show.desk, scene.snap
+    press = Player(scene).press
+    ears.bluetooth = band.two_phones()
+    desk.do("sound")
+    snap("sound", 2)
+    press("GUIDE")
+    snap("help-sound")
+    press("GUIDE", "A")
+    snap("sound-input")
+    press("B")
+    for key, name in (band.SPEAKERS[0].id, "output"), ("phones", "phones"), ("together", "together"):
+        desk.sound.focus(key)
+        press("A")
+        snap(f"sound-{name}")
+        press("B")
+    snap("sound-more")
+    desk.open = ""
+    desk.do("sound")
+    own.set(band.WEBCAM.id, solo=True)
+    snap("sound-solo", 12)       # until what was heard before has gone from the meters
+    own.set(band.WEBCAM.id, solo=False)
+    desk.sound.focus(band.PHONE.id)
+    scene.turn_down(band.PHONE)
+    snap("sound-own-volume")
+    scene.turn_up(band.PHONE)
+    desk.open = ""
 
 
 def effects_at_the_projection(scene):
@@ -319,15 +362,7 @@ def projection(scene):
     desk.open = ""
     press("START", "B")   # the hints name the buttons of what was used last
 
-    studio.ears.bluetooth = two_phones()
-    desk.do("sound")
-    snap("sound", 2)
-    press("GUIDE")
-    snap("help-sound")
-    press("GUIDE")
-    press("A")
-    snap("sound-input")
-    desk.open = ""
+    sound_at_the_projection(scene)
 
     desk.do("map")
     scene.run(0.3)
@@ -350,11 +385,9 @@ def projection(scene):
     press("GUIDE")
     desk.map.add()
     snap("pick-shape")
-    press("RIGHTSHOULDER")
-    snap("pick-letter")
-    press("RIGHTSHOULDER")
-    press("RIGHTSHOULDER")
-    snap("pick-word")
+    for name in "party", "letter", "word":
+        press("RIGHTSHOULDER")
+        snap(f"pick-{name}")
     desk.open = ""
 
     effects_at_the_projection(scene)
@@ -489,11 +522,11 @@ def on_a_phone(page, scene):
     page.snap("page-map-phone")
     page.map("() => $('map-figure').click()")
     page.snap("page-shapes-phone")
-    computer = scene.studio.computers.pop(LAPTOP.id)
+    computer = scene.studio.computers.pop(band.LAPTOP.id)
     page.tab("show")
     page.page.wait_for_selector("#stranger:not([hidden])")
     page.snap("page-computer", "#stranger", 10)
-    scene.studio.computers[LAPTOP.id] = computer
+    scene.studio.computers[band.LAPTOP.id] = computer
 
 
 def panels_on_a_phone(page):
@@ -510,6 +543,7 @@ def panels_on_a_phone(page):
         page.snap(f"page-{name}", page.panel(title), 10)
     page.tab("sound")
     page.snap("page-bluetooth", page.panel("Phones, with Bluetooth"), 10)
+    page.snap("page-together", page.panel("Picture and sound together"), 10)
     page.map(zone("z5"))
     page.snap("panel-zone", "#map-zones", 10)
     page.map("() => { part = 'layers'; openLayer = 'l2'; drawMapping(); }")
@@ -519,7 +553,7 @@ def panels_on_a_phone(page):
 
 
 def sound_in_the_browser(page):
-    """The mixer on a phone, and on a tablet with everything in view."""
+    """The mixer on a phone, what is behind its buttons, and on a tablet with everything in view."""
     page.open(PHONE)
     page.tab("sound")
     page.page.wait_for_timeout(1500)        # until the meters are up
@@ -527,6 +561,8 @@ def sound_in_the_browser(page):
     page.snap("page-sound")
     page.page.evaluate("() => moreOf('line')")
     page.snap("page-sound-more")
+    page.page.evaluate("() => { closeDialog(); moreOf('hdmi'); }")
+    page.snap("page-sound-output", "#map-dialog")
     page.open(TABLET)
     page.tab("sound")
     page.page.wait_for_timeout(1500)
@@ -608,7 +644,7 @@ def page(scene):
 
     scene.look_at_the_room()
     scene.furnish()
-    scene.studio.ears.bluetooth = two_phones()
+    scene.studio.ears.bluetooth = band.two_phones()
     scene.play(WAVES)
     auth = AuthManager(Path(config.CONFIG_FILE).with_name("auth.json"))
     web.CONNECTIONS, web.BURST, web.PER_SECOND = 200, 5000, 2000

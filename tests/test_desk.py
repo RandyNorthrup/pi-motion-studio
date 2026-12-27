@@ -980,7 +980,7 @@ def sound(stage, player, monkeypatch):
     monkeypatch.setattr(hearing, "record", hearing.record)
     monkeypatch.setattr(hearing, "player", hearing.player)
     band, done = Band(ears, (LINE, WEBCAM, PHONE, OWN)), []
-    ears.bluetooth = SimpleNamespace(ready=True, visible=0, turned_down=frozenset(), paired=[("AA", "Alex's phone", True)], again=lambda: None, close=lambda: None,
+    ears.bluetooth = SimpleNamespace(ready=True, visible=0, turned_down=frozenset(), paired=[("AA", "Living room phone", True)], again=lambda: None, close=lambda: None,
                                      show=lambda on: done.append(("show", on)) or True, forget=lambda address: done.append(("forget", address)) or True)
     monkeypatch.setattr(ears, "look", lambda *, again=False: done.append(("look", again)))
     monkeypatch.setattr(ears, "test", lambda device: done.append(("test", device)) or False)
@@ -1301,9 +1301,9 @@ def test_phones_connect_and_are_forgotten(sound):
     go(sound, "Connect a phone")
     assert sound.stage.run(3, until=lambda: "Bluetooth settings" in sound.stage.studio.toast[0]) and sound.done == [("show", True)]
     sound.done.clear()
-    go(sound, "Alex's phone")
+    go(sound, "Living room phone")
     assert not sound.done, "it has to be pressed twice"
-    go(sound, "Alex's phone")
+    go(sound, "Living room phone")
     assert sound.stage.run(3, until=lambda: "forgotten" in sound.stage.studio.toast[0]) and sound.done == [("forget", "AA"), ("look", False)]
     assert PHONE.id not in sound.own.places, "it leaves the mixer as well, as it does when the page forgets it"
     sound.ears.bluetooth.ready, sound.ears.bluetooth.why = False, "No Bluetooth found"

@@ -469,7 +469,7 @@ def test_a_solo_that_silences_the_picture_says_so_and_ends_with_one_tap(guest, m
     sounds = page.studio.sounds
     sounds.listen(band.LINE.id)
     mixing.play(0.3)
-    page.until("$('mixer-now').textContent === 'Chosen for the picture: USB Audio Interface'")
+    page.until("$('mixer-now').textContent === 'Chosen for the picture: USB sound card'")
     place = f"document.querySelector('{strip(band.WEBCAM)}').getBoundingClientRect().top + scrollY"
     before = page.js(place)
     page.tap("Solo", strip(band.WEBCAM))
@@ -500,10 +500,10 @@ def test_choose_by_itself_tells_what_it_drops_and_brings_it_back(guest, mixing):
     page = guest(tab="sound")
     page.until("$('mixer-auto').getAttribute('aria-pressed') === 'true'")
     page.tap("Picture", strip(band.WEBCAM))
-    assert page.said == "Chosen for the picture: HD Webcam + Alex's phone", "what has moved it until now stays"
+    assert page.said == "Chosen for the picture: HD Webcam + Living room phone", "what has moved it until now stays"
     page.until("$('mixer-auto').getAttribute('aria-pressed') === 'false'")
     page.tap("Choose by itself")
-    page.until("$('toast').textContent.startsWith('The best input moves the picture now, instead of HD Webcam + Alex')")
+    page.until("$('toast').textContent.startsWith('The best input moves the picture now, instead of HD Webcam + Living room phone')")
     page.until("$('mixer-auto').getAttribute('aria-pressed') === 'true'")
     page.tap("Choose by itself")
     page.arrives(lambda: set(page.studio.sounds.chosen) == {band.WEBCAM.id, band.PHONE.id})
@@ -539,17 +539,17 @@ def test_what_can_be_heard_but_is_silent_is_said(guest, mixing):
     page = guest(tab="sound")
     page.until("$('mixer-now').textContent.includes('Now: ')")
     for says in "very quiet", "silent":
-        page.studio.ears.quiet = f"Alex's phone is {says}"
-        page.until(f"$('mixer-now').textContent === \"Alex's phone is {says}. Is the music on, and the level up?\"")
+        page.studio.ears.quiet = f"Living room phone is {says}"
+        page.until(f"$('mixer-now').textContent === \"Living room phone is {says}. Is the music on, and the level up?\"")
     page.studio.ears.bluetooth = band.two_phones()
     page.studio.ears.bluetooth.turned_down = frozenset({band.PHONE.id})
-    page.until("$('mixer-now').textContent === \"Alex's phone is silent. Its own volume is 0: turn it up there.\"")
+    page.until("$('mixer-now').textContent === \"Living room phone is silent. Its own volume is 0: turn it up there.\"")
     page.until(f"document.querySelector('[data-id=\"{band.PHONE.id}\"] .state').textContent === 'Its own volume is\\u00a00'")
-    page.until("$('phones').textContent.includes(\"Alex's phone, connected. Its own volume is 0: turn it up there\")")
+    page.until("$('phones').textContent.includes(\"Living room phone, connected. Its own volume is 0: turn it up there\")")
     page.tap("Show", "#tabs")
-    page.until("$('ear').textContent === \"Alex's phone is silent\"")
+    page.until("$('ear').textContent === \"Living room phone is silent\"")
     page.studio.ears.quiet = ""
-    page.until("$('ear').textContent === \"Alex's phone\"")
+    page.until("$('ear').textContent === \"Living room phone\"")
 
 
 def dialog(page, label):
@@ -604,11 +604,11 @@ def test_what_takes_the_place_of_a_chosen_input_says_so(guest, mixing):
     ears.sounds.listen(band.WEBCAM.id)
     ears.found = [band.LINE, band.PHONE]
     mixing.play(0.6)
-    page.until("""$('mixer-now').textContent === "Until HD Webcam is back, Alex's phone moves the picture." """)
+    page.until("""$('mixer-now').textContent === "Until HD Webcam is back, Living room phone moves the picture." """)
     assert page.page.inner_text(f"{strip(band.PHONE)} .state") == "Moves the picture for now" and page.button("Picture", strip(band.PHONE)).get_attribute("aria-pressed") == "false"
     page.tap("Picture", strip(band.PHONE))
     page.arrives(lambda: ears.sounds.chosen == [band.WEBCAM.id, band.PHONE.id])
-    page.until("""$('mixer-now').textContent === "Chosen for the picture: HD Webcam + Alex's phone" """)
+    page.until("""$('mixer-now').textContent === "Chosen for the picture: HD Webcam + Living room phone" """)
     ears.sounds.listen(band.WEBCAM.id)
     ears.found = []
     mixing.play(0.6)
@@ -637,7 +637,7 @@ def test_a_phone_that_sends_no_music_is_no_riddle(guest, mixing):
     page = guest(tab="sound")
     page.studio.ears.bluetooth = band.two_phones()
     page.until("$('phones').childElementCount === 2")
-    assert "Alex's phone, connected" in page.page.inner_text("#phones") and "Tablet, not connected" in page.page.inner_text("#phones")
+    assert "Living room phone, connected" in page.page.inner_text("#phones") and "Tablet, not connected" in page.page.inner_text("#phones")
     page.studio.ears.found = [band.LINE]
     page.until("$('phones').textContent.includes('connected, but it sends no music')")
 
