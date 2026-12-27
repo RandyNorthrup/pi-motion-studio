@@ -80,7 +80,7 @@ const HELP = {
     how: [
       ["Add an effect", ["Tap Add effect and choose one. The projection changes at once.", "Drag its sliders until you like it."]],
       ["Only for one layer", ["Tap the name of the layer at the top, instead of Everything. Then add the effect."]],
-      ["Let it move with the music", ["Below a slider, choose what moves it: the bass, the beat, or time."]],
+      ["Let it move with the music", ["Beside a slider, tap Follow the music.", "Choose what moves it: the beat, the bass, or the volume. Time moves it without any music.", "From and To say how far it goes. Off holds it still again."]],
       ["Compare with and without", ["Turn the switch of the effect off and on."]],
       ["Fade between two pictures", ["On the Mapping page, make two layers.", "Here, put one on side A and one on side B.", "Move the crossfader, or tap To B."]],
       ["Take it all away", ["Tap Remove all. Undo brings it back."]],

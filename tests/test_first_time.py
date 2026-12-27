@@ -11,6 +11,7 @@ from PIL import Image
 import pytest
 
 from motion_studio.auth import AuthManager
+from motion_studio.lightshow.effects import read_all
 from motion_studio.lightshow.library import Library
 from motion_studio.lightshow.mapping import Content, Layer, Mapping, Zone
 from motion_studio.lightshow.native import engine
@@ -379,6 +380,20 @@ def test_the_beat_says_where_its_tempo_comes_from_and_which_way_it_was_moved(gue
     for offset, words in (40, "40 ms earlier"), (-20, "20 ms later"):
         page.js("(offset) => { status.sync_offset = offset; }", offset)
         assert page.js(say, state)[2] == words
+
+
+@pytest.mark.parametrize("size", [PHONE, TABLET], ids=lambda size: f"{size[0]}x{size[1]}")
+def test_a_slider_follows_the_music(guest, size):
+    page = guest(size, tab="effects")
+    page.studio.plans.change(page.studio.plans.mapping.with_effects("", read_all([{"id": "e1", "kind": "hue"}, {"id": "e2", "kind": "bulge"}])))
+    page.until("document.querySelectorAll('.effect').length === 2")
+    tight = page.js("[...document.querySelectorAll('.moves')].filter((each) => each.scrollWidth > each.clientWidth || each.getBoundingClientRect().height < 44).length")
+    assert tight == 0
+    page.tap("Follow the music", ".knob")
+    page.tap("Bass", ".mover")
+    page.until("document.querySelector('.moves').textContent === 'Bass'")
+    page.page.wait_for_timeout(300)
+    assert page.studio.plans.mapping.effects[0].moves[0].source == "bass"
 
 
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):

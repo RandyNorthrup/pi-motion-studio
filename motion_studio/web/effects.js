@@ -85,8 +85,8 @@ function moving(label, value, now, turn, drive, key, options = []) {
   return el("div", { className: "knob" }, body, moves(label, now, key), open ? mover(now, drive, key) : null);
 }
 
-const moves = (label, now, key) => press(now ? catalog.sources[now.source] : "Move", () => { openKnob = openKnob === key ? "" : key; drawMapping(); },
-  { className: "moves", "aria-pressed": String(Boolean(now)), "aria-expanded": String(openKnob === key), "aria-label": now ? `${label} moves: ${catalog.sources[now.source]}` : `Let ${label} move by itself`, key: `moves ${key}` });
+const moves = (label, now, key) => press(now ? catalog.sources[now.source] : "Follow the music", () => { openKnob = openKnob === key ? "" : key; drawMapping(); },
+  { className: "moves", "aria-pressed": String(Boolean(now)), "aria-expanded": String(openKnob === key), "aria-label": now ? `${label} moves: ${catalog.sources[now.source]}` : `Let ${label} follow the music, or move by itself`, key: `moves ${key}` });
 
 const knobKey = (each, number) => `${whose || "all"} ${each.id} ${number}`;
 const driven = (each, number) => (drive, gesture) => rewire(each.id, { do: "drive", knob: number, drive }, gesture);
