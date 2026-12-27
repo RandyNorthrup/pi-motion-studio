@@ -28,11 +28,12 @@ Motion Studio turns a Raspberry Pi and a projector into a light show for perform
 | Feature | What you get |
 |---|---|
 | **83,000 visuals** | Six come with the studio, the rest is one download. Each has a picture, a name and a number to jump to. Every visual grows out of the one before. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Library-and-Numbers) |
+| **Ready shows** | 26 complete light shows for parties, celebrations and concerts, from a wedding to techno. Type the names, and start. [More](#ready-shows) |
 | **Shapes, letters, numbers** | Add a star, a heart or a name, drag it where you want it, and give it a visual of its own. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Shapes-Letters-and-Numbers) |
 | **Movement** | Let shapes travel along a path that you draw, in seconds or in bars of the music. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Movement) |
 | **Mapping** | Put visuals on walls, screens, drums and boxes, with the right perspective. A camera or a photo finds the shapes in your room. Two fingers move, turn and size a shape, on a phone, on a tablet, in TouchOSC and at the projection itself. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Mapping) |
 | **Layers and setlists** | Up to twelve layers at once: visuals, films, pictures, colors. Each can follow a timeline. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Layers) |
-| **Effects** | 67 of them: blur, trails, mirrors, glitch and more, for one layer or for everything. Each knob can follow the beat or the bass. A crossfader leads from some layers to others. [More](#effects) |
+| **Effects** | 68 of them: blur, trails, mirrors, glitch and more, for one layer or for everything. Each knob can follow the beat or the bass. A crossfader leads from some layers to others. [More](#effects) |
 | **Every kind of sound** | USB audio interfaces, Bluetooth from a phone, a computer over the network, or a webcam. It finds them by itself. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Sound) |
 | **In time with your set** | Follows the music by ear, or DJ players, Ableton Link, VirtualDJ, MIDI clock and your taps. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Beat-and-Tempo) |
 | **Made for the stage** | **Live** keeps every menu off the projection. **Blackout** and **Fade out** are always one press away. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Going-Live) |
@@ -61,6 +62,7 @@ Everything for a show also works with a game controller, a keyboard or a mouse a
 | Sensitivity | LB, RB / L1, R1 | ↑, ↓ | |
 | Push, turn and zoom the picture | Sticks | W A S D, Q, E and +, − | Drag, wheel |
 | Bar with everything | Menu / Options, or the cross pad | Enter | Right click |
+| Ready shows | In the bar | F5 | In the bar |
 | The same while live | Hold Menu / Options | Hold Enter | Hold the right button |
 | **Help** | Xbox / PS button | F1 or H | In the bar |
 | A setting back to its default | Press the right stick | Home | |
@@ -69,6 +71,26 @@ Everything for a show also works with a game controller, a keyboard or a mouse a
 A touch screen works like a mouse. Tap the picture beside a menu to go back, swipe through long lists, and tap the lower edge for the bar. While the show is live, hold a finger there for a second.
 
 The triggers follow the sequence: with Shuffle, the next visual is a random one, and the one before is always the one that was really on. [All buttons of the controller](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Controller) · [All keys](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Keyboard-and-Mouse)
+
+## Ready shows
+
+![Nine of the ready shows](docs/screenshots/shows.jpg)
+
+A ready show is a complete light show: shapes, words, movement in time with the music, colors, visuals and effects. Each one has several parts, and changes over the evening by itself.
+
+- **Occasions:** birthday, kids' birthday, sweet sixteen and quinceañera, wedding, anniversary, bar, bat and b'nai mitzvah, graduation, baby shower, New Year's Eve, Halloween, winter holidays, Hanukkah.
+- **Festival and concert:** house, techno, trance, drum and bass, dubstep, hip-hop, rock, metal, pop, disco and funk, reggae, Latin, jazz and lounge, ambient.
+
+![The ready shows at the projection and on a phone](docs/screenshots/ready.jpg)
+
+1. **Choose** one by its picture: **Shows** in the bar at the projection, or **Ready shows** on the page.
+2. **Type** the words if you want: a name, an age, a date, a short line, or the name of your act. Long names become smaller until they fit. With nothing typed, the show looks finished too.
+3. **Start.** The show runs by itself. **Next part** goes on when you want it to.
+4. **Make it yours.** The editor for the mapping opens with everything in it. Move, change or delete what you like, and save it under a name.
+
+Nothing of yours is lost. **Undo** brings back what was there before, what you saved stays, and a setup that you had not saved is kept under a name of its own. The studio remembers the words for the next time.
+
+Every ready show is made for a Raspberry Pi 3 Model B+: it plays one visual at a time and has few zones. `python3 scripts/bench_shows.py` measures all of them on your device.
 
 ## Mapping
 

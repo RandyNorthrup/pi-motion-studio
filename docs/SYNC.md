@@ -126,6 +126,8 @@ Whoever has sent something gets every change back for the next minutes, on the p
 | `/show/brightness`, `/live`, `/seconds`, `/sensitivity` | 0 to 1, a switch, 5 to 600 seconds, 25 to 400 percent |
 | `/show/sequence`, `/show/pool`, `/show/change` | `one`, `loop`, `shuffle`; `all`, `best`, `liked`; `melt`, `fade`, `cut`, `black` |
 | `/show/play 3` | The third favorite |
+| `/ready/show 4`, `/ready/show wedding` | Starts a [ready show](../README.md#ready-shows), by its number or its name, with the words that were typed the last time |
+| `/ready/undo` | Takes the ready show away, and brings back what was there before |
 | `/hand/push_x`, `/push_y`, `/turn`, `/zoom`, `/swirl` | −1 to 1 |
 | `/layer/1/opacity`, `/on`, `/blend`, `/next`, `/back`, `/pause`, `/entry` | For layers 1 to 8. `/entry 4` goes to the fourth part of a setlist. |
 | `/layer/1/play 3`, `/setlist 2`, `/show 1` | A favorite, a setlist or the show on this layer |

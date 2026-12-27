@@ -1,5 +1,7 @@
 """A wall of ready shapes, letters and numbers for the mapping, at the projection itself."""
 
+from functools import cache
+
 import numpy as np
 
 from ..engine.render import SCREEN_H as H, SCREEN_W as W
@@ -7,11 +9,31 @@ from ..gfx import AMBER, BLACK, KEY, SOFT, WHITE
 from . import forms, keypad
 
 PLAIN = {"rectangle": "Rectangle", "ellipse": "Ellipse", "polygon": "Polygon"}
-SHAPES = tuple({"shape": shape} for shape in PLAIN) + tuple({"shape": "figure", "figure": key} for key in forms.FIGURES)
+_KEYS = tuple(forms.FIGURES)
+_FIRST = _KEYS.index("cake")       # of the figures for parties and concerts
+SHAPES = tuple({"shape": shape} for shape in PLAIN) + tuple({"shape": "figure", "figure": key} for key in _KEYS[:_FIRST])
+PARTY = tuple({"shape": "figure", "figure": key} for key in _KEYS[_FIRST:])
 LETTERS = tuple({"shape": "text", "text": letter} for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789&!?#+-.*/@$%")
-PAGES = (("Shapes", SHAPES, 9, 3), ("Letters and numbers", LETTERS, 12, 4), ("Word", (), 1, 1))    # title, what is there, columns, rows
+PAGES = (("Shapes", SHAPES, 9, 3), ("Party and concert", PARTY, 10, 4), ("Letters and numbers", LETTERS, 12, 4), ("Word", (), 1, 1))    # title, what is there, columns, rows
+LETTER_PAGE, WORD_PAGE = 2, 3
 TOP, LOW = 150, H - 84
-TABS = 74, 226, 540         # the left edges of the titles, for the mouse
+TABS = 74, 214, 472, 762         # the left edges of the titles, for the mouse
+
+
+def _simple(points, close=0.012):
+    """An open line with as few corners as it takes to look the same when it is small."""
+    if len(points) < 3:
+        return points
+    (x, y), way = points[0], points[-1] - points[0]
+    away = np.abs((points[:, 0] - x) * way[1] - (points[:, 1] - y) * way[0]) / max(np.hypot(*way), 1e-6) if np.hypot(*way) > 1e-6 else np.hypot(*(points - points[0]).T)
+    far = int(away.argmax())
+    return np.concatenate((_simple(points[:far + 1], close)[:-1], _simple(points[far:], close))) if away[far] > close else points[[0, -1]]
+
+
+@cache
+def _figure(key):
+    rings, proportion = forms.figure(key)
+    return tuple(line for line in (_simple(np.concatenate((ring, ring[:1])))[:-1] for ring in rings) if len(line) > 2), proportion
 
 
 def _sample(facts):
@@ -23,7 +45,7 @@ def _sample(facts):
         return (np.c_[0.5 + np.cos(turn) / 2, 0.5 + np.sin(turn) / 2],), 1.5
     if facts["shape"] == "polygon":
         return (np.array(((0.2, 0), (0.75, 0.1), (1, 0.6), (0.6, 1), (0, 0.8)), float),), 1.3
-    return forms.figure(facts["figure"])
+    return _figure(facts["figure"])
 
 
 class ShapePicker:
@@ -55,7 +77,7 @@ class ShapePicker:
         last = len(things) - 1
         if what in ("page on", "page back"):
             page = (self.page + (1 if what == "page on" else -1)) % len(PAGES)
-            if page == 2:
+            if page == WORD_PAGE:
                 self.word()
             else:
                 self.page, self.spot = page, 0
@@ -74,7 +96,7 @@ class ShapePicker:
         return 58 + (spot % columns + 0.5) * wide, TOP + (spot // columns + 0.5) * high, wide, high
 
     def under(self, x, y):
-        """The number of a cell, "tab 0" to "tab 2", or None."""
+        """The number of a cell, "tab 0" to "tab 3", or None."""
         if 84 < y < 136:
             return f"tab {sum(x > left for left in TABS[1:])}"
         _, things, columns, rows = PAGES[self.page]
@@ -86,7 +108,7 @@ class ShapePicker:
         under = self.under(x, y)
         if isinstance(under, str):
             page = int(under[-1])
-            if page == 2:
+            if page == WORD_PAGE:
                 self.word()
             else:
                 self.page, self.spot = page, 0

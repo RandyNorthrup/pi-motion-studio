@@ -14,6 +14,7 @@ from .lightshow.download import Download
 from .lightshow.finder import Finder
 from .lightshow.mapping import CHANGES, Plans
 from .lightshow.parameters import controls
+from .lightshow.shows.start import ReadyShows
 from .lightshow.sync.clock import KINDS
 
 
@@ -115,6 +116,7 @@ class Studio:
         # The mapping, what it has to say about its layers, and what somebody wants from them, see ``Stage._wishes``.
         self.plans, self.stage_report, self.layer_wishes = Plans(), {}, deque(maxlen=50)
         self.mix_goal = None                # the side that the crossfader is on its way to, 0 or 1
+        self.shows = ReadyShows(self.plans, saved.get("show_words"))
         self.finder = Finder()
         self.refusal = lambda _mapping: ""  # why a mapping with one more layer does not fit. The stage knows.
         self.resting = ""                   # the zone that somebody is adjusting at the projection. It does not travel meanwhile.
@@ -214,6 +216,7 @@ class Studio:
     def save(self):
         """Write changed settings. Called every few seconds, to spare the memory card, and as soon as ``unsaved`` is set."""
         self.unsaved.clear()
+        self.shows.save()
         self.plans.save()
         with self.lock:
             entries, self._entries = self._entries, {}
@@ -233,10 +236,11 @@ class Studio:
 
     # -- reports ------------------------------------------------------------------
     def status(self):
+        ready = self.shows.state()
         with self.lock:
             return {
                 **{name: getattr(self, name) for name in SETTINGS}, "defaults": DEFAULTS, "show": self.show, "audio": self.ears.status() if self.ears else {}, "download": self.download.report(),
                 "problem": self.problem, "note": [self.notes, self.toast[0]], "fps": round(self.fps, 1), "temperature": self.temperature,
                 "power_ok": self.power_ok, "home": self.home, "sync": self.sync.status() if self.sync else None,
-                "mapping": {"revision": self.plans.revision, "on": self.plans.on, **self.stage_report},
+                "mapping": {"revision": self.plans.revision, "on": self.plans.on, **self.stage_report}, "ready": ready,
             }

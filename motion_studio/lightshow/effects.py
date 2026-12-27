@@ -104,6 +104,8 @@ KINDS = {
                     "return min(hue(dot(uv - 0.5, vec2(cos(k@.x * 6.2832) * ratio, sin(k@.x * 6.2832))) * (3.2 - 3.0 * k@.y) - run@.x * 0.8) * gray(c) * 1.8, 1.0);", lively=True, runs=((2, 0),)),
     "vignette": Kind("Vignette", COLOR, "Darker towards the edges.", "color", _knobs(("Size", 0.75), ("Softness", 0.6)),
                      "float d = length((uv - 0.5) * vec2(min(ratio, 1.4), 1.0)) * 1.4, s = 0.1 + k@.x * 1.1; return c * (1.0 - smoothstep(s * (1.0 - k@.y), s + 0.02, d));"),
+    "gradient": Kind("Gradient", COLOR, "The color slides into another one and gets darker, from one side to the other.", "color", _knobs(("Angle", 0.25), ("Hue", 0.42), ("Darkness", 0.35)),
+                     "vec2 d = vec2(cos(k@.x * 6.2832), sin(k@.x * 6.2832)); float s = smoothstep(0.0, 1.0, 0.5 + dot(uv - 0.5, d) / (abs(d.x) + abs(d.y))); return clamp(turned(c, 6.2832 * (k@.y - 0.5) * s), 0.0, 1.0) * (1.0 - k@.z * s);"),
     "mono": Kind("Black and white", COLOR, "No colors at all.", "color", _knobs(("Contrast", 0.5),), "return vec3(clamp((gray(c) - 0.5) * exp2(k@.x * 4.0 - 2.0) + 0.5, 0.0, 1.0));"),
     "neon": Kind("Neon", COLOR, "Strong colors on black.", "color", _knobs(("Strength", 0.5), ("Darkness", 0.4)),
                  "float g = gray(c), m = max(c.r, max(c.g, c.b)); return clamp(mix(vec3(g), c, 1.0 + k@.x * 3.0) * smoothstep(0.0, 0.05 + k@.y, m) * 1.2, 0.0, 1.0);"),

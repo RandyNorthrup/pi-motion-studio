@@ -10,8 +10,11 @@ WORDS = {
 }
 NUMBER = ("123", "456", "789", ("erase", "0", "done"))
 LETTERS = ("1234567890", "QWERTYUIOP", "ASDFGHJKL&", "ZXCVBNM.-!", ("shift", "space", "erase", "done"))
+NAMES = ("1234567890", "QWERTYUIOP", "ASDFGHJKL'", "ZXCVBNM&-,", ("shift", "accents", "space", "erase", "done"))       # large letters come by themselves here
+ACCENTS = ("\u00c1\u00c0\u00c2\u00c4\u00c3\u00c5\u00c6\u0104\u00c7\u0106", "\u00c9\u00c8\u00ca\u00cb\u0118\u00cd\u00cc\u00ce\u00cf\u0130", "\u00d3\u00d2\u00d4\u00d6\u00d5\u00d8\u0152\u00d1\u0143\u00df",
+           "\u00da\u00d9\u00db\u00dc\u0141\u015a\u0160\u017d.!", NAMES[-1])
 LABELS = {"erase": "Delete", "space": "Space"}
-WIDTHS = {"shift": 2, "space": 3, "erase": 2, "done": 3}    # of the last row of letters, in keys
+WIDTHS = {"shift": 2, "accents": 2, "space": 3, "erase": 2, "done": 3}    # of the last row of letters, in keys
 KEY_W, KEY_H, GAP = 78, 50, 6
 SIDE = 560                  # the room for a picture beside the numbers
 
@@ -29,7 +32,7 @@ class Keypad:
         """``back`` is the menu that was open before. ``preview`` leaves room for a picture of what has been typed."""
         self.title, self.rows, self.done, self.live, self.button, self.most = title, rows, done, live, button, most
         self.text, self.small, self.back, self.preview = text, small, back, preview
-        self.row, self.at = 0, 0
+        self.row, self.at = int(rows is NAMES), 0        # a name begins with a letter
 
     # -- what people do --------------------------------------------------------------------
     def _change(self, text):
@@ -63,10 +66,14 @@ class Keypad:
             self._change(self.text[:-1])
         elif key == "shift":
             self.small = not self.small
+        elif key == "accents":
+            self.rows = NAMES if self.rows is ACCENTS else ACCENTS
         elif key == "done":
             self.done(self.text.strip())
         else:
             self.type(" " if key == "space" else key.lower() if self.small else key)
+            if self.rows in (NAMES, ACCENTS):       # the next letter of a name is a small one, and that of the next name a large one
+                self.small, self.rows = key.isalpha() and key != "space", NAMES
 
     # -- where everything is ----------------------------------------------------------------
     @property
@@ -80,8 +87,10 @@ class Keypad:
     def _keys(self, row):
         """The keys of a row: (key, middle, width)."""
         keys = self.rows[row]
-        units = [WIDTHS.get(key, 1) if self.rows is LETTERS else 1 for key in keys]
-        unit = KEY_W if self.rows is LETTERS else KEY_W * 1.5
+        numbers = self.rows is NUMBER
+        scale = 10 / 12 if "accents" in keys else 1         # one key more in the same width
+        units = [1 if numbers else WIDTHS.get(key, 1) * scale for key in keys]
+        unit = KEY_W * 1.5 if numbers else KEY_W
         left, result = self.middle - (sum(units) * (unit + GAP) - GAP) / 2, []
         for key, count in zip(keys, units, strict=True):
             wide = count * (unit + GAP) - GAP
@@ -101,21 +110,21 @@ class Keypad:
 
     # -- how it looks -------------------------------------------------------------------------
     def draw(self, alpha, playstation, pads):
-        shown = self.title, self.rows is NUMBER, self.text, self.small, self.row, self.at, playstation, pads, self.preview
+        shown = self.title, self.rows, self.text, self.small, self.row, self.at, playstation, pads, self.preview
         self.gfx.keep("keypad", shown, lambda: self._paint(1.0, playstation, pads), alpha)
 
     def _paint(self, alpha, playstation, pads):
         gfx, top = self.gfx, H - self.high
-        wide = 10 * (KEY_W + GAP) + 40 if self.rows is LETTERS else 3 * (KEY_W * 1.5 + GAP) + 40
+        wide = 3 * (KEY_W * 1.5 + GAP) + 40 if self.rows is NUMBER else 10 * (KEY_W + GAP) + 40
         left = self.middle - wide / 2
         gfx.rect(0, top, W, self.high, PANEL, alpha)
         gfx.text(self.text or self.title, left + 22, top + 28, 30, WHITE if self.text else SOFT, align=0.0, alpha=alpha, fit=wide - 44)
-        if pads and self.rows is LETTERS:
+        if pads and self.rows is not NUMBER:
             x, y, menu = ("Square", "Triangle", "Options") if playstation else ("X", "Y", "Menu")
             gfx.text(f"{x}: delete   {y}: small letters   {menu}: {self.button.lower()}", left + 22, top + 58, 18, SOFT, align=0.0, alpha=alpha, fit=wide - 44)
         for row in range(len(self.rows)):
             for at, (key, x, width) in enumerate(self._keys(row)):
                 here = (row, at) == (self.row, self.at)
-                label = self.button if key == "done" else ("ABC" if self.small else "abc") if key == "shift" else LABELS.get(key) or (key.lower() if self.small else key)
+                label = self.button if key == "done" else ("ABC" if self.small else "abc") if key == "shift" else ("ABC" if self.rows is ACCENTS else "\u00c9 \u00d1 \u00d6") if key == "accents" else LABELS.get(key) or (key.lower() if self.small else key)
                 gfx.plate(x, self._y(row), width, KEY_H, AMBER if here else KEY, alpha, 6)
                 gfx.text(label, x, self._y(row), 28 if len(label) == 1 else 24, BLACK if here else WHITE, alpha=alpha, fit=width - 10)
