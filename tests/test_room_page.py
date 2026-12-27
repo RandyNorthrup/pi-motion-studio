@@ -144,6 +144,14 @@ def test_in_front_of_people_the_corners_are_set_without_the_projection(tablet, s
     page.page.wait_for_selector(".room-corners")
     said = page.js("document.getElementById('map-dialog').textContent")
     assert "System, In front of people" in said and "bright border" not in said and not display
+    page.page.locator("#map-dialog").get_by_role("button", name="Close").tap()
+    page.until("document.getElementById('map-room-note').textContent.includes('Tap Line up again')")
+    assert soon(lambda: page.room.video._viewers == 0), "nobody sees that picture"
+    page.page.get_by_role("button", name="Line up again").tap()
+    page.page.wait_for_selector(".room-corners")
+    page.page.get_by_role("button", name="Use it like this").tap()
+    page.until(SEES, 15)
+    assert soon(lambda: page.room.video._viewers == 1) and not page.errors
 
 
 def test_a_photo_of_the_markers_needs_no_corners(seeing, tablet, studio):  # noqa: F811

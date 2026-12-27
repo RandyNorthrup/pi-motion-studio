@@ -164,6 +164,7 @@ async function liveRoom(camera) {
 
 async function lineUp() {
   const { camera, kind } = behind;
+  behind.next = 0;
   if (kind === "live") {
     const answer = await askRoom({ do: "line up", camera: camera.id }, "Lining up. The projection shows black squares for a moment.");
     if (behind.camera !== camera) return;
@@ -210,8 +211,16 @@ async function photoRoom() {
 /* Light for a dark room. The page says again and again that it still wants it, so that it goes off if the page goes away. */
 async function lightRoom(on) {
   clearInterval(lightRoom.timer);
+  lightRoom.timer = 0;
   if (!on && !behind.light) return;
-  if (on) lightRoom.timer = setInterval(() => (behind.light > Date.now() + 1000 && !document.hidden ? post("/api/camera", { do: "light", on: true }).then((answer) => { if (!answer.error) heard(answer); drawMapping(); }) : lightRoom(false)), STILL_ON);
+  if (on) {
+    const timer = lightRoom.timer = setInterval(async () => {
+      if (behind.light < Date.now() + 1000 || document.hidden) { lightRoom(false); return; }
+      const answer = await post("/api/camera", { do: "light", on: true });
+      if (!answer.error && timer === lightRoom.timer) heard(answer);
+      drawMapping();
+    }, STILL_ON);
+  }
   behind.light = 0;
   const answer = await post("/api/camera", { do: "light", on });
   if (answer.error) { clearInterval(lightRoom.timer); explain(answer.error); } else heard(answer);
@@ -221,7 +230,8 @@ async function lightRoom(on) {
 /* ---------- lining up by hand ---------- */
 /* The picture as the camera gives it, with four corners to drag. A finger may be anywhere near a corner, so that it does not cover it. */
 async function byHand(why) {
-  const { kind, camera } = behind, refused = (await askRoom({ do: "frame" })).error || "", reason = why || refused;
+  const { kind, camera } = behind, live = kind === "live", refused = live && (await askRoom({ do: "frame" })).error || "", reason = why || refused;
+  if (behind.camera !== camera || behindNow() !== "camera" || document.body.dataset.tab !== "mapping") { if (live && !refused) post("/api/camera", { do: "dark" }); return; }     // somebody has gone on to something else
   const copy = el("canvas"), top = draw("svg", { viewBox: "0 0 1000 1000", preserveAspectRatio: "none", "aria-hidden": "true" }), box = el("div", { className: "room-corners" }, copy, top);
   const corners = (behind.corners || [[0.15, 0.15], [0.85, 0.15], [0.85, 0.85], [0.15, 0.85]]).map((point) => [...point]), taken = new Map(), NAMES = ["upper left", "upper right", "lower right", "lower left"];
   const dots4 = NAMES.map((name, i) => el("button", { type: "button", "aria-label": `Corner at the ${name}. Arrow keys move it.`, onkeydown: (e) => {
@@ -254,9 +264,9 @@ async function byHand(why) {
   show4();
   openDialog("Line up the picture", [el("div", { className: "room-by-hand" }, el("div", {},
     reason ? el("p", { className: "problem", textContent: `${reason.replace(/[.]$/, "")}.` }) : null,
-    el("p", { textContent: `Drag the four corners to the corners of the light on the wall.${refused ? "" : " The projection has a bright border meanwhile."}` })), box,
+    el("p", { textContent: `Drag the four corners to the corners of the light on the wall.${live && !refused ? " The projection has a bright border meanwhile." : ""}` })), box,
     press("Use it like this", async () => {
-      const answer = await askRoom({ do: "corners", corners, ...(kind === "live" ? { camera: camera.id } : {}) });
+      const answer = await askRoom({ do: "corners", corners, ...(live ? { camera: camera.id } : {}) });
       if (answer.error) { toast(answer.error); return; }
       closeDialog();
       drawMapping();
@@ -329,6 +339,10 @@ $("map-dialog").addEventListener("close", () => {      // whatever the projectio
   if (!$("map-dialog").dataset.photo) return;
   delete $("map-dialog").dataset.photo;
   post("/api/camera", { do: "dark" });
+  if (behindNow() !== "camera" || behind.corners) return;
+  stopRoom();
+  behind.next = Infinity;
+  noteRoom("The picture is not lined up yet. Tap Line up again.");
 });
 document.addEventListener("visibilitychange", showRoom);
 addEventListener("pagehide", () => { stopRoom(); lightRoom(false); });
