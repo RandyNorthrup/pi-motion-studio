@@ -31,6 +31,9 @@ class Program:
     def __init__(self, what):
         self.what = what
 
+    def look(self, _now):
+        pass
+
     def close(self):
         pass
 

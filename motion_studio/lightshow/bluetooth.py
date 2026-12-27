@@ -45,7 +45,9 @@ class Bluetooth:
     """``look`` is called every few seconds by the thread that searches for inputs."""
 
     def __init__(self):
-        self.present = bool(shutil.which("busctl") and shutil.which("bluealsa-cli"))
+        system, player = shutil.which("busctl"), shutil.which("bluealsa-cli")
+        self.present = bool(system and player)
+        self.why = "No Bluetooth found" if self.present or not system else "Phones need the package bluez-alsa-utils, which is missing here"       # what to tell while it is not ready
         self.adapter, self.inputs = "", []      # the radio in use, and the phones that can play now
         self.paired = []                        # all phones that know the studio, as (address, name, whether it is connected)
         self._helper, self._until, self._lock = None, 0.0, threading.Lock()

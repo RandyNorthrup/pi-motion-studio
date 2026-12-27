@@ -440,12 +440,11 @@ class SoundDesk(Rows):
         """They move all the time, so they are no part of the page. What nobody can hear is gray."""
         gfx, loud, begin = self.gfx, self.ears.loud(), self.left + self.fader
         fall, self._drawn = min(1.0, now - self._drawn) * FALL, now
-        total = self.ears.total()
         if self.open in VIEWS and not self.trouble:
             gfx.rect(begin, 75, self.track * level, 10, GREEN, alpha)
         places = [(row.key, y) for row, y in seen if row.switches] if not self.open else [(self.open, 67)]
         for key, y in places:
-            left, right, clips = (*total, 0) if key == "master" else loud.get(key, (0.0, 0.0, 0))
+            left, right, clips = loud.get(key, (0.0, 0.0, 0))
             known = self._clips.setdefault(key, [clips, 0.0])
             if clips > known[0]:
                 known[1] = now + CLIP

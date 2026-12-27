@@ -48,8 +48,10 @@
 #define CEILING 0.891f                  /* -1 dB. Nothing that goes to a speaker is louder */
 #define DUCKED 0.25f                    /* the others while somebody speaks: -12 dB */
 #define PI2 6.283185307179586
+#define ENOUGH(frames) ((frames) + 4)   /* in stock to read so many of them, also a little faster */
+#define MOST_COUNTED (1 << 30)          /* frames: 6.7 hours. A few hours later the number would be too large for its place */
 
-/* What somebody has set. soundmix.py writes these at any time, one number each. */
+/* What somebody has set. mix_settle brings all of it at once, between two steps, so a step never sees half of a change. */
 typedef struct {
     float gain, level, pan;             /* times, times, -1 left to 1 right */
     float low_cut, bass, middle, middle_at, treble;     /* Hz or 0, dB, dB, Hz, dB */
@@ -65,9 +67,9 @@ typedef struct {
 /* What has been measured. */
 typedef struct {
     float peak[2], loud, held;          /* before the fader, and by how much the compressor holds it back */
-    int32_t clips, heard, stock, gaps;  /* times too loud, frames that have come, frames in stock, gaps so far */
+    int32_t clips, heard, stock, gaps;  /* times too loud, frames that have come, up to MOST_COUNTED, frames in stock, gaps so far */
     float quiet;                        /* seconds since there was something to hear */
-    int32_t over;                       /* whether the program at the other end has ended */
+    int32_t over;                       /* whether the program at the other end has ended, and the last of its sound is played */
     float deaf, lively;                 /* seconds since anything has come at all, and how much of the last seconds had something to hear, 0 to 1 */
     int32_t wanted, late;               /* frames that should be in stock, and the longest that the mixer itself has been late, in microseconds */
 } Meter;
@@ -77,7 +79,7 @@ typedef struct {
     int64_t written;                    /* frames since the beginning */
     double at;                          /* the next one to be read */
     double usual;
-    int32_t target, flowing, gap, extra, begun, grown;
+    int32_t target, flowing, gap, extra, begun, grown, move, last;       /* move: by how much later it has to be heard from the next piece on. last: nothing more will come */
     float fade;
 } Stock;
 
@@ -100,7 +102,7 @@ typedef struct {
     Way set;
     Meter meter;
     Stock stock;
-    int32_t used, file, late, waiting;
+    int32_t used, file, waiting;
     int16_t left[PIECE * 2];            /* what the player has not taken yet */
     float now;
 } Output;
@@ -129,6 +131,8 @@ static float clip(float x, float low, float high) { return x < low ? low : x > h
 /* ---------- stock ---------- */
 static void stock_start(Stock *s, int target) {
     memset(s, 0, sizeof *s);
+    s->written = ROOM;                  /* as if silence had been there before, for somebody who wants it later at once */
+    s->at = ROOM;
     s->target = target < 2 * PIECE ? 2 * PIECE : target > MOST_STOCK ? MOST_STOCK : target;
 }
 
@@ -145,6 +149,24 @@ static void stock_put(Stock *s, const int16_t *sound, int frames) {
     if (stock_size(s) > ROOM - 8) s->at = (double)(s->written - ROOM + 8);
 }
 
+/* The next frames go over from here to another place in the stock, so that nobody hears a jump. */
+static void stock_jump(Stock *s, int64_t new, float (*out)[2], int frames) {
+    int64_t old = (int64_t)s->at;
+    for (int i = 0; i < frames; i++) {
+        const int16_t *from = s->ring + ((old + i) & (ROOM - 1)) * 2, *to = s->ring + ((new + i) & (ROOM - 1)) * 2;
+        float part = (float)i / (float)frames;
+        for (int side = 0; side < 2; side++) out[i][side] = (from[side] * (1 - part) + to[side] * part) * s->fade * (1 / 32768.0f);
+    }
+    s->at = (double)(new + frames);
+}
+
+/* From now on it is heard so many frames later than usual. While it plays, the last of it comes once more, or some of it is left out: silence as long as the delay would be worse. */
+static void stock_later(Stock *s, int extra) {
+    if (s->flowing) s->move += extra - s->extra;
+    else if (stock_size(s) > s->target + extra) s->at = (double)(s->written - s->target - extra);
+    s->extra = extra;
+}
+
 /* The next frames, as numbers from -1 to 1. Returns whether there are any. */
 static int stock_take(Stock *s, float (*out)[2], int frames) {
     int wanted = s->target + s->extra, there = stock_size(s);
@@ -154,12 +176,12 @@ static int stock_take(Stock *s, float (*out)[2], int frames) {
             if (s->gap < AGAIN && s->target < MOST_STOCK) { s->target += PIECE; wanted += PIECE; }
             s->grown = 1;
         }
-        if (there < wanted) { memset(out, 0, (size_t)frames * sizeof *out); return 0; }
+        if (there < wanted && !(s->last && there)) { memset(out, 0, (size_t)frames * sizeof *out); return 0; }
         s->flowing = s->begun = 1;
         s->fade = 0;
         s->usual = there;
     }
-    if (there < frames + 4) {           /* the music is over, or it is late */
+    if (there < ENOUGH(frames)) {       /* the music is over, or it is late */
         int rest = there > 3 ? there - 3 : 0;
         for (int i = 0; i < frames; i++) {
             const int16_t *from = s->ring + (((int64_t)s->at + i) & (ROOM - 1)) * 2;
@@ -168,8 +190,16 @@ static int stock_take(Stock *s, float (*out)[2], int frames) {
             out[i][1] = from[1] * fade * (s->fade / 32768.0f);
         }
         s->at = (double)s->written;
-        s->flowing = s->gap = s->grown = 0;
+        s->flowing = s->gap = s->grown = s->move = 0;
         return rest > 0;
+    }
+    if (s->move) {
+        int64_t old = (int64_t)s->at, new = old - s->move;
+        if (new > s->written - frames) new = s->written - frames;
+        s->usual -= (double)(new - old);
+        s->move = 0;
+        stock_jump(s, new, out, frames);
+        return 1;
     }
     double seconds = (double)frames / RATE;
     s->usual += (there - s->usual) * (seconds / CALM);
@@ -177,13 +207,7 @@ static int stock_take(Stock *s, float (*out)[2], int frames) {
     step = 1.0 + (step > SHIFT ? SHIFT : step < -SHIFT ? -SHIFT : step);
     if (step < 1.00001 && step > 0.99999) step = 1.0;
     if (there > wanted + FAR || s->usual > wanted + LONG) {     /* after a disturbance everything came at once: from what is due over to what is new */
-        int64_t old = (int64_t)s->at, new = s->written - wanted;
-        for (int i = 0; i < frames; i++) {
-            const int16_t *from = s->ring + ((old + i) & (ROOM - 1)) * 2, *to = s->ring + ((new + i) & (ROOM - 1)) * 2;
-            float part = (float)i / (float)frames;
-            for (int side = 0; side < 2; side++) out[i][side] = (from[side] * (1 - part) + to[side] * part) * s->fade * (1 / 32768.0f);
-        }
-        s->at = (double)(new + frames);
+        stock_jump(s, s->written - wanted, out, frames);
         s->usual = wanted;
         return 1;
     }
@@ -196,7 +220,7 @@ static int stock_take(Stock *s, float (*out)[2], int frames) {
         }
         at += frames;
     } else {
-        int64_t whole = (int64_t)at;    /* never below 1: a stock begins with its target */
+        int64_t whole = (int64_t)at;    /* never below 1, see stock_start */
         float part = (float)(at - (double)whole), by = (float)(step - 1.0);
         for (int i = 0; i < frames; i++) {
             const int16_t *a = s->ring + ((whole - 1) & (ROOM - 1)) * 2, *b = s->ring + (whole & (ROOM - 1)) * 2;
@@ -325,8 +349,6 @@ static void hold(Channel *c, float (*sound)[2]) {
 }
 
 /* ---------- the desk ---------- */
-API int mix_size(void) { return (int)sizeof(Desk); }
-
 API Desk *mix_new(void) {
     Desk *desk = calloc(1, sizeof *desk);
     if (!desk) return 0;
@@ -342,11 +364,26 @@ API Desk *mix_new(void) {
     return desk;
 }
 
-API Strip *mix_strip(Desk *desk, int number) { return &desk->channel[number].set; }
-API Way *mix_way(Desk *desk, int number) { return &desk->output[number].set; }
-API const Meter *mix_channel_meter(Desk *desk, int number) { return &desk->channel[number].meter; }
-API const Meter *mix_output_meter(Desk *desk, int number) { return &desk->output[number].meter; }
-API void mix_master(Desk *desk, float level) { desk->master = level; }
+/* How everything is set: one for each channel, one for each output, and the level of all of them together. */
+API void mix_settle(Desk *desk, const Strip *strips, const Way *ways, float master) {
+    lock(desk);
+    for (int n = 0; n < CHANNELS; n++) desk->channel[n].set = strips[n];
+    for (int n = 0; n < OUTPUTS; n++) desk->output[n].set = ways[n];
+    desk->master = master;
+    unlock(desk);
+}
+
+/* What has been measured, all of it at the same moment. sum: left, right, how much the limiter had to do lately, and how much the others are held back while somebody speaks. */
+API void mix_meters(Desk *desk, Meter *channels, Meter *outputs, float *sum) {
+    lock(desk);
+    for (int n = 0; n < CHANNELS; n++) channels[n] = desk->channel[n].meter;
+    for (int n = 0; n < OUTPUTS; n++) outputs[n] = desk->output[n].meter;
+    sum[0] = desk->peak[0];
+    sum[1] = desk->peak[1];
+    sum[2] = desk->squeezed;
+    sum[3] = desk->duck;
+    unlock(desk);
+}
 
 /* ``file``: where its sound comes from, or -1 if somebody brings it with mix_feed. ``stock``: how many frames it needs in stock. */
 API void mix_open(Desk *desk, int number, int file, int stock) {
@@ -375,7 +412,7 @@ API void mix_play_to(Desk *desk, int number, int file, int stock) {
     lock(desk);
     memset(&o->meter, 0, sizeof o->meter);
     stock_start(&o->stock, stock);
-    o->late = o->waiting = 0;
+    o->waiting = 0;
     o->now = o->set.mute ? 0 : o->set.level;
     o->file = file;
     o->used = 1;
@@ -409,7 +446,7 @@ static void feed(Channel *c, const uint8_t *data, int bytes) {
             memcpy(whole, data + done * 4, (size_t)much * 4);
             stock_put(&c->stock, whole, much);
         }
-        c->meter.heard += frames;
+        if (c->meter.heard < MOST_COUNTED) c->meter.heard += frames;
         c->meter.deaf = 0;
     }
     for (int i = frames * 4; i < bytes; i++) c->part[c->parts++] = data[i];
@@ -458,6 +495,7 @@ static void step(Desk *desk) {
         c->meter.wanted = c->stock.target;
         int before = c->stock.flowing, there = stock_take(&c->stock, sound, PIECE);
         c->meter.gaps += before && !c->stock.flowing;
+        c->meter.over = c->stock.last && !c->stock.flowing;
         if (there) {
             chosen_sides(sound, c->set.side);
             if (c->set.gain != 1) for (int i = 0; i < PIECE; i++) { sound[i][0] *= c->set.gain; sound[i][1] *= c->set.gain; }
@@ -537,14 +575,8 @@ static void step(Desk *desk) {
         o->now = now;
         measure(&o->meter, sound);
         for (int i = 0; i < PIECE * 2; i++) whole[i] = (int16_t)lrintf(sound[i / 2][i % 2] * 32767.0f);
-        if (o->set.late != o->late) {   /* later or earlier than the others from now on */
-            o->late = o->set.late < 0 ? 0 : o->set.late > RATE ? RATE : o->set.late;
-            o->set.late = o->late;
-            o->stock.extra = o->late;
-            o->stock.flowing = 0;
-            o->stock.gap = AGAIN;
-            if (stock_size(&o->stock) > o->stock.target + o->late) o->stock.at = (double)(o->stock.written - o->stock.target - o->late);
-        }
+        int late = o->set.late < 0 ? 0 : o->set.late > RATE / 2 ? RATE / 2 : o->set.late;
+        if (late != o->stock.extra) stock_later(&o->stock, late);
         stock_put(&o->stock, whole, PIECE);
     }
 }
@@ -555,7 +587,7 @@ static void take_out(Output *o, int16_t *whole) {
     int before = o->stock.flowing;
     stock_take(&o->stock, sound, PIECE);
     o->meter.gaps += before && !o->stock.flowing;
-    o->meter.heard += PIECE;
+    if (o->meter.heard < MOST_COUNTED) o->meter.heard += PIECE;
     o->meter.stock = (int32_t)o->stock.usual;
     o->meter.wanted = o->stock.target + o->stock.extra;
     for (int i = 0; i < PIECE * 2; i++) whole[i] = (int16_t)lrintf(clip(sound[i / 2][i % 2], -1, 1) * 32767.0f);
@@ -596,14 +628,6 @@ API void mix_picture(Desk *desk, int16_t *out, int frames, double now, double ag
     unlock(desk);
 }
 
-/* left, right, how much the limiter had to do lately, and how much the others are held back while somebody speaks */
-API void mix_sum(Desk *desk, float *out) {
-    out[0] = desk->peak[0];
-    out[1] = desk->peak[1];
-    out[2] = desk->squeezed;
-    out[3] = desk->duck;
-}
-
 /* ---------- the thread ---------- */
 #ifndef _WIN32
 static double seconds(void) {
@@ -617,15 +641,20 @@ static void hear(Channel *c) {
     for (int most = 0; most < 8; most++) {
         ssize_t much = read(c->file, data, sizeof data);
         if (much > 0) { feed(c, data, (int)much); if (much < (ssize_t)sizeof data) return; }
-        else if (much == 0 || (errno != EAGAIN && errno != EINTR)) { c->meter.over = 1; c->file = -1; return; }     /* the program has ended */
+        else if (much == 0 || (errno != EAGAIN && errno != EINTR)) { c->stock.last = 1; c->file = -1; return; }     /* the program has ended */
         else return;
     }
 }
 
-/* The pace comes from the player: it takes as much as can be heard. */
+/* The pace comes from the player: it takes as much as can be heard. One that has been late takes a lot at once. What is
+ * not there yet comes with the next steps then, because the player has some in stock itself. Silence would be heard. */
 static void speak(Output *o) {
     for (int most = 0; most < 64; most++) {
-        if (!o->waiting) { take_out(o, o->left); o->waiting = sizeof o->left; }
+        if (!o->waiting) {
+            if (o->stock.flowing && stock_size(&o->stock) < ENOUGH(PIECE)) return;
+            take_out(o, o->left);
+            o->waiting = sizeof o->left;
+        }
         ssize_t much = write(o->file, (uint8_t *)o->left + sizeof o->left - (size_t)o->waiting, (size_t)o->waiting);
         if (much > 0) { o->waiting -= (int)much; if (o->waiting) return; }
         else if (much < 0 && (errno == EAGAIN || errno == EINTR)) return;
@@ -663,6 +692,7 @@ static void *work(void *given) {
 }
 
 API int mix_start(Desk *desk) {
+    if (desk->running) return 1;
     desk->running = 1;
     if (pthread_create(&desk->thread, 0, work, desk)) desk->running = 0;
     return desk->running;

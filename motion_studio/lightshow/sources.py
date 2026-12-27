@@ -30,6 +30,8 @@ MIXER = Path("/usr/share/alsa/alsa.conf.d/50-pipewire.conf")    # lets aplay pla
 BOTH = "pi_home_both"           # its output for the TV and the audio jack together
 
 INSIDE = "Other apps"
+OURS = "motion_studio_"         # the names of what we connect to PipeWire begin with this
+APPS = 2.0                      # seconds between two looks for other apps that have begun to play
 
 # ``kind`` is "computer", "phone", "line" for anything with a cable, "camera" for the simple microphone of a webcam, or "inside" for what the Raspberry Pi plays itself.
 Input = namedtuple("Input", "id name kind")
@@ -103,13 +105,18 @@ def speakers():
     return [Speaker(f"sysdefault:CARD={card}", name) for card, name in {card: names.get(card, name) for card, name, _, _ in _listing("aplay")}.items()]
 
 
+def _as_ours():
+    """The surroundings of a player. PipeWire gets its name, and leaves it at its output when somebody chooses another one for all apps: here, that is up to the mixer."""
+    return {**os.environ, "PIPEWIRE_ALSA": f"{{ node.name = {OURS}speaker, node.dont-move = true }}"}
+
+
 def play_test(device):
     """Two short notes for somebody who wants to know where the sound comes out. Waits until they are over. Returns whether that worked."""
     t = np.arange(int(RATE * 0.45)) / RATE
     notes = np.concatenate([np.sin(2 * np.pi * pitch * t) * np.exp(-t * 7) for pitch in (523.25, 783.99)]) * 0.35
     sound = np.repeat((notes * 32767).astype("<i2"), 2).tobytes()
     try:
-        return not subprocess.run(["aplay", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", str(RATE)], input=sound,
+        return not subprocess.run(["aplay", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", str(RATE)], input=sound, env=_as_ours(),
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6, check=False).returncode
     except (OSError, subprocess.SubprocessError):
         return False
@@ -146,14 +153,18 @@ def _recorder(device, latency=200000):
 class Program:
     """A program that brings sound to the mixer, or takes it from there. ``file`` is where. It ends with ``close``."""
 
-    def __init__(self, command, *, takes=False):
-        self._program = subprocess.Popen(command, stderr=subprocess.DEVNULL, stdin=subprocess.PIPE if takes else subprocess.DEVNULL, stdout=subprocess.DEVNULL if takes else subprocess.PIPE)
+    def __init__(self, command, *, takes=False, env=None):
+        self._program = subprocess.Popen(command, env=env, stderr=subprocess.DEVNULL, stdin=subprocess.PIPE if takes else subprocess.DEVNULL, stdout=subprocess.DEVNULL if takes else subprocess.PIPE)
         self._pipe = self._program.stdin if takes else self._program.stdout
         self.file = self._pipe.fileno()
-        os.set_blocking(self.file, False)
-        if takes and sys.platform == "linux":
-            import fcntl  # noqa: PLC0415 (only on Linux)
-            fcntl.fcntl(self.file, fcntl.F_SETPIPE_SZ, 4096)        # what waits here makes the sound late
+        try:
+            os.set_blocking(self.file, False)
+            if takes and sys.platform == "linux":
+                import fcntl  # noqa: PLC0415 (only on Linux)
+                fcntl.fcntl(self.file, fcntl.F_SETPIPE_SZ, 4096)        # what waits here makes the sound late
+        except OSError:
+            self.close()
+            raise
 
     def close(self):
         """The mixer must not use the file any more."""
@@ -164,7 +175,59 @@ class Program:
             self._program.wait(timeout=1)
         except subprocess.TimeoutExpired:
             self._program.kill()
-            self._program.wait()
+            with contextlib.suppress(subprocess.TimeoutExpired):        # a device that hangs keeps its program as well. Nothing else may wait for that
+                self._program.wait(timeout=1)
+
+
+def _told(*command):
+    """What a program says, or nothing if it does not work."""
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=2, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _connections(listing, output):
+    """What plays at an output, except for ourselves, and what our recorder hears: two sets of (id of what plays, id of our side for it), from the answer of pw-link."""
+    sides, plays, hears, at = {}, [], set(), ("", "", "")
+    for line in listing.splitlines():
+        found = re.match(r"\s*(\d+)\s+(?:(\|<-)\s+(\d+)\s+)?(.*):\w+?_(\w+)$", line)
+        if not found:
+            continue
+        number, into, source, name, side = found.groups()
+        if not into:
+            at = number, name, side
+            if name == f"{OURS}inside":
+                sides[side] = number
+        elif at[1] == f"{OURS}inside":
+            hears.add((source, at[0]))
+        elif at[1] == output and not name.startswith(OURS):
+            plays.append((source, at[2]))
+    return {(source, sides[side]) for source, side in plays if side in sides}, hears
+
+
+class Apps(Program):
+    """What other apps play at the usual output, before its volume. An output can be recorded as a whole, but then what the mixer plays there itself would count once more. So each app is connected by itself."""
+
+    def __init__(self):
+        super().__init__(["pw-record", "-P", f"{{ node.name = {OURS}inside }}", "--target", "0", "--latency", "20ms", "--raw", "--format", "s16", "--rate", str(RATE), "--channels", "2", "-"])
+        self._due = 0.0
+
+    def look(self, now):
+        """Connect those that have come, and leave those that play somewhere else now."""
+        if now < self._due:
+            return
+        self._due = now + APPS
+        usual = re.search(r"value:'(\{.*?\})'", _told("pw-metadata", "-n", "default", "0", "default.audio.sink"))
+        try:
+            output = json.loads(usual[1])["name"] if usual else ""
+        except (ValueError, KeyError):
+            output = ""
+        wanted, there = _connections(_told("pw-link", "-i", "-l", "-I"), output)
+        for pair in wanted - there:
+            _told("pw-link", *pair)
+        for pair in there - wanted:
+            _told("pw-link", "-d", *pair)
 
 
 class Feed:
@@ -182,14 +245,14 @@ def record(sound):
         return Feed()
     if sound.kind == "phone":
         return Program(_recorder(f"bluealsa:DEV={sound.id.removeprefix('phone:')},PROFILE=a2dp", latency=100000))
-    if sound.kind == "inside":      # what the usual output plays, before its volume
-        return Program(["pw-record", "-P", "{ stream.capture.sink = true, node.name = motion_studio_inside }", "--latency", "20ms", "--raw", "--format", "s16", "--rate", str(RATE), "--channels", "2", "-"])
+    if sound.kind == "inside":
+        return Apps()
     return Program(_recorder(sound.id))
 
 
 def player(device):
     """Open an output."""
-    return Program(["aplay", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", str(RATE), f"--buffer-time={BUFFER * 1e6:.0f}", "--period-time=10000"], takes=True)
+    return Program(["aplay", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", str(RATE), f"--buffer-time={BUFFER * 1e6:.0f}", "--period-time=10000"], takes=True, env=_as_ours())
 
 
 def clicks():

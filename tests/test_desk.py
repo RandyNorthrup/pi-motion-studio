@@ -1037,7 +1037,7 @@ def test_outputs_that_are_all_off_are_no_silent_fault(sound, monkeypatch):
     words = spoken(sound, monkeypatch)
     go(sound, "TV or monitor (HDMI)", "X")
     sound.band.play(0.3)
-    assert "All outputs are off" in words() and sound.ears.total() == (0.0, 0.0)
+    assert "All outputs are off" in words() and sound.ears.loud()["master"] == (0.0, 0.0, 0)
     sound.player.press("LEFTSTICK")
     assert sound.own.out is None and "All outputs are off" not in words() and "Where it comes out" in words()
     sound.own.set(PHONE.id, speaker=False)
