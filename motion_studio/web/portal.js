@@ -113,11 +113,14 @@ function want(data) {
   return lights(data);
 }
 
-/* Whoever taps twice hits what has just come or gone under the finger. So a tap does not count for a moment after a dialog has opened or closed. A key does. */
-const BOUNCE = 500;
-let turned = 0;
+/* Whoever taps twice hits what has just come or gone under the finger. So for a moment after a dialog has opened or closed, a second tap at the same place does not count. A tap elsewhere does, and a key. */
+const BOUNCE = 500, SAME_PLACE = 40;
+let turned = 0, tapSpot = [0, 0];
 new MutationObserver(() => { turned = Date.now(); }).observe($("map-dialog"), { attributes: true, attributeFilter: ["open"] });
-document.addEventListener("click", (e) => { if (e.detail && Date.now() - turned < BOUNCE) { e.preventDefault(); e.stopPropagation(); } }, true);
+document.addEventListener("click", (e) => {
+  if (!e.detail) return;
+  if (Date.now() - turned < BOUNCE && Math.hypot(e.clientX - tapSpot[0], e.clientY - tapSpot[1]) < SAME_PLACE) { e.preventDefault(); e.stopPropagation(); } else tapSpot = [e.clientX, e.clientY];
+}, true);
 
 async function audio(data) {
   const { error } = await post("/api/audio", data);
