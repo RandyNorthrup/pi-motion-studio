@@ -29,10 +29,9 @@ def area(points):
 
 def convex(corners, least=1e-5):
     """Whether four corners can be a flat surface that somebody looks at."""
-    points = np.asarray(corners, np.float64)
-    way, back = np.roll(points, -1, 0) - points, points - np.roll(points, 1, 0)
-    turns = back[:, 0] * way[:, 1] - back[:, 1] * way[:, 0]
-    return bool((turns > least).all() or (turns < -least).all())
+    points = [(float(x), float(y)) for x, y in corners]     # so few numbers are quicker without numpy, and each step of a drag asks
+    turns = [(x - a) * (d - y) - (y - b) * (c - x) for (a, b), (x, y), (c, d) in zip((points[-1], *points), points, (*points[1:], points[0]), strict=False)]
+    return all(turn > least for turn in turns) or all(turn < -least for turn in turns)
 
 
 def crossing(points):
