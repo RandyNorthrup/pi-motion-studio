@@ -105,8 +105,8 @@ def test_a_finger_draws_and_presses(stage, player):
     finger("UP", 600, 710)
     assert desk.open == "bar", "like the mouse at the lower edge"
     captions = [button.caption for button in desk.buttons]
-    finger("DOWN", desk._bar_places()[captions.index("Sequence"][0]), 640)
-    finger("UP", desk._bar_places()[captions.index("Sequence"][0]), 640)
+    finger("DOWN", desk._bar_places()[captions.index("Sequence")][0], 640)
+    finger("UP", desk._bar_places()[captions.index("Sequence")][0], 640)
     assert stage.studio.show_order == "loop"
     player.send(pygame.MOUSEBUTTONDOWN, pos=(300, 100), button=1, touch=True)
     stage.run(0.05)
@@ -174,7 +174,7 @@ def test_a_finger_opens_the_bar_while_the_show_is_live(stage, player):
     captions = [button.caption for button in desk.buttons]
     desk.focus = captions.index("Live")
     assert "Hold a finger" in desk.buttons[desk.focus].about()
-    player.tap(desk._bar_places()[captions.index("Live"][0]), 640)
+    player.tap(desk._bar_places()[captions.index("Live")][0], 640)
     assert not stage.studio.live
 
 
