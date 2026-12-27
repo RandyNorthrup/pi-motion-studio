@@ -30,7 +30,7 @@ const CONTENT_NAMES = { show: "Show", visual: "Visual", setlist: "Setlist", pict
 let plan = null;            // the last answer of /api/mapping, with the changes of this page
 let live = {};              // what the stage reports: load, crowded, layers
 let zoneId = "", corner = null, stop = null, part = "zones", openLayer = "";
-let snapping = true, room = true, gestures = 0, sent = 0;
+let snapping = true, gestures = 0, sent = 0;
 const holding = new Map();  // what each finger and the mouse is on, by the number of the pointer
 let offers = null;          // proposed zones: { revision, zones, taken }
 const ONLY_SHAPES = "Light only falls on your shapes now. Undo brings the whole picture back.";
@@ -117,6 +117,7 @@ function take(report) {
       part = "zones";
       zoneId = "";
       corner = stop = null;
+      foundRoom();
     }
   } else offers ??= { revision: found.revision, zones: [], taken: new Set() };
   drawMapping();
@@ -320,10 +321,9 @@ const line = (points) => points.map(([x, y]) => `${(x * WIDE).toFixed(1)},${(y *
 
 /* ---------- the canvas ---------- */
 function drawCanvas() {
-  const scale = scaleOf(), found = plan.finder.revision, handles = [];
+  const scale = scaleOf(), handles = [];
   const parts = [draw("rect", { class: "ground", x: 0, y: 0, width: WIDE, height: HIGH })];
-  if (room && found) parts.push(draw("image", { href: `/api/found.jpg?${found}`, width: WIDE, height: HIGH, preserveAspectRatio: "none" }));
-  else for (let i = 1; i < 16; i += 1) parts.push(draw("path", { class: i === 8 ? "grid middle" : "grid", d: `M${i * WIDE / 16} 0V${HIGH}${i < 9 ? `M0 ${i * HIGH / 9}H${WIDE}` : ""}` }));
+  for (let i = 1; i < 16; i += 1) parts.push(draw("path", { class: i === 8 ? "grid middle" : "grid", d: `M${i * WIDE / 16} 0V${HIGH}${i < 9 ? `M0 ${i * HIGH / 9}H${WIDE}` : ""}` }));
   parts.push(...plan.mapping.zones.map(drawZone), ...(offers?.zones || []).map((offer, i) => drawOffer(offer, i, scale)));
   const now = zone(zoneId);
   if (now?.path.length) { parts.push(...drawPath(now, scale)); handles.push(...drawStops(now, scale)); }
@@ -334,7 +334,8 @@ function drawCanvas() {
   canvas.style.setProperty("--thin", `${1 / view.k}px`);
   // What can be seen, for something that lies behind the canvas: the upper left corner as parts of its width and height, and how much larger it is.
   for (const [name, value] of [["x", view.x / (WIDE + 2 * RIM)], ["y", view.y / (HIGH + 2 * RIM)], ["k", view.k]]) canvas.parentNode.style.setProperty(`--view-${name}`, value);
-  canvas.replaceChildren(draw("g", { id: "map-scene", class: "map-scene" }, ...parts), ...handles);
+  drawBehind();
+  canvas.replaceChildren(draw("g", { id: "map-scene", class: seesRoom() ? "map-scene on-room" : "map-scene" }, ...parts), ...handles);
   text("map-zoom", view.k > 1 ? "Whole picture" : "Zoom");
   drawLoupes();
 }
@@ -383,7 +384,7 @@ function drawZone(each) {
   const flat = top?.content.kind === "color" ? cssColor(top.content.color) : top?.content.kind === "black" ? "#000" : color;
   return draw("g", { class: `zone${each.id === zoneId ? " chosen" : ""}${each.on ? "" : " off"}`, "data-zone": each.id },
     draw("clipPath", { id: clip }, draw("path", { d, "clip-rule": "evenodd" })),
-    source && draw("image", { href: source, x: seen[0], y: seen[1], width: seen[2], height: seen[3], "clip-path": `url(#${clip})`, opacity: room && plan.finder.revision ? 0.55 : 0.6,
+    source && draw("image", { href: source, x: seen[0], y: seen[1], width: seen[2], height: seen[3], "clip-path": `url(#${clip})`, opacity: 0.6,
       preserveAspectRatio: { cover: "xMidYMid slice", contain: "xMidYMid meet" }[each.fit] || "none" }),
     draw("path", { class: "shape", d, fill: flat, "fill-rule": "evenodd", "fill-opacity": source ? 0.12 : 0.4, stroke: color }),
     formed(each) && draw("polygon", { class: "box", points: line(each.points), stroke: color }),
@@ -803,13 +804,13 @@ function fileInput(label, accept, onFile, more = {}) {
   return el("label", { className: "file" }, label, input);
 }
 
-async function sendFile(path, file) {
+async function sendFile(path, file, ofPlan = true) {
   toast("Sending the file…");
   try {
     const answer = await fetch(path, { method: "POST", headers: { "X-CSRF-Token": csrf, "Content-Type": "application/octet-stream" }, body: file });
     const result = await answer.json();
     if (!answer.ok) { toast(result.error || "That did not work"); return null; }
-    plan = { ...plan, ...result };
+    if (ofPlan) plan = { ...plan, ...result };
     return result;
   } catch {
     toast("The file did not get through. It may be too large, or the connection is gone.");
@@ -932,8 +933,7 @@ function drawMapping() {
   text("map-saved", plan.name ? `${plan.name}${plan.changed ? " (changed)" : ""}` : "Save or load");
   $("map-off").hidden = plan.on;
   text("map-off", staysOff ? "Mapping is off. Press Mapping on to see your shapes." : "Mapping is off. Touch a shape and it goes on.");
-  $("map-room").hidden = !plan.finder.revision;
-  $("map-room").setAttribute("aria-pressed", String(room));
+  drawRoomTools();
   $("map-snap").setAttribute("aria-pressed", String(snapping));
   $("map-outlines").setAttribute("aria-pressed", String(Boolean(status.outlines)));
   all("[data-part]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.part === part)));
@@ -1007,7 +1007,6 @@ $("map-saved").onclick = savedMappings;
 $("map-find").onclick = findShapes;
 $("map-snap").onclick = () => { snapping = !snapping; drawMapping(); };
 $("map-outlines").onclick = async () => { if (await change({ outlines: !status.outlines }) && status.outlines && zoneId) act("point", { zone: zoneId }); };
-$("map-room").onclick = () => { room = !room; drawMapping(); };
 $("map-dialog").oncancel = () => { if ($("map-dialog").dataset.finding) stopFinding(); };
 $("map-dialog").onclick = (e) => { if (e.target === e.currentTarget && !e.target.dataset.finding) closeDialog(); };
 document.addEventListener("pointerdown", (e) => { if (e.isPrimary && e.pointerType === "touch") holding.clear(); holding.set(e.pointerId, e.target); }, true);

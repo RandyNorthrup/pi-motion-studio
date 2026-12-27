@@ -533,7 +533,7 @@ def panels_on_a_phone(page):
 def on_a_computer(page):
     page.open(DESKTOP, 1.0)
     page.snap("page-desktop")
-    page.map("() => { offers.zones = plan.finder.proposals; part = 'zones'; drawMapping(); }")
+    page.map("() => { offers.zones = plan.finder.proposals; part = 'zones'; foundRoom(); }")
     page.snap("map-page-found")
     page.page.evaluate("() => { offers.zones = []; }")
     page.map(zone(""))
@@ -587,7 +587,7 @@ def ready_in_the_browser(page):
 def shapes_in_the_browser(page, made):
     star, heart = made[0], made[-1]
     page.open(DESKTOP, 1.0)
-    page.map(f"() => {{ room = false; ({zone(star)})(); }}")
+    page.map(f"() => {{ ({zone(star)})(); }}")
     page.snap("map-page-shapes")
     for number, kind in (star, "eight"), (heart, "wave"):
         page.page.evaluate(SEND, ["travel", {"zone": number, "kind": kind}])

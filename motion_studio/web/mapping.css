@@ -13,12 +13,35 @@
 .map-stage > :is(#map-canvas, .map-tools) { position: relative; }
 .map-stage > #eye { position: absolute; top: 0; aspect-ratio: 16 / 9; width: calc(100% * 1280 / 1368 * var(--view-k)); left: calc(100% * var(--view-k) * (44 / 1368 - var(--view-x))); margin-top: calc(100% * var(--view-k) * (44 - 808 * var(--view-y)) / 1368); }
 .map-stage > .map-tools { background: var(--panel); }
-.seeing .map-scene :is(.ground, .grid) { fill: transparent; stroke-opacity: .4; }
-.seeing .map-scene .zone image { display: none; }
+.map-stage:not(.behind-projection) > #eye { display: none; }
+.seeing .behind-projection .map-scene :is(.ground, .grid), .map-scene.on-room :is(.ground, .grid) { fill: transparent; stroke-opacity: .4; }
+.seeing .behind-projection .map-scene .zone image, .map-scene.on-room .zone image { display: none; }
+
+/* the room, bent so that the projection in it fits the canvas (see camera.js) */
+#map-room, .map-loupe canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+.map-scene.on-room .grid { stroke-opacity: .25; }
+.map-scene.on-room .zone .shape { fill-opacity: .15; }
+#map-room-tools { padding-top: 0; }
+#map-room-tools .choice button { padding: 4px 8px; }
+.room-corners { position: relative; width: fit-content; margin: 14px auto; touch-action: none; cursor: move; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.room-corners canvas { display: block; min-width: 200px; min-height: 120px; max-width: 100%; max-height: max(180px, calc(100dvh - 280px)); background: #000; }
+.room-by-hand { display: grid; gap: 12px; }
+.room-by-hand > div:first-child { display: grid; gap: 10px; align-content: start; }
+@media (max-height: 500px) and (min-width: 600px) {
+  .room-by-hand { grid-template-columns: auto minmax(0, 1fr); gap: 0 16px; }
+  .room-by-hand .room-corners { grid-column: 1; grid-row: 1 / 3; margin: 24px; }
+  .room-by-hand .room-corners canvas { max-width: 50vw; max-height: max(180px, calc(100dvh - 170px)); }
+  .room-by-hand > .main { align-self: end; }
+}
+.room-corners svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.room-corners polygon { fill: rgb(255 255 255 / .08); stroke: var(--amber); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.room-corners button { position: absolute; width: 48px; height: 48px; min-height: 0; margin: -24px 0 0 -24px; padding: 0; border-radius: 50%; border: 3px solid var(--amber); background: rgb(0 0 0 / .25); touch-action: none; }
+.room-corners button::after { content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: var(--amber); }
 
 /* the canvas */
 .map-stage { position: relative; background: var(--panel); border-radius: 8px; overflow: hidden; -webkit-touch-callout: none; }
 .map-loupe { position: absolute; left: 0; top: 0; box-sizing: border-box; width: 116px; height: 116px; background: #000; border: 3px solid var(--bone); border-radius: 50%; overflow: hidden; pointer-events: none; }
+.map-loupe svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .map-loupe .cross { stroke: var(--amber); stroke-width: 2; vector-effect: non-scaling-stroke; }
 #map-canvas { display: block; width: 100%; aspect-ratio: 1368 / 808; touch-action: none; user-select: none; -webkit-user-select: none; }
 #map-canvas:focus-visible { outline-offset: -2px; }

@@ -115,17 +115,20 @@
         <div class="map-load"><span>Pi load</span><div class="meter" aria-hidden="true"><i id="map-load"></i></div><b id="map-percent"></b></div>
       </div>
       <div class="map-stage" data-eye>
+        <canvas id="map-room" width="0" height="0" aria-hidden="true" hidden></canvas>
         <svg id="map-canvas" tabindex="0" role="application" aria-label="Zones on the projection. Arrow keys move the chosen zone or corner."></svg>
         <div class="map-notes">
           <p id="map-off" hidden></p>
           <p id="map-crowded" role="status" hidden>Too much for the Raspberry Pi. Turn a layer off, or let it show a picture or a color.</p>
+          <p id="map-room-note" role="status" hidden></p>
         </div>
         <div class="map-tools">
           <button id="map-zoom">Zoom</button>
           <button id="map-figure" aria-label="Add a ready shape">+ Shape</button><button id="map-text" aria-label="Add letters or a number">+ Text</button>
           <button data-add-zone="rectangle" aria-label="Add a rectangle">+ Rectangle</button><button data-add-zone="ellipse" aria-label="Add an ellipse">+ Ellipse</button><button data-add-zone="polygon" aria-label="Add a polygon">+ Polygon</button>
-          <button id="map-snap" aria-pressed="true">Snap</button><button id="map-outlines" aria-pressed="false">Outlines on the wall</button><button id="map-room" aria-pressed="true" hidden>Room</button>
+          <button id="map-snap" aria-pressed="true">Snap</button><button id="map-outlines" aria-pressed="false">Outlines on the wall</button><button id="map-camera" aria-pressed="false">Camera</button>
         </div>
+        <div id="map-room-tools" class="map-tools" hidden></div>
       </div>
       <div class="map-side">
         <div class="choice" role="group" aria-label="Parts of the mapping"><button data-part="zones">Zones</button><button data-part="layers">Layers</button><button data-part="setlists">Setlists</button></div>
@@ -273,6 +276,7 @@
 <script src="/fingers.js"></script>
 <script src="/effects.js"></script>
 <script src="/mapping.js"></script>
+<script src="/camera.js"></script>
 <script src="/shows.js"></script>
 <script src="/help.js"></script>
 </body>

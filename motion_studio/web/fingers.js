@@ -235,8 +235,8 @@ function drawLoupes() {
   for (const [number, { at }] of shown) {
     const { zone: id, kind, place } = hands.of(number), point = zone(id)?.[kind === "corner" ? "points" : "path"][place];
     if (!point) continue;
-    const loupe = loupes.get(number) || { node: draw("svg", { class: "map-loupe", "aria-hidden": "true" }, draw("use", { href: "#map-scene" }), draw("path", { class: "cross" })), way: -1 };
-    if (!loupes.has(number)) { loupes.set(number, loupe); canvas.parentNode.append(loupe.node); }
+    const loupe = loupes.get(number) || newLoupe();
+    if (!loupes.has(number)) { loupes.set(number, loupe); canvas.parentNode.append(loupe.node); mirror(loupe.room); }
     const inside = (value, size) => Math.min(size - half - 4, Math.max(half + 4, value)), finger = at.map((value) => value / scale);
     const ways = Array.from({ length: 12 }, (_, i) => {
       const where = [inside(finger[0] + Math.cos(i * Math.PI / 6) * (half + 46), box.wide), inside(finger[1] + Math.sin(i * Math.PI / 6) * (half + 46), box.high)];
@@ -246,11 +246,19 @@ function drawLoupes() {
     loupe.way = ways.reduce((best, each, i) => (each.worth > ways[best].worth ? i : best), 0);
     const [x, y] = ways[loupe.way].where, size = LOUPE * scale / view.k / LARGER, [cx, cy] = [point[0] * WIDE, point[1] * HIGH], arm = size / 8;
     others.push([x, y]);
-    loupe.node.setAttribute("viewBox", `${cx - size / 2} ${cy - size / 2} ${size} ${size}`);
+    loupe.glass.setAttribute("viewBox", `${cx - size / 2} ${cy - size / 2} ${size} ${size}`);
     loupe.node.style.setProperty("--thin", `${1.5 / view.k / LARGER}px`);
     loupe.node.style.transform = `translate(${x - half}px, ${y - half}px)`;
-    loupe.node.lastChild.setAttribute("d", `M${cx - arm} ${cy}H${cx + arm}M${cx} ${cy - arm}V${cy + arm}`);
+    loupe.glass.lastChild.setAttribute("d", `M${cx - arm} ${cy}H${cx + arm}M${cx} ${cy - arm}V${cy + arm}`);
+    drawRoomIn(loupe.room, size, [cx - size / 2, cy - size / 2]);
   }
+}
+
+/* What lies behind the canvas also lies behind the shapes in the glass. */
+function newLoupe() {
+  const room = el("canvas", { hidden: true, width: 0 }), glass = draw("svg", {}, draw("use", { href: "#map-scene" }), draw("path", { class: "cross" }));
+  roomCopies.add(room);
+  return { node: el("div", { className: "map-loupe", "aria-hidden": "true" }, room, glass), room, glass, way: -1 };
 }
 
 /* ---------- events ---------- */

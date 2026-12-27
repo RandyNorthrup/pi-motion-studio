@@ -17,7 +17,7 @@ from ..lightshow.touchosc import kept
 from ..overlays import ways
 from ..qr_util import make_qr_png
 from ..studio import SETTINGS
-from . import eye, mapping, shows
+from . import camera, eye, mapping, shows
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +34,7 @@ PAGES = {
     "/effects.css": (WEB_DIR / "effects.css", "text/css; charset=utf-8"),
     "/effects.js": (WEB_DIR / "effects.js", "text/javascript; charset=utf-8"),
     "/setlist.js": (WEB_DIR / "setlist.js", "text/javascript; charset=utf-8"),
+    "/camera.js": (WEB_DIR / "camera.js", "text/javascript; charset=utf-8"),
     "/eye.js": (WEB_DIR / "eye.js", "text/javascript; charset=utf-8"),
     "/sync.js": (WEB_DIR / "sync.js", "text/javascript; charset=utf-8"),
     "/sync.css": (WEB_DIR / "sync.css", "text/css; charset=utf-8"),
@@ -66,9 +67,9 @@ BURST, PER_SECOND = 200, 20
 
 
 class Handler(BaseHTTPRequestHandler):
-    """One request. ``studio`` and ``auth`` are set by start_studio_server."""
+    """One request. ``studio``, ``auth`` and ``room`` are set by start_studio_server."""
 
-    studio = auth = None
+    studio = auth = room = None
     seen = {}  # address of a phone -> when its portal page last asked for something
     protocol_version = "HTTP/1.1"
     timeout = 30
@@ -182,9 +183,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.server.brake(self.client)
         path = urlparse(self.path).path
-        if path in mapping.UPLOADS:
+        if path in self.UPLOADS:
             if self.allowed(change=True):
-                mapping.UPLOADS[path](self)
+                self.UPLOADS[path](self)
             else:
                 self.close_connection = True
             return
@@ -375,14 +376,16 @@ class Handler(BaseHTTPRequestHandler):
         "/api/ways": (get_ways, False), "/api/way.png": (get_way_code, False),
         "/api/mapping": (mapping.get_mapping, False), "/api/found.jpg": (mapping.get_found, False),
         "/api/effects": (mapping.get_effects, False), "/api/forms": (mapping.get_forms, False), "/api/word": (mapping.get_word, False),
+        "/api/camera": (camera.get_camera, False), "/api/camera.mjpg": (camera.get_video, False), "/api/room.jpg": (camera.get_still, False),
         "/live.mp4": (eye.get_eye, False), "/api/touchosc": (get_touchosc, False), "/api/ready": (shows.get_ready, False),
     }
     POST = {
         "/api/login": (post_login, True), "/api/link": (post_link, True), "/api/logout": (post_logout, True), "/api/password": (post_password, False),
         "/api/config": (post_config, False), "/api/reset": (post_reset, False), "/api/lights": (post_lights, False), "/api/audio": (post_audio, False), "/api/home": (post_home, False),
         "/api/mapping": (mapping.post_mapping, False), "/api/ready": (shows.post_ready, False),
-        "/api/sync": (post_sync, False),
+        "/api/sync": (post_sync, False), "/api/camera": (camera.post_camera, False),
     }
+    UPLOADS = {**mapping.UPLOADS, **camera.UPLOADS}
 
 
 class Server(ThreadingHTTPServer):
@@ -423,7 +426,7 @@ class Server(ThreadingHTTPServer):
 
 def start_studio_server(studio, auth, *, port=8080, host="0.0.0.0"):
     """Serve the controls from background threads."""
-    handler = type("StudioHandler", (Handler,), {"studio": studio, "auth": auth, "seen": {}})
+    handler = type("StudioHandler", (Handler,), {"studio": studio, "auth": auth, "room": camera.Room(studio), "seen": {}})
     server = Server((host, port), handler)
     threading.Thread(target=server.serve_forever, daemon=True, name="web").start()
     return server
