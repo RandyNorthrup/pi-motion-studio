@@ -1,10 +1,12 @@
 """The projection as somebody meets it who has never seen it, with a controller, a finger or a keyboard: nothing ends in the dark, and what a hint says is true."""
 
 from dataclasses import replace
+import time
 
 import pytest
 
 from layout import watched
+from motion_studio import overlays
 from motion_studio.lightshow.mapping import Content, Layer, Mapping, Zone
 
 
@@ -129,3 +131,55 @@ def test_a_quick_stroke_on_the_picture_brings_another_visual(stage, player):
     player.finger(2)
     stage.run(0.05)
     assert not lights._asked, "two fingers are no stroke"
+
+
+# -- the card with the code for phones ------------------------------------------------------------------
+@pytest.fixture
+def card(stage, player, monkeypatch):
+    """The card as it is at the first start, with two ways to the controls."""
+    network = {"ssid": "TestNet", "password": "example-password", "portal_url": "http://192.168.4.1", "eth_url": "http://10.0.0.2", "ap_enabled": True}
+    monkeypatch.setattr(overlays, "load_wifi_info", lambda: network)
+    stage.studio.first_password, stage.studio.show_qr_overlay = "abc-def", True
+    until = time.monotonic() + 5
+    while not stage.show.connect.shown and time.monotonic() < until:
+        stage.run(0.05)
+        time.sleep(0.005)
+    return stage.show.connect
+
+
+def test_the_card_says_what_it_is_for_and_that_nobody_needs_a_phone(stage, player, card):
+    card.shown = None
+    said = words(stage)
+    assert "Control it with your phone" in said and "Any button or a tap here: start without it" in said
+    assert "Controller connected" not in said, "no note covers it"
+
+
+@pytest.mark.parametrize("place", [(640, 300), (60, 60), (640, 715)], ids=("on it", "beside it", "at the lower edge"))
+def test_a_tap_on_the_card_reaches_nothing_behind_it(stage, player, card, place):
+    desk, studio = player.desk, stage.studio
+    first = stage.show.lights.picture.id
+    player.tap(*place)
+    assert not studio.show_qr_overlay and not desk.open and not stage.show.lights.steer._splashes and stage.show.lights.picture.id == first
+    assert "lower edge" in words(stage), "now one can see how it goes on"
+    player.tap(640, 715)
+    assert desk.open == "bar"
+
+
+def test_the_card_leads_to_the_other_code_and_any_other_button_puts_it_away(stage, player, card):
+    studio = stage.studio
+    player.tap(640, card.NEXT)
+    assert card.page == 1 and studio.show_qr_overlay
+    player.press("DPAD_LEFT")
+    assert card.page == 0 and studio.show_qr_overlay
+    player.desk.do("bar")
+    player.press("A")
+    assert not studio.show_qr_overlay and "Menu opens the bar" in studio.toast[0]
+    card.ways = card.ways[:1]
+    studio.show_qr_overlay = True
+    player.type("RIGHT")
+    assert not studio.show_qr_overlay and "Enter" in studio.toast[0], "without another code, right is a button like any other"
+    studio.apply({"live": True})
+    studio.set_toast("", seconds=0)
+    studio.show_qr_overlay = True
+    player.press("B")
+    assert not studio.show_qr_overlay and not studio.toast[0]

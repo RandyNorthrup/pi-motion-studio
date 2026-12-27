@@ -9,6 +9,7 @@ import numpy as np
 import pygame
 import pytest
 
+from motion_studio import overlays
 from motion_studio.engine.render import SCREEN_H as H, SCREEN_W as W, Texture
 from motion_studio.lightshow import ears as hearing, finder, keypad, mapdesk, shapepicker, shapes
 from motion_studio.lightshow.desk import Desk
@@ -16,6 +17,7 @@ from motion_studio.lightshow.mapdesk import FOUND, LAYERS, MAPPING, MOVEMENT, RO
 from motion_studio.lightshow.mapping import Mapping, Zone
 from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.sync.hub import Sync
+from motion_studio.overlays import ConnectCard, Way
 from band import LAPTOP, LINE, OWN, PHONE, WEBCAM, Band
 from stagehand import Pad
 
@@ -273,12 +275,15 @@ def test_a_controller_that_comes_or_goes_does_not_disturb_the_show(stage, player
     assert studio.toast[0] == "Controller disconnected" and studio.toast[2] > time.monotonic() + 3, "somebody is at the bar and wants to know"
 
 
-def test_the_card_for_phones_is_turned_and_put_away(stage, player):
+def test_the_card_for_phones_is_turned_and_put_away(stage, player, monkeypatch):
     studio, number = stage.studio, stage.show.lights.picture.id
+    monkeypatch.setattr(overlays, "load_wifi_info", lambda: {"ssid": "Studio", "portal_url": "http://192.168.4.1", "ap_enabled": True})
+    stage.show.connect.ways = [Way("One", "1", "", ""), Way("Two", "2", "", "")]
+    stage.show.connect.codes = [None, None]
     studio.show_qr_overlay = True
     player.press("DPAD_RIGHT")
     assert studio.show_qr_overlay and not player.desk.open and not studio.card_wish, "it has been turned, and nothing else has happened"
-    player.point(640, 300, click=1)
+    player.point(640, ConnectCard.NEXT, click=1)
     assert studio.show_qr_overlay
     player.press("B")
     assert not studio.show_qr_overlay and stage.show.lights.picture.id == number and not player.desk.open

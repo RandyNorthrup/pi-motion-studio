@@ -9,7 +9,7 @@ import numpy as np
 
 from .auth import load_wifi_info
 from .engine.render import SCREEN_H as H, SCREEN_W as W, Region, Texture
-from .gfx import AMBER, BLACK, PANEL, SOFT, WHITE
+from .gfx import AMBER, BLACK, KEY, PANEL, SOFT, WHITE
 from .qr_util import build_wifi_qr_payload, make_qr_matrix
 
 log = logging.getLogger(__name__)
@@ -32,7 +32,7 @@ def code_texture(ren, modules):
     return Texture.from_array(ren, np.repeat(gray[:, :, None], 3, axis=2), smooth=False)
 
 
-Way = namedtuple("Way", "title code line detail hint joins", defaults=("", False))       # one code: what it is for, what is in it, and what stands below it
+Way = namedtuple("Way", "title code line detail hint joins", defaults=("", False))       # one code: what it is for, what is in it, what stands below it, and what leads to the next one
 
 
 def ways(wifi, word=""):
@@ -45,20 +45,21 @@ def ways(wifi, word=""):
     if own:
         network = wifi.get("wifi")
         found.append(Way("Scan this with the camera", f"http://{own}{into}", own, f"In the Wi-Fi {network}" if network else "In the same network as the studio",
-                         "Not in this Wi-Fi? Press right" if other else ""))
+                         "Not in this Wi-Fi? Press right, or tap this" if other else ""))
     if wifi.get("ap_enabled"):
         password, address = wifi.get("password", ""), wifi["portal_url"].rstrip("/")
-        found.append(Way("1 of 2: Join the Wi-Fi", build_wifi_qr_payload(wifi["ssid"], password), wifi["ssid"], f"Password  {password}" if password else "", "Then press right", True))
+        found.append(Way("1 of 2: Join the Wi-Fi", build_wifi_qr_payload(wifi["ssid"], password), wifi["ssid"], f"Password  {password}" if password else "", "In it now? Press right, or tap this", True))
         found.append(Way("2 of 2: Open the controls", address + into, address.removeprefix("http://"), "", ""))
     return found
 
 
 class ConnectCard:
     """The code that brings a phone or a tablet to the controls. It is always only one, so that nobody has to choose.
-    What is in it depends on the network. If there is another way, right leads to it."""
+    What is in it depends on the network. If there is another way, right leads to it, or a tap on the line that says so. Anything else puts the card away."""
 
     LOOK = 2.0  # seconds between two looks at the network, while the card is shown. They take longer than a frame, so another thread does it
-    WIDE, HIGH, CODE = 620, 690, 420
+    WIDE, HIGH, CODE, MIDDLE = 620, 700, 392, 312     # of the card, and of the code: its size, and where its middle is
+    NEXT, TALL = 632, 42                    # the line that leads to the next code
 
     def __init__(self, gfx, invite=None):
         self.gfx, self.invite = gfx, invite     # ``invite`` gives the word that signs in the device that reads the code
@@ -101,8 +102,14 @@ class ConnectCard:
             self.codes = [code_texture(self.gfx.ren, modules) for modules in codes]
 
     def turn(self, step):
-        """To the next code, or back."""
+        """To the next code, or back. Returns whether there is another one."""
         self._to(self.page + step)
+        return len(self.ways) > 1
+
+    @classmethod
+    def leads_on(cls, x, y):
+        """Whether a place is on the line that leads to the next code."""
+        return abs(x - W / 2) < cls.WIDE / 2 and abs(y - cls.NEXT) < cls.TALL / 2
 
     def _to(self, page, led=False):
         self.page, self._turned, self.led, self.shown = page % max(1, len(self.ways)), time.monotonic(), led, None
@@ -130,14 +137,18 @@ class ConnectCard:
     def _paint(self, way, code, first_password):
         gfx, room = self.gfx, self.WIDE - 60
         gfx.plate(W / 2, H / 2, self.WIDE, self.HIGH, PANEL, 1.0, 10)
-        gfx.text(way.title, W / 2, 56, 40, fit=room)
-        gfx.plate(W / 2, 304, self.CODE, self.CODE, (255, 255, 255), 1.0, 8)
+        gfx.text("Control it with your phone", W / 2, 46, 40, fit=room)
+        gfx.text(way.title, W / 2, 88, 26, SOFT, fit=room)
+        gfx.plate(W / 2, self.MIDDLE, self.CODE, self.CODE, (255, 255, 255), 1.0, 8)
         if code is not None:
-            gfx.picture(code, W / 2, 304, self.CODE - 24, self.CODE - 24)
-        lines = [(way.line, 32, WHITE), (way.detail, 24, SOFT), (f"Without a camera, the password is  {first_password}" if first_password and not way.joins else "", 24, AMBER), ("" if self.led else way.hint, 24, SOFT)]
-        lines = [line for line in lines if line[0]]
-        for number, (line, size, color) in enumerate(lines):
-            gfx.text(line, W / 2, 548 + number * 38, size, color, fit=room)
+            gfx.picture(code, W / 2, self.MIDDLE, self.CODE - 24, self.CODE - 24)
+        lines = [(way.line, 32, WHITE), (way.detail, 24, SOFT), (f"Without a camera, the password is  {first_password}" if first_password and not way.joins else "", 24, AMBER)]
+        for number, (line, size, color) in enumerate(line for line in lines if line[0]):
+            gfx.text(line, W / 2, 532 + number * 32, size, color, fit=room)
+        if way.hint and not self.led:
+            gfx.plate(W / 2, self.NEXT, room, self.TALL, KEY, 1.0, 6)
+            gfx.text(way.hint, W / 2, self.NEXT, 24, WHITE, fit=room - 40)
+        gfx.text(f"Any button or a tap here: {'start without it' if first_password else 'close this'}", W / 2, 680, 26, AMBER, fit=room)
 
 
 class Messages:

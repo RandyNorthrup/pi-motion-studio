@@ -568,7 +568,7 @@ def test_the_card_for_phones(stage, hotspot, monkeypatch):
     assert soon(stage, lambda: stage.show.connect.shown)
     seen = stage.gfx.ren.screenshot().astype(int)
     assert abs(seen[360, 350] - (23, 22, 20)).max() < 4, "a dark card in the middle"
-    code = seen[110:500, 445:835]
+    code = seen[122:502, 450:830]
     assert (code.min(2) > 250).mean() > 0.3 and (code.max(2) < 5).mean() > 0.3
     card = stage.show.connect.picture
     stage.studio.first_password = ""
@@ -597,7 +597,7 @@ def test_the_card_follows_the_network(stage, monkeypatch):
     stage.studio.card_page = 0
     words.clear()
     stage.run(0.1)
-    assert "TestNet" in words and "Then press right" not in words, "whoever leads the card with a page has nothing to press here"
+    assert "TestNet" in words and not any("right" in word for word in words), "whoever leads the card with a page has nothing to press here"
     network |= {"wifi": "Home", "addresses": ["http://192.168.1.20"]}
     assert soon(stage, lambda: "In the Wi-Fi Home" in words)
     assert "192.168.1.20" in words and len(card.codes) == 3, "devices in the other network need nothing else, so their code comes first"

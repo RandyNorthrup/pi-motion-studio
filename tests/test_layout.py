@@ -52,7 +52,7 @@ def screen(request, stage, player, monkeypatch):
     """A function that checks what is open now."""
     desk = player.desk
     desk.inputs.pads = {1: SimpleNamespace(name=CONTROLLERS[request.param], get_axis=lambda _axis: 0)} if CONTROLLERS[request.param] else {}
-    desk.inputs.touched = request.param == "finger"
+    desk.inputs.used = "pad" if desk.inputs.pads else "finger" if request.param == "finger" else "keys"
     monkeypatch.setattr(desk, "lights", Longest(desk.lights))
 
     def check(what):

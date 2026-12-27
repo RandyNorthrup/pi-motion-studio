@@ -126,7 +126,8 @@ class Show:
             if studio.card_page is not None:
                 self.connect.wanted, studio.card_page = studio.card_page, None
             if studio.card_wish:
-                self.connect.turn(studio.card_wish)
+                if not self.connect.turn(studio.card_wish):
+                    self.desk.put_card_away()
                 studio.card_wish = 0
             self.connect.draw(studio.first_password, studio.joined)
         if not studio.live and not studio.blackout and not studio.fade:

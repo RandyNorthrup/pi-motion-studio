@@ -222,10 +222,10 @@ class Studio:
             config.update(**entries)
 
     def set_toast(self, text, kind="info", seconds=2.4, *, quiet=False):
-        """A short note on the projection, on the phones and on control surfaces. A ``quiet`` one never covers a running show: the projection has it only while a menu is open."""
+        """A short note on the projection, on the phones and on control surfaces. A ``quiet`` one never covers a running show, nor the card with the code: the projection has it only while a menu is open."""
         now = time.monotonic()
         with self.lock:
-            self.toast = text, TOAST_COLORS[kind], 0.0 if quiet and not self.menu and not self.show_qr_overlay else now + seconds
+            self.toast = text, TOAST_COLORS[kind], 0.0 if quiet and (not self.menu or self.show_qr_overlay) else now + seconds
             self.told = text, now + seconds
             self.notes += bool(text)
 

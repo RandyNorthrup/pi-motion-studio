@@ -94,7 +94,6 @@ class Desk:
         self.open = ""                  # "bar", "list", "help", "map" or nothing
         self.pick = None                # who gets the visual that is chosen in the list, if it is not for the show
         self.focus, self.idle, self.shown, self._fresh = 0, 0.0, 0.0, True
-        self._typed_help = False        # whether somebody asked for the help with the keyboard
         self._behind = "", None         # what was open before the help, and who got the visual
         self._sure = 0.0                # until when a second press puts all settings back
         self._zoom_wheel = 0.0
@@ -253,7 +252,7 @@ class Desk:
             if self.open != "help":
                 self._behind = self.open, self.pick
             self.open, self.idle = "help", 0.0
-            self.sheet.begin(pad=bool(self.inputs.pads) and not self._typed_help)
+            self.sheet.begin(pad=self.inputs.by_pad)
             studio.set_toast("", seconds=0)  # an old note would cover the headings
         elif what in ("bar", "list"):
             self._show(what)
@@ -635,6 +634,7 @@ class Desk:
         if self.effects.tried and self.open not in ("effects", "help"):
             self.effects.forget()
         self.studio.menu = before = self.open       # the key that opens a menu is not a part of the text
+        carded = self.studio.show_qr_overlay
         for name in pressed:
             self._press(name)
         self._swipe(drags)
@@ -651,7 +651,7 @@ class Desk:
         self._finish()
         while self.studio.desk_wishes:
             self.do(self.studio.desk_wishes.popleft())
-        self._hover(moved and (not inputs.touched or "mouse" in pressed or inputs.held("", "mouse") > 0))     # a finger that is lifted points at nothing
+        self._hover(moved and not carded and (not inputs.touched or "mouse" in pressed or inputs.held("", "mouse") > 0))     # a finger that is lifted points at nothing
         if wheel:
             self._roll(wheel)
         self._steer(dt, drags)
@@ -683,14 +683,13 @@ class Desk:
             new = name == "pad new"
             self.studio.set_toast(f"Controller connected. {menu} opens the bar, {self.inputs.home} shows help." if new else "Controller disconnected", "good" if new else "bad", 5.0, quiet=True)
             return
-        if self.studio.show_qr_overlay and not self.open and self._on_card(name):
+        if self.studio.show_qr_overlay and self._on_card(name):
             return
         what = {"map": MAP, "keys": keypad.WORDS, "effects": EFFECTS, "sound": SOUND}.get(self.open, MENU).get(name) if self.open else None
         if self.open in ("", "bar"):
             what = what or DIRECT.get(name)
         if self.studio.live and not self.open and what and what.split()[0] in MENUS:
             return
-        self._typed_help = not name.startswith("pad")
         if self.open == "help" and what in ("page on", "page back"):
             self.sheet.table = not self.sheet.table
         elif self.open == "help" and not name.startswith("stick") and what != "blackout":
@@ -710,17 +709,30 @@ class Desk:
              "effects": self.effects.press, "ready": self.ready.press}[self.open](what)
 
     def _on_card(self, name):
-        """The code for phones is shown: left and right lead to the other ways, and everything else but the blackout puts it away."""
+        """The code for phones is shown, on top of everything: left and right lead to the other ways, and everything else but the blackout puts it away."""
         way = name.split()[-1]
         if DIRECT.get(name) == "blackout":
             return False
-        if name == "mouse":         # a finger or a click on the card, or beside it
-            way = "right" if abs(self.inputs.pointer[0] - W / 2) < ConnectCard.WIDE / 2 else ""
-        if way in ("left", "right") and name != "mouse right":
-            self.studio.card_wish = 1 if way == "right" else -1
+        if way in ("left", "right") and name != "mouse right" or name == "mouse" and ConnectCard.leads_on(*self.inputs.pointer):
+            self.studio.card_wish = -1 if way == "left" else 1
         else:
-            self.studio.show_qr_overlay = False
+            self.put_card_away()
         return True
+
+    def put_card_away(self):
+        studio = self.studio
+        studio.show_qr_overlay = False
+        if studio.first_password and not studio.live:       # somebody begins without a phone
+            studio.set_toast(self._way_in(), seconds=8.0)
+
+    def _way_in(self):
+        """How to open the bar, with what somebody has in their hand."""
+        inputs = self.inputs
+        if inputs.touched:
+            return "Tap the lower edge for the bar with everything. A quick stroke to the side: another visual."
+        if inputs.by_pad:
+            return f"{buttons_of(inputs.playstation)['menu']} opens the bar with everything. {inputs.home}: help."
+        return "Enter or a right click opens the bar with everything. F1: help."
 
     def _steer(self, dt, drags):
         """Sticks, keys and the mouse move the picture, a zone of the mapping, or a knob."""
