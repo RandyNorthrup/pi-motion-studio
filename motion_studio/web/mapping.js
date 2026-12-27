@@ -979,6 +979,7 @@ function drawLive() {
     if (cost) cost.textContent = report.size ? `Now ${report.size.join(" × ")} points, ${Math.max(report.cpu, report.gpu).toFixed(1)} ms for each picture${["", ", every second frame", ", every third frame"][report.turns - 1]}.` : "Pictures and colors cost almost nothing.";
     showPlace(card.querySelector("[data-strip]"), report);
   }
+  if (part === "setlists") showPlaces();
   for (const button of all("[data-key^='pause ']")) button.setAttribute("aria-pressed", String(Boolean(live.layers?.[button.dataset.key.split(" ")[1]]?.paused)));
 }
 

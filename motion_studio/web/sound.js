@@ -107,7 +107,7 @@ function inputStrip(each) {
     solo: toggle("Solo", "Only this one", () => flip("set", now(), "solo")),
     more: toggle("More", "Tone, sides and more", () => moreOf(each.id)),
   };
-  parts.box = el("article", { className: "strip", "aria-label": each.name, data: { id: each.id } },
+  parts.box = el("article", { className: "desk-strip", "aria-label": each.name, data: { id: each.id } },
     el("h4", { textContent: each.name }), parts.says, el("div", { className: "column" }, ride.track, meter.box), ride.says, parts.picture, parts.speaker, el("div", { className: "pair" }, parts.mute, parts.solo), parts.more);
   return parts;
 }
@@ -122,7 +122,7 @@ function outputStrip(each) {
     test: toggle("Test", "Two short notes", async (e) => { e.target.disabled = true; await audio({ action: "test", id: each.id }); e.target.disabled = false; }),
     more: toggle("More", "Delay and sides", () => moreOf(each.id)),
   };
-  parts.box = el("article", { className: "strip out", "aria-label": each.name, data: { id: each.id } },
+  parts.box = el("article", { className: "desk-strip out", "aria-label": each.name, data: { id: each.id } },
     el("h4", { textContent: each.name }), parts.says, el("div", { className: "column" }, ride.track, meter.box), ride.says, parts.on, parts.mute, parts.test, parts.more);
   return parts;
 }
@@ -130,7 +130,7 @@ function outputStrip(each) {
 function masterStrip() {
   const ride = verticalFader("Volume of all outputs", () => soundOf({ id: "master", level: status.audio.master }, "level"), (value) => setSound("master", "master", "level", value)), meter = meterBars();
   const limit = el("small", { className: "state" });
-  return { ride, meter, says: limit, box: el("article", { className: "strip master", "aria-label": "All outputs", data: { id: "master" } }, el("h4", { textContent: "All outputs" }), limit, el("div", { className: "column" }, ride.track, meter.box), ride.says) };
+  return { ride, meter, says: limit, box: el("article", { className: "desk-strip master", "aria-label": "All outputs", data: { id: "master" } }, el("h4", { textContent: "All outputs" }), limit, el("div", { className: "column" }, ride.track, meter.box), ride.says) };
 }
 
 const pressed = (button, on) => button.setAttribute("aria-pressed", String(Boolean(on)));

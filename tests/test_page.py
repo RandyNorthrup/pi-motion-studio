@@ -33,6 +33,18 @@ def test_no_script_takes_a_name_of_another():
     assert {name: where for name, where in made.items() if len(where) > 1} == {}
 
 
+def test_no_style_sheet_dresses_what_belongs_to_another():
+    """All of them are on the page at the same time, so the mixer once stood the timeline of the setlists on its end."""
+    made = defaultdict(set)
+    for path in WEB.glob("*.css"):
+        text = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
+        for chosen in re.findall(r"([^{}]+)\{", text):
+            for name in re.findall(r"(?:^|,)\s*\.([\w-]+)\s*(?=,|$)", chosen.strip()):
+                made[name].add(path.name)
+    assert {"strip", "desk-strip", "panel"} <= made.keys()
+    assert {name: where for name, where in made.items() if len(where) > 1} == {}
+
+
 def test_every_script_and_style_is_served_and_used():
     from motion_studio.web.server import PAGES
 

@@ -13,7 +13,7 @@ import pytest
 from motion_studio.auth import AuthManager
 from motion_studio.lightshow.effects import read_all
 from motion_studio.lightshow.library import Library
-from motion_studio.lightshow.mapping import Content, Layer, Mapping, Zone
+from motion_studio.lightshow.mapping import Content, Entry, Layer, Mapping, Setlist, Zone
 from motion_studio.lightshow.native import engine
 from motion_studio.web import server as web
 
@@ -502,3 +502,22 @@ def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
     page.until("status.ready.on === 'birthday'")
     page.rest()
     assert page.studio.shows.on() == "birthday" and page.studio.show_wish is None and not page.asked
+
+
+def test_the_timeline_of_a_setlist_lies_down_and_shows_what_plays(guest):
+    page = guest(tab="mapping")
+    plans = page.studio.plans
+    plans.put_setlist("Friday", Setlist(tuple(Entry(f"e{number}", key="key1", name=f"Visual {number}") for number in range(3))))
+    plans.change(Mapping((Layer("mine", "Mine", Content("setlist", "Friday", "Friday")),), OWN.zones))
+    page.until("plan?.setlists.Friday")
+    page.tap("Setlists", ".map-side")
+    lit = "[...document.querySelectorAll('#map-setlists .block')].findIndex((block) => block.classList.contains('now'))"
+    for open_editor in False, True:
+        if open_editor:
+            page.tap("Edit", "#map-setlists")
+            page.until("document.querySelector('#map-setlists .strip.tall')")
+        for number in 0, 2, 1:
+            page.studio.stage_report = {"layers": {"mine": {"entry": f"e{number}", "passed": 0.5}}}
+            page.until(f"{lit} === {number}")
+        tops = page.js("[...document.querySelectorAll('#map-setlists .block')].map((block) => Math.round(block.getBoundingClientRect().top))")
+        assert len(tops) == 3 and len(set(tops)) == 1, "one after the other, from left to right"
