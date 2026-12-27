@@ -1,6 +1,6 @@
 """The crossfader: some layers are on its left side, some on its right one, and all others are always there."""
 
-from .effects import KINDS
+from .mapping import covers
 
 
 class Crossfader:
@@ -61,12 +61,6 @@ def why_dark(mapping, mix):
     if all(layer.blend in DARKENING for layer in seen):
         return f"The layer {seen[0].name} is set to {DARKENING[seen[0].blend]}. That only takes light away from the layers below, and nothing is below."
     return ""
-
-
-def covers(layer, zone):
-    """Whether nothing of what is below a layer can be seen in a zone."""
-    return (layer.blend == "normal" and layer.opacity >= 1 and layer.move is None and layer.content.kind != "picture" and zone.fit != "contain"
-            and not any(effect.works and KINDS[effect.kind].clear for effect in layer.effects))
 
 
 def shares(mapping, mover, mix):

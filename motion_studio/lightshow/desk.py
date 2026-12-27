@@ -70,6 +70,7 @@ SLACK, SWIPE, SCROLL = 16, 90, 40       # points: a finger is never quite still,
 FLICK, FLICKED = 160, 0.6              # points that a finger goes to the side for another visual, and the seconds in which it does so
 LOW = H - 60            # below here the mouse opens the bar
 SIDES = 0.35            # of a button in the bar: where a finger goes back or on
+IDLE = 0.4              # how much can be seen of a button that does nothing now
 COLUMNS, ROWS = 4, 3
 CARD, STEP_X, STEP_Y, TOP = (272, 153), 296, 194, 194
 BAR_Y, PLACE = 652, 97        # and the most room for one of its buttons,
@@ -106,18 +107,20 @@ class Desk:
         self._pictures, self._wanted, self._coming = {}, None, None
         self._worker, self._jobs = ThreadPoolExecutor(1, "desk"), []
         self._peek = None               # (what has been typed, the visual with this number, its picture)
+        away = self.away
         self.buttons = [
             Button("Visual", self._number, lambda: self.do("number"), lambda by: self.do("next" if by > 0 else "back"),
-                   "Each visual has a number. Press to go to one. Up and down: the next one and the one before."),
+                   lambda: "Each visual has a number. Press to go to one. Up and down: another one, and the one before." if not self.away() else f"{self._whose()} has visuals of its own. Up and down: {'the next part, and the one before' if len(studio.shows.parts()) > 1 else 'another one'}. Press to play one of all visuals instead.",
+                   idle=lambda: "" if self._goes_on() else self.away()),
             Button("Blackout", lambda: "On" if studio.blackout else "Off", lambda: self.do("blackout"), None, "Makes the projection dark at once. The show goes on behind it.", "blackout"),
-            Button("Favorite", lambda: "Yes" if self._liked() else "No", lambda: self.do("like"), None, "Remembers this visual. The show can play only favorites, see Play from."),
+            Button("Favorite", lambda: "Yes" if self._liked() else "No", lambda: self.do("like"), None, "Remembers this visual. The show can play only favorites, see Play from.", idle=away),
             Button("Sequence", lambda: ORDERS[studio.show_order], lambda: self._set("show_order", tuple(ORDERS), 1, around=True),
-                   lambda by: self._set("show_order", tuple(ORDERS), by, around=True), lambda: ORDERS_ABOUT[studio.show_order], "show_order"),
+                   lambda by: self._set("show_order", tuple(ORDERS), by, around=True), lambda: ORDERS_ABOUT[studio.show_order], "show_order", away),
             Button("Stays for", lambda: _seconds(studio.show_seconds), lambda: self._set("show_seconds", TIMES, 1, around=True),
                    lambda by: self._set("show_seconds", TIMES, by),
-                   lambda: "How long each visual stays." if studio.show_order != "one" else "How long each visual stays. It only counts for Loop and Shuffle, and the sequence is Hold now.", "show_seconds"),
+                   lambda: "How long each visual stays." if studio.show_order != "one" else "How long each visual stays. It only counts for Loop and Shuffle, and the sequence is Hold now.", "show_seconds", away),
             Button("Play from", lambda: POOLS[studio.show_pool], lambda: self._set("show_pool", tuple(POOLS), 1, around=True),
-                   lambda by: self._set("show_pool", tuple(POOLS), by, around=True), "Which visuals Next, Loop and Shuffle use: all of them, the best ones, or your favorites.", "show_pool"),
+                   lambda by: self._set("show_pool", tuple(POOLS), by, around=True), "Which visuals Next, Loop and Shuffle use: all of them, the best ones, or your favorites.", "show_pool", away),
             Button("Sensitivity", lambda: f"{studio.show_sensitivity} %", lambda: self._set("show_sensitivity", REACTIONS, 1, around=True),
                    lambda by: self._set("show_sensitivity", REACTIONS, by), "How strongly the visuals react to the music. More for quiet music, less for loud music.", "show_sensitivity"),
             Button("Sound", self._input, lambda: self.do("sound"), self._listen,
@@ -130,7 +133,7 @@ class Desk:
             Button("Effects", lambda: "Locked" if studio.live else f"{count} on" if (count := self._effects_on()) else "None", lambda: self.do("effects"), None,
                    lambda: "They can only be changed here while Live is off. The page on a phone always can." if studio.live else "Blur, trails, mirrors and more, for everything or for one layer, and the crossfader."),
             Button("This visual", lambda: "Undo" if self._regrets else "Hide", lambda: self.do("hide"), None,
-                   "It never comes again. The same button brings it back at once, and later the page on a phone: Library, Hidden."),
+                   "It never comes again. The same button brings it back at once, and later the page on a phone: Library, Hidden.", idle=lambda: "" if self._regrets else self.away()),
             Button("Live", lambda: "On" if studio.live else "Off", self._go_live, None, self._about_live),
             Button("Settings", lambda: "Sure?" if self._asks("reset") else "Reset", self._reset, None,
                    "Puts every setting back, takes away all effects and switches the mapping off. Favorites, mappings, setlists and the password stay."),
@@ -151,7 +154,24 @@ class Desk:
         return picture is not None and picture.id in self.lights.library.liked
 
     def _number(self):
-        return f"#{self.lights.picture.id}" if self.lights.picture else ""
+        return "Its own" if self.away() else f"#{self.lights.picture.id}" if self.lights.picture else ""
+
+    def _whose(self):
+        """Who has the projection while the visual of the show cannot be seen."""
+        show = CATALOG.get(self.studio.shows.on())
+        return show.title if show else "The mapping"
+
+    def away(self):
+        """Why nobody can see the visual of the show at the moment, and what to do about it. Nothing if it can be seen."""
+        if self.studio.plans.show_is_on:
+            return ""
+        whose = self._whose()
+        return f"{whose} has visuals of its own, so this does nothing now. " + ("Change them under Mapping, on the page Layers." if whose == "The mapping" else "It can be ended under Shows.")
+
+    def _goes_on(self):
+        """Whether there is another visual, or another part of what has the projection."""
+        plans = self.studio.plans
+        return plans.show_is_on or any(layer.on and layer.content.kind == "setlist" for layer in plans.mapping.layers)
 
     def _effects_on(self):
         """How many effects work now."""
@@ -214,6 +234,8 @@ class Desk:
         elif what in ("wilder", "calmer"):
             self._set("show_sensitivity", REACTIONS, 1 if what == "wilder" else -1)
             studio.set_toast(f"Sensitivity {studio.show_sensitivity} %")
+        elif what in ("order", "like", "hide") and self.away() and not (what == "hide" and self._regrets):
+            studio.set_toast(self.away(), seconds=5.0)
         elif what == "order":
             self._set("show_order", tuple(ORDERS), 1, around=True)
             studio.set_toast(f"Sequence: {ORDERS[studio.show_order]}")
@@ -294,12 +316,24 @@ class Desk:
             return
 
         def go(found):
-            if found[0]:
-                self.studio.show_wish = found[0][0]["id"]
-            else:
+            if not found[0]:
                 self.studio.set_toast(f"There is no visual with the number {text}", "bad")
-        self.close_menu()
+            elif self._play(found[0][0]["id"]) and self.open == "keys":
+                self.close_menu()
+        if not self.away():
+            self.close_menu()
         self.later(lambda: self.lights.library.search(f"#{text}", "all", 0, 1), go)
+
+    def _play(self, number):
+        """Show this visual. If something else has the projection, that has to end first, and somebody has to mean it. Returns whether it comes."""
+        if self.away():
+            whose = self._whose()
+            if not self._certain(f"play {number}", REGRET):
+                self.studio.set_toast(f"{whose} has visuals of its own. Press again to {'switch it off' if whose == 'The mapping' else 'end it'} and play #{number}.", seconds=REGRET)
+                return False
+            self.studio.shows.make_room()
+        self.studio.show_wish = number
+        return True
 
     def _search(self):
         """Type into the list with a controller."""
@@ -337,10 +371,10 @@ class Desk:
         """Whether a button asks if somebody is sure."""
         return self._sure[0] == what and self._sure[1] > monotonic()
 
-    def _certain(self, what):
-        """Whether somebody means it. The first press only asks, and the second one counts if it comes soon."""
+    def _certain(self, what, seconds=SURE):
+        """Whether somebody means it. The first press only asks, and the second one counts if it comes within some ``seconds``."""
         certain = self._asks(what)
-        self._sure = ("", 0.0) if certain else (what, monotonic() + SURE)
+        self._sure = ("", 0.0) if certain else (what, monotonic() + seconds)
         return certain
 
     def _reset(self):
@@ -432,8 +466,8 @@ class Desk:
         if what == "ok" and self.entries:
             if self.pick:
                 self.pick(self.entries[self.spot])
-            else:
-                self.studio.show_wish = self.entries[self.spot]["id"]
+            elif not self._play(self.entries[self.spot]["id"]):
+                return
             self.close_menu()
         elif what == "left" and self.spot > 0:
             self.spot -= 1
@@ -465,7 +499,9 @@ class Desk:
     # -- the bar -------------------------------------------------------------------------
     def _in_bar(self, what):
         button = self.buttons[self.focus]
-        if what in ("left", "right"):
+        if what in ("ok", "up", "down", "default") and button.idle and button.idle() and (what != "ok" or button.caption != "Visual"):
+            self.studio.set_toast(button.idle(), seconds=5.0)
+        elif what in ("left", "right"):
             self.focus = (self.focus + (1 if what == "right" else -1)) % len(self.buttons)
         elif what == "ok":
             button.press()
@@ -808,10 +844,11 @@ class Desk:
 
     def _draw_bar(self, alpha):
         studio, picture = self.studio, self.lights.picture
-        buttons = [(button.caption() if callable(button.caption) else button.caption, button.value(), button.caption == self._beat_from, bool(button.change)) for button in self.buttons]
+        buttons = [(button.caption() if callable(button.caption) else button.caption, button.value(), button.caption == self._beat_from, bool(button.change), bool(button.idle and button.idle())) for button in self.buttons]
         beat = int(studio.clock.bar_position) if studio.clock and studio.clock.tempo else None
-        about = self.buttons[self.focus].about
-        shown = 1.0, f"#{picture.id}  {picture.name}" if picture else "", about() if callable(about) else about, self.hint(), studio.live, studio.blackout, self.focus, beat, self.inputs.touched, buttons
+        button = self.buttons[self.focus]
+        about = button.idle and button.idle() or (button.about() if callable(button.about) else button.about)
+        shown = 1.0, self._whose() if self.away() else f"#{picture.id}  {picture.name}" if picture else "", about, self.hint(), studio.live, studio.blackout, self.focus, beat, self.inputs.touched, buttons
         self.gfx.keep("bar", shown, lambda: self._paint_bar(*shown), alpha, (1 - alpha) * 24)
 
     def hint(self):
@@ -829,14 +866,15 @@ class Desk:
         if live:
             gfx.plate(W - 52, y - 86, 64, 28, RED, alpha, 4)
             gfx.text("LIVE", W - 52, y - 86, 20, WHITE, alpha=alpha)
-        for number, (caption, value, ticks, changes) in enumerate(buttons):
+        for number, (caption, value, ticks, changes, idle) in enumerate(buttons):
             (x, wide), chosen = places[number], number == focus
             on = caption == "Blackout" and blackout or caption == "Live" and live
             gfx.plate(x, y + 8, wide - 4, 76, AMBER if chosen else RED if on else KEY, alpha, 6)
             ways = finger and changes
             up = 7 * ways
-            gfx.text(caption, x, y - 10 - up, 18, BLACK if chosen else WHITE if on else SOFT, alpha=alpha, fit=wide - 7)
-            gfx.text(value, x, y + 18 - up, 25, BLACK if chosen else WHITE, alpha=alpha, fit=wide - 12)
+            seen = alpha * (IDLE if idle else 1.0)
+            gfx.text(caption, x, y - 10 - up, 18, BLACK if chosen else WHITE if on else SOFT, alpha=seen, fit=wide - 7)
+            gfx.text(value, x, y + 18 - up, 25, BLACK if chosen else WHITE, alpha=seen, fit=wide - 12)
             for sign, side in (("<", -1), (">", 1)) if ways else ():
                 gfx.text(sign, x + side * (wide / 2 - 14), y + 34, 24, BLACK if chosen else WHITE, alpha=alpha)
             if ticks and now is not None:   # four little lights, one for each beat of the bar

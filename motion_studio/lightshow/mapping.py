@@ -222,6 +222,12 @@ class Mapping:
         return replace(self, zones=tuple(replace(zone, **changes) if zone.id == number else zone for zone in self.zones))
 
 
+def covers(layer, zone):
+    """Whether nothing of what is below a layer can be seen in a zone."""
+    return (layer.blend == "normal" and layer.opacity >= 1 and layer.move is None and layer.content.kind != "picture" and zone.fit != "contain"
+            and not any(effect.works and effects.KINDS[effect.kind].clear for effect in layer.effects))
+
+
 def at_first(thing, *names):
     """The defaults of these settings of a zone or a layer."""
     values = {fact.name: fact.default for fact in fields(thing) if fact.name in names}
@@ -310,7 +316,7 @@ def reformed(mapping, number, facts):
 def with_form(mapping, facts, beside=None):
     """(a mapping with one more zone that is a ready shape or a text, its number). ``facts`` are its ``shape`` and ``figure`` or ``text``.
 
-    It shows what the zone ``beside`` shows. A letter comes next to the letter before. All of the picture lies in it,
+    It shows what the zone ``beside`` shows, if that is anything. A letter comes next to the letter before. All of the picture lies in it,
     because the part of a large one that is behind a letter may well be dark.
     """
     zones, before = mapping.kept, mapping.zone(beside)
@@ -319,7 +325,7 @@ def with_form(mapping, facts, beside=None):
     if len(zones) >= MOST_ZONES:
         raise Mistake(f"there is room for {MOST_ZONES} zones")
     number = fresh_id("z", {zone.id for zone in zones})
-    shown = before.layers if before else tuple(layer.id for layer in mapping.layers[:1])
+    shown = before and before.layers or tuple(layer.id for layer in mapping.layers[:1])
     name = forms.FIGURES.get(facts.get("figure"), "") or str(facts.get("text", "")) or f"{str(facts.get('shape')).title()} {number[1:]}"
     fresh, step = Zone.read({"id": number, "name": name[:40], "layers": shown, "fit": "cover" if facts.get("shape") in ("figure", "text") else "window", **facts}), len(zones) % 6 * 0.03
     if fresh.shape not in ("figure", "text"):
@@ -466,9 +472,13 @@ class Plans:
 
     @property
     def show_is_on(self):
-        """Whether the show can be seen. Without a mapping it has the whole projection, and otherwise a zone has to show its layer."""
-        mapping = self.mapping
-        return not self.on or any(layer.on and layer.content.kind == "show" and any(zone.on and layer.id in zone.layers for zone in mapping.zones) for layer in mapping.layers)
+        """Whether the show can be seen. Without a mapping it has the whole projection, and otherwise a zone has to show its layer, with none on top that covers it."""
+        return not self.on or any(zone.on and self._has_show(zone) for zone in self.mapping.zones)
+
+    def _has_show(self, zone):
+        shown = [layer for layer in self.mapping.layers if layer.on and layer.id in zone.layers]
+        lowest = max((place for place, layer in enumerate(shown) if not layer.side and covers(layer, zone)), default=0)
+        return any(layer.content.kind == "show" for layer in shown[lowest:])
 
     def change(self, mapping, gesture=""):
         """Go on with another mapping. Changes with the same ``gesture`` are undone together."""

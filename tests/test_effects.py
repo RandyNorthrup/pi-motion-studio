@@ -376,6 +376,7 @@ def test_a_dark_projection_has_a_reason(stage):
     """What the page says about a black picture, and what the renderer shows."""
     begin(stage)
     studio, white = stage.studio, Content("color", color=(255, 255, 255))
+    studio.apply({"live": True})        # the reason itself is not on the projection then
     lower, upper = Layer("a", "Sky", white), Layer("b", "Front", white)
     for layers, mix, words in (((lower, upper), 0, ""), ((replace(lower, side="a"),), 0, ""), ((replace(lower, side="a"),), 60, ""), ((replace(lower, side="a"),), 100, "crossfader is at B"),
                                ((replace(lower, side="b"), replace(upper, side="b")), 0, "crossfader is at A"), ((replace(lower, blend="multiply"),), 0, "Sky is set to Multiply"),

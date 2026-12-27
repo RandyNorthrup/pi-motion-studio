@@ -9,7 +9,7 @@ from ..gfx import AMBER, BLACK, KEY, SOFT, WHITE
 from .paths import track
 
 # What can be done with one entry of a menu. ``about`` says in a line what it is for, and ``default`` brings back how it was in the beginning.
-Button = namedtuple("Button", "caption value press change about default", defaults=(None, "", None))
+Button = namedtuple("Button", "caption value press change about default idle", defaults=(None, "", None, None))     # ``idle`` returns why the button does nothing now, or ""
 
 XBOX = {"a": "A", "b": "B", "x": "X", "y": "Y", "menu": "Menu", "view": "View", "l1": "LB", "r1": "RB", "l2": "LT", "r2": "RT"}
 SONY = {"a": "Cross", "b": "Circle", "x": "Square", "y": "Triangle", "menu": "Options", "view": "Create", "l1": "L1", "r1": "R1", "l2": "L2", "r2": "R2"}

@@ -52,7 +52,7 @@ function chooseEffect(title, onPick) {
   const heads = catalog.groups.map((group) => el("h3", { textContent: group }));
   openDialog(title, [
     el("div", { className: "chips jumps" }, catalog.groups.map((group, i) => press(group, () => heads[i].scrollIntoView({ block: "start" })))),
-    ...catalog.groups.flatMap((group, i) => [heads[i], el("div", { className: "kinds" }, catalog.kinds.filter((kind) => kind.group === group).map((kind) => el("button", {
+    ...catalog.groups.flatMap((group, i) => [heads[i], el("div", { className: "kinds" }, catalog.kinds.filter((kind) => kind.group === group && (whose || !kind.below)).map((kind) => el("button", {
       type: "button", onClick: () => { closeDialog(); onPick(kind.kind); } }, el("b", { textContent: kind.title }), el("small", { textContent: kind.about }))))]),
   ]);
 }

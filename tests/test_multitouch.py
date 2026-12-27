@@ -259,10 +259,13 @@ def test_a_change_in_the_editor_switches_the_mapping_on_unless_somebody_has_swit
     button = next(button for _, buttons in editor.pages for button in buttons if button.caption == "Mapping")
     button.press()
     assert not plans.on and button.value() == "Off"
-    for change in changes:
+    for change in changes[:2]:
         before = plans.mapping
         change()
         assert not plans.on and plans.mapping != before
+    changes[2]()
+    assert plans.on and stage.studio.toast[0] == "Mapping is on", "but whoever adds a shape wants to see it"
+    button.press()
     player.desk.close_menu()
     player.desk.do("map")
     assert plans.on and button.value() == "On" and not editor.sight.stays_off

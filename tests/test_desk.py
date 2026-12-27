@@ -372,7 +372,8 @@ def test_parts_of_the_mapping_go_back_to_their_defaults(stage, player):
     editor = desk.map
 
     def back(page, caption):
-        editor.page, editor.focus = page, [button.caption for button in editor.pages[page][1]].index(caption)
+        editor.page = page
+        editor.focus = [button.caption for button in editor.buttons].index(caption)
         player.press("RIGHTSTICK")
         return plans.mapping.zones[0], plans.mapping.layers[0]
 
@@ -544,9 +545,12 @@ def test_every_button_of_the_editor_works(stage, player, monkeypatch):
     monkeypatch.setattr(finder, "cameras", list)
     player.type("m")
     for page in ZONES, MOVEMENT, LAYERS, MAPPING, MOVEMENT:
-        for number, button in enumerate(desk.map.pages[page][1]):
+        for button in desk.map.pages[page][1]:
             for what in "ok", "up", "down":
-                desk.map.page, desk.map.focus = page, number
+                desk.map.page = page
+                if button not in desk.map.buttons:
+                    continue
+                desk.map.focus = desk.map.buttons.index(button)
                 desk.map.press(what)
                 stage.run(0.04)
                 assert Mapping.read(asdict(studio.plans.mapping)) == studio.plans.mapping, button.caption
@@ -559,12 +563,14 @@ def test_every_button_of_the_editor_works(stage, player, monkeypatch):
             desk.map.press("delete")
     assert not studio.plans.mapping.zones
     for page in ZONES, MOVEMENT:
-        for number, button in enumerate(desk.map.pages[page][1]):
-            desk.map.page, desk.map.focus = page, number
+        desk.map.page = page
+        assert {button.caption for button in desk.map.buttons} <= {"Zone", "Path", "New shape", "Step", "Editor"}, "without a zone, the others do nothing"
+        for number, button in enumerate(desk.map.buttons):
+            desk.map.focus = number
             desk.map.press("up")
-            if button.caption not in ("New shape", "Shape", "Editor", "Step"):
+            if button.caption not in ("New shape", "Editor", "Step"):
                 desk.map.press("ok")
-            assert desk.open == "map" and isinstance(button.value(), str), "without a zone they do nothing"
+            assert desk.open == "map"
     stage.run(0.1)
 
 
@@ -1160,9 +1166,9 @@ def test_a_controller_makes_a_path(stage, player):
     player.type("m", "n")
     player.press("RIGHTSHOULDER")
     assert desk.map.page == MOVEMENT and not desk.map.resting
-    captions = [button.caption for button in desk.map.buttons]
-    desk.map.focus = captions.index("Path")
+    desk.map.focus = [button.caption for button in desk.map.buttons].index("Path")
     player.press("DPAD_UP", "DPAD_UP")
+    captions = lambda: [button.caption for button in desk.map.buttons]  # noqa: E731
     zone = plans.mapping.zone("z2")
     assert len(zone.path) == 8 and zone.way == "loop" and zone.curved and zone.travels and "Circle" in stage.studio.toast[0]
     before, begun = np.array(zone.path), np.array(zone.points)
@@ -1181,10 +1187,10 @@ def test_a_controller_makes_a_path(stage, player):
     zone = plans.mapping.zone("z2")
     by = zone.path[0][0] - before[0, 0]
     assert by > 0.05 and np.allclose(np.array(zone.points)[:, 0] - begun[:, 0], by) and np.allclose(np.array(zone.path)[1:], before[1:])
-    desk.map.focus = captions.index("New point")
+    desk.map.focus = captions().index("New point")
     player.press("A")
     assert len(plans.mapping.zone("z2").path) == 9 and desk.map.stop == 1
-    desk.map.focus = captions.index("This point")
+    desk.map.focus = captions().index("This point")
     player.press("A")
     assert len(plans.mapping.zone("z2").path) == 8 and desk.map.stop is None
     # Without a chosen point the right stick turns and scales all of it around the start.
@@ -1201,14 +1207,14 @@ def test_the_buttons_of_the_movement(stage, player):
     desk, plans = player.desk, stage.studio.plans
     player.type("m")
     desk.map.page = MOVEMENT
-    captions = [button.caption for button in desk.map.buttons]
+    assert [button.caption for button in desk.map.buttons] == ["Zone", "Path", "Step", "Editor"]
+    desk.map.add_stop()     # adding a point begins a path
 
     def press(caption, *ways):
-        desk.map.focus = captions.index(caption)
+        desk.map.focus = [button.caption for button in desk.map.buttons].index(caption)
         for way in ways:
             desk.map.press(way)
         return plans.mapping.zones[0], desk.map.buttons[desk.map.focus].value()
-    assert press("Once around", "up")[1] == press("Facing", "ok")[1] == "" and press("New point", "ok")[1] == "Add", "adding a point begins a path"
     assert plans.mapping.zones[0].way == "back" and len(plans.mapping.zones[0].path) == 2
     assert press("Once around", "up")[0].lap == 6 and press("Once around", "down", "down")[1] == "10 s"
     zone, says = press("Once around", "ok")

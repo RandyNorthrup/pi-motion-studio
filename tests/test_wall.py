@@ -10,7 +10,9 @@ import pytest
 from layout import watched
 from motion_studio import overlays
 from motion_studio.lightshow import shapes
-from motion_studio.lightshow.mapping import Content, Layer, Mapping, Zone, sent, with_form
+from motion_studio.lightshow.effects import GROUPS
+from motion_studio.lightshow.mapdesk import LAYERS
+from motion_studio.lightshow.mapping import WHOLE, Content, Layer, Mapping, Zone, sent, with_form
 
 
 def words(stage):
@@ -270,3 +272,161 @@ def test_the_button_that_has_hidden_a_visual_brings_it_back(stage, player):
     player.press("A")
     desk._hidden = first, time.monotonic() - 1
     assert desk.buttons[desk.focus].value() == "Hide", "later it hides the visual that is on then"
+
+
+# -- what cannot work says so, or is not there ---------------------------------------------------------------
+@pytest.fixture
+def away(stage):
+    """A mapping that shows something else than the show: covered by a white layer."""
+    plans = stage.studio.plans
+    plans.change(Mapping((Layer("l1", "Show"), Layer("l2", "White", Content("color", name="White"))), (replace(WHOLE, layers=("l1", "l2")),)))
+    plans.switch(True)
+    return plans
+
+
+def test_the_bar_does_not_speak_of_a_visual_that_nobody_sees(stage, player, away):
+    desk, lights, studio = player.desk, stage.show.lights, stage.studio
+    first, before = lights.picture.id, studio.show_order
+    assert not away.show_is_on
+    desk.do("bar")
+    for name in "Visual", "Favorite", "Sequence", "Stays for", "Play from", "This visual":
+        desk.focus = to(desk.buttons, name)
+        said = words(stage)
+        assert "this does nothing now" in said and "page Layers" in said and f"#{first}" not in said, name
+        player.press("DPAD_UP", *["A"] * (name != "Visual"))
+        assert "this does nothing now" in studio.toast[0]
+    desk.close_menu()
+    for key in "f", "DELETE", "o":
+        studio.set_toast("")
+        player.type(key)
+        assert "this does nothing now" in studio.toast[0], key
+    stage.run(1)
+    assert lights.picture.id == first and studio.show_order == before and lights.library.opinion(first) == (False, False)
+    away.change(replace(away.mapping, layers=(away.mapping.layers[0], replace(away.mapping.layers[1], blend="add"))))
+    desk.do("bar")
+    assert away.show_is_on and f"#{first}" in words(stage), "light on top of it covers nothing"
+
+
+def test_a_ready_show_has_its_name_in_the_bar_and_goes_on(stage, player):
+    desk, studio, lights = player.desk, stage.studio, stage.show.lights
+    studio.shows.start("wedding", {})
+    desk.do("bar")
+    desk.focus = to(desk.buttons, "Visual", "Its own")
+    said, first = words(stage), lights.picture.id
+    assert "Wedding" in said and "the next part" in said and f"#{first}" not in said
+    player.press("DPAD_UP")
+    assert "this does nothing" not in studio.toast[0]
+    player.type("2", "RETURN")
+    assert stage.run(5, until=lambda: "Press again to end it" in studio.toast[0])
+    assert desk.open == "keys" and studio.shows.on() == "wedding"
+    player.type("RETURN")
+    assert stage.run(5, until=lambda: lights.picture.id == 2)
+    assert not studio.shows.on() and not desk.open
+
+
+def test_a_visual_from_the_library_asks_before_it_ends_what_is_on(stage, player, away):
+    desk, lights = player.desk, stage.show.lights
+    desk.do("list")
+    assert stage.run(5, until=lambda: len(desk.entries) > 1)
+    desk.spot = next(spot for spot, entry in enumerate(desk.entries) if entry["id"] != lights.picture.id)
+    player.press("A")
+    assert away.on and desk.open == "list" and "Press again to switch it off" in stage.studio.toast[0]
+    player.press("A")
+    assert stage.run(5, until=lambda: lights.picture.id == desk.entries[desk.spot]["id"]) and not away.on and not desk.open
+
+
+def test_a_new_layer_gets_another_visual_and_the_show_stays(stage, player):
+    desk, plans, lights = player.desk, stage.studio.plans, stage.show.lights
+    player.type("m")
+    desk.map.page = LAYERS
+    first = lights.picture.id
+    desk.map.focus = to(desk.map.buttons, "New layer")
+    player.press("A")
+    assert plans.mapping.layers[1].content.kind == "color"
+    desk.map.focus = to(desk.map.buttons, "Visual", "Next")
+    player.press("A")
+    assert stage.run(5, until=lambda: plans.mapping.layers[1].content.kind == "visual")
+    desk.map._other_layer(1)        # the show
+    assert desk.map.level.content.kind == "show"
+    player.press("A")
+    assert stage.run(5, until=lambda: plans.mapping.layers[0].content.kind == "visual"), "this layer only"
+    desk.map.focus = to(desk.map.buttons, "Visual", "Back")
+    player.press("A")
+    assert plans.mapping.layers[0].content.kind == "show" and lights.picture.id == first and plans.mapping.layers[1].content.kind == "visual"
+    desk.map._other_layer(1)
+    player.press("A")
+    assert plans.mapping.layers[1].content == Content("color", name="White"), "back leads to what it has played before"
+
+
+def test_another_visual_for_a_zone_leaves_the_other_zones_alone(stage, player):
+    desk, plans = player.desk, stage.studio.plans
+    two = tuple(Zone(f"z{number}", f"Zone {number}", points=shapes.rectangle(0.1 + number * 0.2, 0.4, 0.2 + number * 0.2, 0.6), layers=("l1",)) for number in (1, 2))
+    plans.change(Mapping(zones=two))
+    player.type("m")
+    desk.map.focus = to(desk.map.buttons, "Visual")
+    for round_ in range(3):
+        player.press("DPAD_UP")
+        assert stage.run(5, until=lambda: len(plans.mapping.layers) == 2)
+        shown = plans.mapping.layer(plans.mapping.zone("z1").layers[0]).content
+        assert shown.kind == "visual" and plans.mapping.zone("z2") == two[1] and plans.mapping.layers[0].content.kind == "show", round_
+        player.press("DPAD_UP")
+        assert stage.run(5, until=lambda shown=shown: plans.mapping.layers[1].content != shown)
+        player.press("DPAD_DOWN")
+        assert plans.mapping.layers[1].content == shown
+        player.press("DPAD_DOWN")
+        assert plans.mapping == Mapping(zones=two), "no layer is left over"
+
+
+def test_a_shape_that_is_added_can_be_seen(stage, player):
+    desk, plans = player.desk, stage.studio.plans
+    player.type("m")
+    desk.map.sight.switch(False)
+    player.type("n")
+    assert plans.on, "somebody who adds a shape wants to see it"
+    desk.map._set_zone(layers=())
+    player.type("n")
+    assert plans.mapping.zones[-1].layers == ("l1",)
+    desk.map._set_zone(layers=())
+    assert with_form(plans.mapping, {"shape": "figure", "figure": "star"}, desk.map.zone.id)[0].zones[-1].layers == ("l1",)
+
+
+def test_the_editor_has_no_buttons_without_a_use(stage, player):
+    desk, plans = player.desk, stage.studio.plans
+    player.type("m")
+    player.press("RIGHTSHOULDER")
+    assert [button.caption for button in desk.map.buttons][:2] == ["Zone", "Path"] and len(desk.map.buttons) < 5
+    desk.map.focus = to(desk.map.buttons, "Path")
+    player.press("DPAD_UP")
+    assert plans.mapping.zones[0].path and all(button.value() for button in desk.map.buttons)
+    assert "This point" not in [button.caption for button in desk.map.buttons]
+    desk.map.focus = to(desk.map.buttons, "Facing")
+    player.press("X")
+    assert "This point" in [button.caption for button in desk.map.buttons] and desk.map.buttons[desk.map.focus].caption == "Facing", "the chosen button stays the same"
+    desk.map.page = 0
+    plans.change(replace(plans.mapping, zones=()))
+    assert [button.caption for button in desk.map.buttons][:2] == ["Zone", "New shape"]
+    words(stage)
+
+
+def test_the_crossfader_is_there_once_a_layer_has_a_side(stage, player):
+    desk, plans = player.desk, stage.studio.plans
+    plans.switch(True)
+    desk.do("effects")
+    keys = lambda: [row.key for row in desk.effects.rows]  # noqa: E731
+    assert "mix" not in keys() and "seconds" not in keys()
+    player.press("RIGHTSHOULDER")
+    desk.effects.focus("side")
+    player.press("DPAD_RIGHT")
+    assert plans.mapping.layers[0].side == "a" and "mix" in keys() and "seconds" in keys()
+
+
+def test_what_needs_a_layer_below_is_only_offered_to_layers(stage, player):
+    desk, plans = player.desk, stage.studio.plans
+    plans.switch(True)
+    desk.do("effects")
+    for layer, there in ("", False), ("l1", True):
+        desk.effects.layer = layer
+        desk.effects.add()
+        desk.effects.group = GROUPS.index("Cut out")
+        assert ("dark" in [row.key for row in desk.effects.rows]) is there
+        desk.effects.forget()

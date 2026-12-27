@@ -41,7 +41,7 @@ BLENDS_ABOUT = {
 ABOUT = {
     "add": "Any of all effects. The picture goes through them from top to bottom.",
     "opacity": "How much of this layer can be seen. Press to let it move by itself.",
-    "side": "The side of the crossfader that this layer is on. Always: it stays, wherever the crossfader is.",
+    "side": "The side of the crossfader that this layer is on. Always: it stays, wherever the crossfader is. With A or B, the crossfader comes to this page.",
     "mix": "Goes from the layers of side A to those of side B. Press to let it go to the other side by itself.",
     "seconds": "How long the crossfader takes to the other side if it goes by itself.",
     "mapping": "The mapping is off, and the show has the whole projection. Press to switch it on, for effects of single layers.",
@@ -257,6 +257,8 @@ class EffectDesk(Rows):
                       lambda by: self._set_layer(blend=beside(BLENDS, layer.blend, by, around=True)), default=lambda: self._set_layer(blend="normal"))
             yield Row("side", "Side", SIDE_NAMES[layer.side], ABOUT["side"], lambda: self._set_layer(side=beside(SIDES, layer.side, 1, around=True)),
                       lambda by: self._set_layer(side=beside(SIDES, layer.side, by, around=True)), default=lambda: self._set_layer(side=""))
+        if not any(each.side for each in plans.mapping.layers):
+            return      # there is nothing to go to
         yield Row("", "Between A and B")
         yield Row("mix", "Crossfader", {0: "A", 100: "B"}.get(studio.mix, f"{studio.mix} %"), ABOUT["mix"], self._over, lambda by: studio.apply({"mix": min(100, max(0, studio.mix + by * 5))}),
                   lambda to: studio.apply({"mix": round(to * 100)}), studio.mix / 100, default=lambda: studio.reset("mix"))
@@ -315,7 +317,7 @@ class EffectDesk(Rows):
 
     def _list(self):
         for name, kind in KINDS.items():
-            if kind.group == GROUPS[self.group]:
+            if kind.group == GROUPS[self.group] and (self.layer or not kind.below):
                 yield Row(name, kind.title, "", kind.about, lambda name=name: self._keep(name))
 
     # -- pressing ----------------------------------------------------------------------------------------

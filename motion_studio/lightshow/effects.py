@@ -63,6 +63,7 @@ class Kind:
     pad: bool = False       # whether the first two knobs are a place in the picture
     lively: bool = False    # whether it moves although the picture does not
     clear: bool = False     # whether it makes parts of the picture clear
+    below: bool = False     # whether one only sees something of it if there is a layer below
     runs: tuple = ()        # up to two knobs that are a speed: (which, and where it stands still)
 
     def spoken(self, number, value):
@@ -82,7 +83,7 @@ KINDS = {
     # -- color ----------------------------------------------------------------------------------------
     "hue": Kind("Hue", COLOR, "Turns all colors around the color wheel.", "color", _knobs(("Hue", 0.33), ("Saturation", 0.5), ("Drift", 0.0)),
                 "c = mix(vec3(gray(c)), c, k@.y * 2.0); return clamp(turned(c, 6.2832 * (k@.x + run@.x * 0.5)), 0.0, 1.0);", lively=True, runs=((2, 0),)),
-    "levels": Kind("Levels", COLOR, "Brightness, contrast and the middle tones.", "color", _knobs(("Brightness", 0.5), ("Contrast", 0.65), ("Middle", 0.5)),
+    "levels": Kind("Levels", COLOR, "Brightness, contrast and the middle tones.", "color", _knobs(("Brightness", 0.5), ("Contrast", 0.8), ("Middle", 0.5)),
                    "return pow(clamp((c - 0.5) * exp2(k@.y * 4.0 - 2.0) + k@.x, 0.0, 1.0), vec3(exp2((0.5 - k@.z) * 4.0)));"),
     "tint": Kind("One color", COLOR, "The whole picture in one color.", "color", _knobs(("Hue", 0.05), ("Saturation", 0.8), ("Light", 0.6)),
                  "float g = gray(c); return min(mix(vec3(1.0), hue(k@.x), k@.y) * g * k@.z * 2.5 + max(0.0, g - 0.7) * 0.8, 1.0);"),
@@ -247,7 +248,7 @@ KINDS = {
                     return c * step(abs(fract(q) - 0.5) * 2.0, o * 1.02);""", lively=True),
     # -- cut out ----------------------------------------------------------------------------------------------------------
     "dark": Kind("Without the dark", CUT, "Dark or bright parts become clear, and the layer below shows.", "color", _knobs(("Up to", 0.2), ("Softness", 0.3), ("Clear", 0.0, ("Dark", "Bright"))),
-                 """float g = max(c.r, max(c.g, c.b)), s = smoothstep(k@.x - k@.y * 0.5, k@.x + k@.y * 0.5 + 0.01, k@.z < 0.5 ? g : 1.0 - g); alpha *= mix(1.0, s, m@); return c;""", clear=True),
+                 """float g = max(c.r, max(c.g, c.b)), s = smoothstep(k@.x - k@.y * 0.5, k@.x + k@.y * 0.5 + 0.01, k@.z < 0.5 ? g : 1.0 - g); alpha *= mix(1.0, s, m@); return c;""", clear=True, below=True),
     "green": Kind("Without a color", CUT, "One color becomes clear, like in front of a green screen.", "color", _knobs(("Hue", 0.33), ("Range", 0.35), ("Softness", 0.3)),
                   """vec3 n = c / (max(c.r, max(c.g, c.b)) + 0.001), w = hue(k@.x); float d = distance(n, w) / 1.2 + (1.0 - max(c.r, max(c.g, c.b))) * 0.25; float s = smoothstep(k@.y, k@.y + 0.02 + k@.z * 0.5, d);
                   alpha *= mix(1.0, s, m@); return c;""", clear=True),
@@ -351,5 +352,5 @@ def read_all(data):
 
 def catalog():
     """All kinds, for the controls."""
-    return [{"kind": key, "title": kind.title, "group": kind.group, "about": kind.about, "pad": kind.pad, "clear": kind.clear,
+    return [{"kind": key, "title": kind.title, "group": kind.group, "about": kind.about, "pad": kind.pad, "clear": kind.clear, "below": kind.below,
              "knobs": [{"label": knob.label, "start": knob.start, "options": knob.options} for knob in kind.knobs]} for key, kind in KINDS.items()]
