@@ -33,6 +33,7 @@ UNITS = "seconds", "bars"
 MOST_LAYERS, MOST_ZONES, MOST_POINTS, MOST_ENTRIES, MOST_PICKS, MOST_SAVED = 12, 32, 32, 200, 200, 200
 FAR = 0.5               # how far outside of the stage a corner may be
 STEPS = 100             # that can be undone
+EDGE = 0.04             # how far from the edge of the stage something new stands
 
 
 def _points(value, least, most, what):
@@ -266,7 +267,8 @@ def sent(mapping, number, kind):
     if not kind:
         return mapping.with_zone(number, path=())
     middle = [sum(place) / len(zone.points) for place in zip(*zone.points, strict=True)]
-    path, way, curved = paths.ready(checks.one(kind, tuple(paths.READY), "the path"), middle)
+    half = [max(abs(value - at) for value in place) for place, at in zip(zip(*zone.points, strict=True), middle, strict=True)]
+    path, way, curved = paths.ready(checks.one(kind, tuple(paths.READY), "the path"), middle, half)
     return mapping.with_zone(number, path=path, way=way, curved=curved, moves=True)
 
 
@@ -313,6 +315,21 @@ def reformed(mapping, number, facts):
     return replace(mapping, zones=tuple(fresh if each.id == number else each for each in mapping.zones))
 
 
+def stand_free(points, zones):
+    """The points of something new, moved to where it covers the ``zones`` the least. If it covers none, it stays where it is."""
+    def box(points):
+        return [edge(place) for edge in (min, max) for place in zip(*points, strict=True)]
+    (left, top, right, bottom), others = box(points), [box(zone.points) for zone in zones]
+
+    def covers(way):
+        x, y = way
+        much = sum(max(0.0, min(end, right + x) - max(begin, left + x)) * max(0.0, min(low, bottom + y) - max(high, top + y)) for begin, high, end, low in others)
+        return round(much, 2), abs(x) + abs(y)
+    ways = [[EDGE - low + (1 - 2 * EDGE - high + low) * part / 8 for part in range(9)] for low, high in ((left, right), (top, bottom))]
+    x, y = min(((0.0, 0.0), *((x, y) for x in ways[0] for y in ways[1])), key=covers)
+    return tuple((round(a + x, 5), round(b + y, 5)) for a, b in points)
+
+
 def with_form(mapping, facts, beside=None):
     """(a mapping with one more zone that is a ready shape or a text, its number). ``facts`` are its ``shape`` and ``figure`` or ``text``.
 
@@ -327,11 +344,11 @@ def with_form(mapping, facts, beside=None):
     number = fresh_id("z", {zone.id for zone in zones})
     shown = before and before.layers or tuple(layer.id for layer in mapping.layers[:1])
     name = forms.FIGURES.get(facts.get("figure"), "") or str(facts.get("text", "")) or f"{str(facts.get('shape')).title()} {number[1:]}"
-    fresh, step = Zone.read({"id": number, "name": name[:40], "layers": shown, "fit": "cover" if facts.get("shape") in ("figure", "text") else "window", **facts}), len(zones) % 6 * 0.03
+    fresh = Zone.read({"id": number, "name": name[:40], "layers": shown, "fit": "cover" if facts.get("shape") in ("figure", "text") else "window", **facts})
     if fresh.shape not in ("figure", "text"):
-        return replace(mapping, zones=(*zones, replace(fresh, points=tuple((x + step, y + step) for x, y in fresh.points)))), number
+        return replace(mapping, zones=(*zones, replace(fresh, points=stand_free(fresh.points, zones)))), number
     points = before and before.shape == fresh.shape == "text" and forms.beside(before.text, before.points, fresh.text)
-    return replace(mapping, zones=(*zones, replace(fresh, points=points or forms.corners(forms.outline(fresh)[1], (0.5 + step, 0.42 + step))))), number
+    return replace(mapping, zones=(*zones, replace(fresh, points=points or stand_free(forms.corners(forms.outline(fresh)[1], (0.5, 0.42)), zones)))), number
 
 
 # -- setlists -------------------------------------------------------------------------------
