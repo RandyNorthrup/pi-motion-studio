@@ -105,6 +105,7 @@ class Desk:
         self._zoom_wheel = 0.0
         self._finger = None             # (page, where a finger came down on it, how far it has gone since then, whether that is more than a tap)
         self._flicked = None            # (seconds, points to the right, points down) of a finger on the picture
+        self._covered = False           # whether the card with the code is on top, or what has put it away is still held
         self.text, self.pool, self.page, self.spot = "", "all", 0, 0
         self._listed, self._anew = None, False      # what the show played from when the list was opened last, and whether the next letter begins a new search
         self.entries, self.count = [], 0
@@ -710,11 +711,15 @@ class Desk:
         if self.effects.tried and self.open not in ("effects", "help"):
             self.effects.forget()
         self.studio.menu = before = self.open       # the key that opens a menu is not a part of the text
-        carded = self.studio.show_qr_overlay
+        self._covered = self.studio.show_qr_overlay or self._covered and inputs.holding and not pressed
+        if self._covered:
+            typed, drags, wheel = "", [], 0
+            self._let_go()
         for name in pressed:
             self._press(name)
-        self._swipe(drags)
-        self._flick(dt, pressed, drags)
+        if not self._covered:
+            self._swipe(drags)
+            self._flick(dt, pressed, drags)
         self._hold()
         if typed and before == self.open:
             if before == "list":
@@ -728,7 +733,7 @@ class Desk:
         self._finish()
         while self.studio.desk_wishes:
             self.do(self.studio.desk_wishes.popleft())
-        self._hover(moved and not carded and (not inputs.touched or "mouse" in pressed or inputs.held("", "mouse") > 0))     # a finger that is lifted points at nothing
+        self._hover(moved and not self._covered and (not inputs.touched or "mouse" in pressed or inputs.held("", "mouse") > 0))     # a finger that is lifted points at nothing
         if wheel:
             self._roll(wheel)
         self._steer(dt, drags)
@@ -746,6 +751,14 @@ class Desk:
         if any(name not in ("pad new", "pad gone") for name in self.inputs.take()[0]):
             self.studio.finder.stop()
 
+    def _let_go(self):
+        """The card lies on top: whatever somebody holds has hold of nothing below it, and does nothing there before it is let go."""
+        self._finger = self._flicked = None
+        self.inputs.hush()
+        self.map.let_go()
+        self.effects.let_go()
+        self.sound.let_go()
+
     def _hold(self):
         """While the show is live, holding a button opens the bar. It has to be let go before it counts again."""
         inputs = self.inputs
@@ -760,7 +773,8 @@ class Desk:
             new = name == "pad new"
             self.studio.set_toast(f"Controller connected. {menu} opens the bar, {self.inputs.home} shows help." if new else "Controller disconnected", "good" if new else "bad", 5.0, quiet=True)
             return
-        if self.studio.show_qr_overlay and self._on_card(name):
+        if self.studio.show_qr_overlay:
+            self._on_card(name)
             return
         if self.open == "keys" and self.keys.back == "shapes" and name in ("pad l1", "pad r1"):      # they have led here as well
             self.shapes.beside_word(1 if name == "pad r1" else -1)
@@ -792,17 +806,16 @@ class Desk:
         """The code for phones is shown, on top of everything: left and right lead to the other ways, and everything else but the blackout puts it away."""
         way = name.split()[-1]
         if DIRECT.get(name) == "blackout":
-            return False
-        if way in ("left", "right") and name != "mouse right" or name == "mouse" and ConnectCard.leads_on(*self.inputs.pointer):
+            self.do("blackout")
+        elif way in ("left", "right") and name != "mouse right" or name == "mouse" and ConnectCard.leads_on(*self.inputs.pointer):
             self.studio.card_wish = -1 if way == "left" else 1
         else:
             self.put_card_away()
-        return True
 
     def put_card_away(self):
         studio = self.studio
         studio.show_qr_overlay = False
-        if studio.first_password and not studio.live:       # somebody begins without a phone
+        if studio.first_password and not studio.live and not self.open:     # somebody begins without a phone
             studio.set_toast(self._way_in(), seconds=8.0)
 
     def _way_in(self):
@@ -812,14 +825,14 @@ class Desk:
 
     def _steer(self, dt, drags):
         """Sticks, keys and the mouse move the picture, a zone of the mapping, or a knob."""
-        if self.open in ("map", "effects", "sound"):
+        if self.open in ("map", "effects", "sound") and not self._covered:
             {"map": self.map, "effects": self.effects, "sound": self.sound}[self.open].steer(dt, drags)
         if self.open != "map":
             self.map.grasp.clear()
-        inputs, steer, free = self.inputs, self.lights.steer, not self.open
+        inputs, steer, free = self.inputs, self.lights.steer, not self.open and not self._covered
         keys = inputs.held if free else lambda *_: 0
         left_x, left_y = (inputs.stick(axis) if free else 0.0 for axis in (pygame.CONTROLLER_AXIS_LEFTX, pygame.CONTROLLER_AXIS_LEFTY))
-        right_x, right_y = (inputs.stick(axis) if self.open not in ("map", "effects") else 0.0 for axis in (pygame.CONTROLLER_AXIS_RIGHTX, pygame.CONTROLLER_AXIS_RIGHTY))
+        right_x, right_y = (inputs.stick(axis) if self.open not in ("map", "effects") and not self._covered else 0.0 for axis in (pygame.CONTROLLER_AXIS_RIGHTX, pygame.CONTROLLER_AXIS_RIGHTY))
         hand = self.studio.hand
         steer.push_x, steer.push_y = left_x + keys("a", "d") + hand["push_x"], left_y + keys("w", "s") + hand["push_y"]
         steer.turn = right_x + keys("q", "e") + hand["turn"]

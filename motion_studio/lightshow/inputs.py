@@ -6,6 +6,7 @@ what they do is decided in ``desk``.
 """
 
 import logging
+import math
 from pathlib import Path
 import re
 import sys
@@ -232,6 +233,15 @@ class Inputs:
     def long(self, name, seconds):
         """Whether something has been held down for so long."""
         return self._down.get(name, 0.0) >= seconds
+
+    @property
+    def holding(self):
+        """Whether anything is pressed, pushed or touched now."""
+        return bool(self._down or self._fingers) or any(map(self.stick, range(4)))
+
+    def hush(self):
+        """What is held down now does not repeat before it is pressed again."""
+        self._held = dict.fromkeys(self._held, -math.inf)
 
     def take(self):
         """(what was pressed, the text, strokes of the mouse, turns of its wheel) since the last call. ``touches`` has the same time."""

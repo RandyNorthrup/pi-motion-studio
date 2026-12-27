@@ -17,6 +17,7 @@ from motion_studio.lightshow.mapdesk import LAYERS
 from motion_studio.lightshow.mapping import WHOLE, Content, Layer, Mapping, Zone, sent, with_form
 from motion_studio.lightshow.polite import polite
 from motion_studio.lightshow.sync.hub import Sync
+from motion_studio.studio import DEFAULTS
 
 
 def words(stage):
@@ -180,7 +181,6 @@ def test_the_card_leads_to_the_other_code_and_any_other_button_puts_it_away(stag
     assert card.page == 1 and studio.show_qr_overlay
     player.press("DPAD_LEFT")
     assert card.page == 0 and studio.show_qr_overlay
-    player.desk.do("bar")
     player.press("A")
     assert not studio.show_qr_overlay and "Menu opens the bar" in studio.toast[0]
     card.ways = card.ways[:1]
@@ -192,6 +192,99 @@ def test_the_card_leads_to_the_other_code_and_any_other_button_puts_it_away(stag
     studio.show_qr_overlay = True
     player.press("B")
     assert not studio.show_qr_overlay and not studio.toast[0]
+
+
+@pytest.fixture
+def under(stage, player):
+    """Open a menu, and have the card switched on from the page. Returns what tells whether anything has changed in the menu."""
+    desk, studio = player.desk, stage.studio
+    mapping, star = with_form(studio.plans.mapping, {"shape": "figure", "figure": "star"})
+    studio.plans.change(sent(mapping, star, "line"))
+
+    def _open(menu):
+        desk.do("number" if menu == "keys" else menu)
+        stage.run(0.3)
+        if menu == "map":
+            desk.map.number = star
+        studio.apply({"show_qr_overlay": True})
+        stage.run(0.1)
+        rows = {"effects": desk.effects, "sound": desk.sound}.get(menu)
+        return lambda: (desk.open, desk.focus, desk.text, desk.page, desk.spot, desk.keys.text, desk.map.focus, desk.map.number, rows and rows.row.key,
+                        studio.plans.mapping, {name: getattr(studio, name) for name in DEFAULTS if name != "show_qr_overlay"}, stage.show.lights.picture.id, stage.show.lights._asked)
+    return _open
+
+
+@pytest.mark.parametrize("menu", ["bar", "list", "keys", "map", "effects", "sound", "ready", "help", ""])
+def test_while_the_card_is_shown_nothing_reaches_the_menu_below(stage, player, card, under, menu):
+    studio, pad = stage.studio, player.desk.inputs.pads[7]
+
+    def stick(x, y):
+        pad.axes[pygame.CONTROLLER_AXIS_LEFTX], pad.axes[pygame.CONTROLLER_AXIS_LEFTY] = int(x * 32767), int(y * 32767)
+
+    def turned():
+        pad.axes[pygame.CONTROLLER_AXIS_RIGHTX] = pad.axes[pygame.CONTROLLER_AXIS_RIGHTY] = 32767
+        stage.run(0.5)
+        pad.axes.clear()
+
+    def pushed():
+        stick(0, 1)
+        stage.run(1.2)
+        stick(0, 0)
+
+    def held():
+        player.press("DPAD_DOWN", seconds=1.2)
+
+    def wheel():
+        player.send(pygame.MOUSEWHEEL, y=1)
+        player.send(pygame.MOUSEWHEEL, y=1)
+        stage.run(0.1)
+
+    ways = {
+        "a press": lambda: player.press("A"), "a letter": lambda: player.type("e"), "a digit": lambda: player.type("7"), "a key that is held": held, "the stick": pushed, "the other stick": turned,
+        "the wheel": wheel, "a tap": lambda: player.tap(640, 330), "a tap below": lambda: player.tap(500, 675), "a stroke": lambda: player.swipe(900, 330, -500, 10),
+        "a stroke down": lambda: player.swipe(800, 200, 0, 300),
+    }
+    if menu:
+        player.point(5, 5)
+    facts = under(menu)
+    for way, act in ways.items():
+        studio.show_qr_overlay = True
+        stage.run(0.05)
+        before = facts()
+        act()
+        stage.run(0.1)
+        after = facts()
+        assert not menu or "with everything" not in studio.toast[0], "who has a menu open knows how to open one"
+        assert after == before, (way, [(a, b) for a, b in zip(before, after, strict=True) if a != b])
+        assert studio.show_qr_overlay == (way in ("the wheel", "the other stick")), way
+
+
+def test_what_somebody_holds_when_the_card_comes_is_let_go(stage, player, card, under):
+    desk, studio = player.desk, stage.studio
+    studio.show_qr_overlay = False
+    facts = under("map")
+    studio.show_qr_overlay = False
+    stage.run(0.1)
+    x, y = np.mean(shapes.pixels(desk.map.zone.points), 0)
+    player.finger(1, x, y)
+    player.finger(1, x + 60, y)
+    stage.run(0.05)
+    moved = studio.plans.mapping
+    assert desk.map.grasp.busy
+    studio.show_qr_overlay = True
+    stage.run(0.05)
+    player.finger(1, x + 200, y + 90)
+    stage.run(0.05)
+    assert studio.plans.mapping == moved and not desk.map.grasp.busy and studio.show_qr_overlay
+    player.finger(1)
+    stage.run(0.05)
+    before = facts()
+    player.press("BACK")
+    assert studio.blackout and studio.show_qr_overlay and facts()[:10] == before[:10], "the blackout works in any case"
+    player.press("BACK", "A")
+    assert not studio.show_qr_overlay and not studio.blackout and desk.open == "map"
+    player.swipe(x + 60, y, 80, 0)
+    assert studio.plans.mapping != moved, "without the card a finger has the shape again"
 
 
 # -- a shape stays where somebody can see it ---------------------------------------------------------------
