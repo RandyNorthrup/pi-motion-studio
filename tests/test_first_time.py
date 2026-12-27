@@ -181,6 +181,10 @@ def test_two_quick_taps_do_not_close_what_the_first_one_has_opened(guest):
         page.tap("Close", "#map-dialog")
         page.rest()
     page.tap("Add effect")
+    page.page.touchscreen.tap(*page.js("(() => { const { x, y } = document.querySelector('#map-dialog .head button').getBoundingClientRect(); return [x + 20, y + 20]; })()"))
+    assert not page.asked, "a tap elsewhere counts at once"
+    page.rest()
+    page.tap("Add effect")
     page.page.keyboard.press("Tab")
     page.page.keyboard.press("Enter")
     assert page.asked == "Add an effect" and page.js("document.activeElement.textContent") == "Color", "keys count at once"
