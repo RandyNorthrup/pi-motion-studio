@@ -31,7 +31,8 @@
 .bars.clip { outline: 3px solid var(--red); outline-offset: 2px; }
 
 .sound-top { display: grid; gap: 8px 20px; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-.sound-top .meter, .sound-top .fader { grid-column: 1 / -1; }
+.sound-top .meter, .sound-top .fader, .sound-top .default { grid-column: 1 / -1; }
+.sound-top .default { justify-self: end; margin: 0; }
 .sound-more { display: block; columns: 360px; column-gap: 12px; }
 .sound-more > * { break-inside: avoid; margin-bottom: 12px; }
 .stack.tight { gap: 2px; }
@@ -45,7 +46,8 @@
   .sound-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
   .sound-top .meter { grid-column: 1; }
   .sound-top .fader { grid-column: 2; grid-row: 1 / 3; }
-  .sound-top button { grid-column: 3; grid-row: 1 / 3; }
+  .sound-top .default { grid-column: 2; }
+  #mixer-auto { grid-column: 3; grid-row: 1 / 3; }
 }
 @media (max-width: 999px) { .column { height: clamp(156px, calc(100dvh - 590px), 380px); } }
 @media (max-height: 500px) { .desk-strip h4, .desk-strip .state { height: 1.2em; -webkit-line-clamp: 1; line-clamp: 1; } }
