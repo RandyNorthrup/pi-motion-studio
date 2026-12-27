@@ -36,15 +36,18 @@ def _changes(data):
 
 
 def _act(studio, data):  # noqa: C901, PLR0912 (a table of what there is)
+    """Do what the page asks for. Returns what to tell somebody who may not expect all of it, or nothing."""
     ears, sounds, action, number = studio.ears, studio.sounds, data.get("action"), str(data.get("id", ""))
     devices = [speaker.id for speaker in ears.speakers]
     channels = {one["id"]: one for one in ears.channels()}
     if action == "auto":
-        sounds.listen()
+        return ears.lead(_switch(data) if "on" in data else True)
+    if action == "picture":
+        return ears.show(_known(channels, number), _switch(data))
+    if action == "mend":
+        ears.mend()
     elif action == "set":
         sounds.set(_known(channels, number), **_changes(data))
-    elif action == "picture":
-        ears.show(_known(channels, number), _switch(data))
     elif action == "only":          # this one alone
         names = {sound.id: sound.name for sound in ears.found}
         studio.choose_input(_known(names, number), names[number])
@@ -83,15 +86,16 @@ def _act(studio, data):  # noqa: C901, PLR0912 (a table of what there is)
         ears.look()
     else:
         raise Refused("Unknown action")
+    return ""
 
 
 def post_audio(handler, data):
     try:
-        _act(handler.studio, data)
+        said = _act(handler.studio, data)
     except (ValueError, TypeError, OverflowError) as error:
         handler.refuse(getattr(error, "code", 400), str(error) or "That is not possible")
         return
-    handler.json({"ok": True})
+    handler.json({"ok": True, "says": said})
 
 
 def get_meters(handler, _query):

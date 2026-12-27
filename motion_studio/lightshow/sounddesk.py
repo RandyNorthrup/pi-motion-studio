@@ -167,7 +167,8 @@ class SoundDesk(Rows):
             if sound.kind == "computer" and sound.id not in studio.computers:
                 yield Row(f"new {sound.id}", sound.name, "New", ABOUT["stranger"], lambda sound=sound: (studio.know(sound.id, sound.name), ears.look()))
         if outputs:
-            yield Row("", "Where it comes out")
+            heard = any(one["speaker"] and one["there"] for one in channels)
+            yield Row("", "Where it comes out" if heard else "Where it comes out. Nothing does at the moment: press Speakers at an input to hear it.")
         for one in outputs:
             yield self._level(one["id"], one["name"], "Not working" if one["failed"] else self._quiet.get(one["id"], "") if one["on"] else "Off", "output", one["level"], lambda value, one=one: sounds.set_way(one["id"], level=value),
                               lambda one=one: self._enter(one["id"]), (("on", one["on"], lambda one=one: self._switch(one)), ("mute", one["mute"], lambda one=one: sounds.set_way(one["id"], mute=not one["mute"]))))
@@ -213,7 +214,7 @@ class SoundDesk(Rows):
         yield Row("pair", "Stop waiting" if left else "Connect a phone", f"{left} s left" if left else "", ABOUT["pair"], lambda: self._pair(not left))
         for address, name, on, plays in self.ears.phones():
             sure = self._sure[0] == address and self._sure[1] > monotonic()
-            state = self.desk.inputs.told("Press again to forget") if sure else "Connected" if plays else "Connected, but it sends no music" if on else "Not connected"
+            state = "Press again to forget" if sure else "Connected" if plays else "Connected, but it sends no music" if on else "Not connected"
             yield Row(address, name, state, ABOUT["phone"], lambda address=address, name=name: self._forget(address, name))
 
     def _together(self):
@@ -401,6 +402,11 @@ class SoundDesk(Rows):
             return self._quiet.get(self.open, "Its level now"), self.open in self._quiet
         return SILENT if silent else f"Now: {source.input.name}" if source else "Now: music of its own" if self.sounds.auto else "Nothing moves the picture", silent
 
+    def _look(self, row):
+        """A row without what it does, in the words for what somebody works with."""
+        told = self.desk.inputs.told
+        return row._replace(label=row.label if row.key else told(row.label), value=told(row.value), about="", press=None, change=bool(row.change), to=None, default=None, switches=tuple(switch[:2] for switch in row.switches))
+
     def draw(self, alpha):
         ears, inputs, now = self.ears, self.desk.inputs, monotonic()
         if self._scan and now > self._scan:
@@ -411,7 +417,7 @@ class SoundDesk(Rows):
         if level > 0:
             self._heard = now
         seen, row = self._seen(), self.row
-        shown = tuple((one._replace(about="", press=None, change=bool(one.change), to=None, default=None, value=inputs.told(one.value), switches=tuple(switch[:2] for switch in one.switches)), bool(one.value) and one.value == self._quiet.get(one.key), y) for one, y in seen)
+        shown = tuple((self._look(one), bool(one.value) and one.value == self._quiet.get(one.key), y) for one, y in seen)
         trouble = self.trouble and (self.trouble.text, f"{inputs.say('Press left stick', 'E', 'Tap here')}: {self.trouble.end}")
         text, color, until = self.studio.toast
         note = (text, color) if text and until > now else (inputs.told(row.about), None)

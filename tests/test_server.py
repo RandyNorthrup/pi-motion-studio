@@ -328,6 +328,10 @@ def test_mixing_from_the_page(artist, mixing):
     assert do("only", id="line") == 200 and sounds.chosen == ["line"] and do("auto") == 200 and sounds.auto
     assert do("default", id="line") == 200 and sounds.channel("line")["level"] == 0
     assert do("output", id="jack", on=True) == 200 and sounds.out == ["hdmi", "jack"] and do("usual") == 200 and sounds.out is None
+    assert artist.post("/api/audio", {"action": "picture", "id": "webcam", "on": True}).json["says"] == f"Chosen for the picture: {WEBCAM.name} + {PHONE.name}"
+    assert "instead of" in artist.post("/api/audio", {"action": "auto", "on": True}).json["says"] and do("auto", on=False) == 200 and set(sounds.chosen) == {"webcam", PHONE.id}
+    assert do("set", id="line", set={"solo": True}) == 200 and artist.get("/api/status").json["audio"]["trouble"] == {"text": f"Solo is on: {LINE.name}", "end": "End Solo"}
+    assert do("mend") == 200 and not sounds.channel("line")["solo"] and artist.get("/api/status").json["audio"]["trouble"] is None
     assert do("way", id="jack", set={"late": 30}) == 200 and sounds.way("jack")["late"] == 30 and do("master", level=-3) == 200 and sounds.master == -3
     assert do("use", id="computer:9") == 200 and mixing.computers["computer:9"] == "Laptop"
     assert do("remove", id="line") == 409, "it is plugged in"
@@ -338,7 +342,7 @@ def test_mixing_from_the_page(artist, mixing):
 @pytest.mark.parametrize("wrong", [
     {"action": "set", "id": "line", "set": {"nothing": 1}}, {"action": "set", "id": "line", "set": {"level": "loud"}}, {"action": "set", "id": "line", "set": 5}, {"action": "set", "id": "gone", "set": {"level": 1}},
     {"action": "picture", "id": "line", "on": "yes"}, {"action": "output", "id": "moon", "on": True}, {"action": "way", "id": "jack", "set": {"late": None}}, {"action": "master"}, {"action": "master", "level": "x"},
-    {"action": "only", "id": ["line"]}, {"action": "input"}, {}, {"action": "test", "id": "moon"}, {"action": "click", "on": 1},
+    {"action": "only", "id": ["line"]}, {"action": "input"}, {}, {"action": "auto", "on": "yes"}, {"action": "test", "id": "moon"}, {"action": "click", "on": 1},
 ])
 def test_what_makes_no_sense_changes_nothing_at_the_mixer(artist, mixing, wrong):
     before = mixing.sounds.saved()

@@ -123,8 +123,8 @@ document.addEventListener("click", (e) => {
 }, true);
 
 async function audio(data) {
-  const { error } = await post("/api/audio", data);
-  if (error) toast(error);
+  const { error, says } = await post("/api/audio", data);
+  if (error || says) toast(error || says);
   await refresh();
 }
 
@@ -254,7 +254,7 @@ function show() {
   $("left").style.width = away || now.left === null || now.left === undefined ? "0" : `${now.left / status.show_seconds * 100}%`;
   $("level").style.setProperty("--level", `${Math.round((now.level || 0) * 40) * 2.5}%`);
   const sound = status.audio || {};
-  text("ear", sound.now ? sound.now.name : !now.id ? "" : sound.auto === false && !sound.wanted ? "Nothing, as you have chosen" : "No input: made-up music");
+  text("ear", sound.trouble ? sound.trouble.text : sound.now ? sound.now.name : !now.id ? "" : sound.auto === false && !sound.wanted ? "Nothing, as you have chosen" : "No input: made-up music");
   text("order-help", ORDER_HELP[status.show_order] || "");
   text("pool-help", POOL_HELP[status.show_pool] || "");
   const staying = status.show_order === "one";
@@ -275,7 +275,7 @@ function show() {
     const value = status[box.dataset.setting];
     if (value === undefined) continue;
     if (box.type === "checkbox") box.checked = value;
-    else if (box.type === "range") { box.value = value; showOutput(box); }
+    else if (box.type === "range") { box.value = sliderAt(box, value); showOutput(box); }
     else all("button", box).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === String(value))));
     showDefault(box, value);
   }
@@ -312,7 +312,20 @@ function showWhy() {
 
 const withUnit = (value, unit) => (unit === " s" && value >= 60 ? `${Math.floor(value / 60)} min${value % 60 ? ` ${value % 60} s` : ""}` : `${value}${unit}`);
 function showOutput(input) {
-  input.parentElement.querySelector("output").textContent = withUnit(Number(input.value), input.dataset.unit);
+  const says = withUnit(sliderValue(input), input.dataset.unit);
+  input.parentElement.querySelector("output").textContent = says;
+  if (input.dataset.bend) input.setAttribute("aria-valuetext", says);
+}
+
+/* A slider with ``data-bend``, its lowest and highest value and its step: half and twice as much are equally far from the middle. */
+const bendOf = (input) => input.dataset.bend?.split(" ").map(Number);
+function sliderValue(input) {
+  const [low, high, step] = bendOf(input) || [];
+  return low ? Math.round(low * (high / low) ** (input.value / input.max) / step) * step : Number(input.value);
+}
+function sliderAt(input, value) {
+  const [low, high] = bendOf(input) || [];
+  return low ? Math.log(value / low) / Math.log(high / low) * input.max : value;
 }
 
 /* Under a setting that has been changed, a button that brings back its default. A switch needs none. */
@@ -459,10 +472,17 @@ for (const box of all("[data-setting]")) {
   else if (box.type === "range") {
     box.oninput = () => {
       held.set(name, Date.now() + 1500);
-      status[name] = Number(box.value);
+      status[name] = sliderValue(box);
       showOutput(box);
       clearTimeout(box.timer);
-      box.timer = setTimeout(() => change({ [name]: Number(box.value) }), 150);
+      box.timer = setTimeout(() => change({ [name]: sliderValue(box) }), 150);
+    };
+    if (box.dataset.bend) box.onkeydown = (e) => {        // one press is one step, however far that is
+      const by = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key], [low, high, step] = bendOf(box);
+      if (!by) return;
+      e.preventDefault();
+      box.value = sliderAt(box, Math.min(high, Math.max(low, sliderValue(box) + by * step)));
+      box.oninput();
     };
   } else box.onclick = ({ target: { dataset: { value } } }) => { if (value) change({ [name]: typeof status[name] === "number" ? Number(value) : value }); };
 }

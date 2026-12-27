@@ -66,7 +66,7 @@
         <div class="line"><h3>Audio in</h3><span id="ear"></span></div>
         <div class="meter" aria-hidden="true"><i id="level"></i></div>
         <button id="open-sound">Inputs, outputs and mixer</button>
-        <label class="fader">Sensitivity <output></output><input type="range" min="25" max="400" step="25" data-setting="show_sensitivity" data-unit=" %"></label>
+        <label class="fader">Sensitivity <output></output><input type="range" min="0" max="100" step="any" data-bend="25 400 25" data-setting="show_sensitivity" data-unit=" %"></label>
       </div>
 
       <div id="sync" class="panel stack" hidden>
@@ -181,15 +181,16 @@
     <section data-page="sound" class="stack">
       <div class="panel sound-top">
         <div><h3>What moves the picture</h3><p id="mixer-now"></p></div>
-        <button id="mixer-auto" aria-pressed="true">Automatic</button>
+        <button id="mixer-auto" aria-pressed="true">Choose by itself</button>
         <div class="meter" aria-hidden="true"><i id="mixer-level"></i></div>
-        <label class="fader">Sensitivity <output></output><input type="range" min="25" max="400" step="25" data-setting="show_sensitivity" data-unit=" %"></label>
+        <label class="fader">Sensitivity <output></output><input type="range" min="0" max="100" step="any" data-bend="25 400 25" data-setting="show_sensitivity" data-unit=" %"></label>
       </div>
       <p id="mixer-none" class="problem" hidden>Nothing that gives sound is connected. Plug a recorder, an audio interface or a webcam into the Raspberry Pi and switch it on, or connect a phone below. It appears here by itself.</p>
       <div class="desk-halves">
         <div><div class="strip-head"><h3>What comes in</h3></div><div id="mixer-in" class="mixer"></div></div>
         <div id="mixer-outs"><div class="strip-head"><h3>Where it comes out</h3><button id="out-usual"></button></div><div id="mixer-out" class="mixer"></div><p id="mixer-silent">Nothing comes out at the moment. Tap Speakers at an input to hear it.</p></div>
       </div>
+      <div id="mixer-trouble" class="trouble" role="status" hidden><b></b><button></button></div>
       <div class="sound-more">
         <div class="panel stack">
           <h3>Phones, with Bluetooth</h3>

@@ -10,7 +10,9 @@ import re
 from PIL import Image
 import pytest
 
+import band
 from motion_studio.auth import AuthManager
+from motion_studio.lightshow import ears as hearing
 from motion_studio.lightshow.effects import read_all
 from motion_studio.lightshow.library import Library
 from motion_studio.lightshow.mapping import Content, Entry, Layer, Mapping, Setlist, Zone
@@ -425,9 +427,11 @@ def test_the_projection_can_be_made_darker_from_the_page(guest):
     page.until("document.querySelector('.screen .why').hidden")
 
 
-@pytest.mark.parametrize("tab", ["show", "library", "ready", "effects", "system"])
-def test_the_help_can_show_every_part_that_it_names(guest, tab):
+@pytest.mark.parametrize("tab", ["show", "library", "ready", "effects", "sound", "system"])
+def test_the_help_can_show_every_part_that_it_names(guest, tab, mixing):
     page = guest(tab=tab)
+    if tab == "sound":
+        page.until("$('mixer-out').childElementCount")
     page.studio.plans.change(page.studio.plans.mapping.with_effects("", read_all([{"id": "e1", "kind": "hue"}])))
     page.studio.show_order = "shuffle"
     page.until("status.show_order === 'shuffle' && $('ready-wall').childElementCount" if tab == "ready" else "status.show_order === 'shuffle'")
@@ -443,6 +447,97 @@ def test_the_help_can_show_every_part_that_it_names(guest, tab):
     name, where, _says = parts[-1]
     page.page.locator(".help-parts button").nth(len(parts) - 1).tap()
     assert not page.asked and "here" in page.js("(where) => all(where).find((part) => part.getClientRects().length).className", where)
+
+
+# -- the sound mixer ---------------------------------------------------------------------------------------
+@pytest.fixture()
+def mixing(studio, monkeypatch):
+    """Invented inputs and outputs at the mixer. Nobody hears them."""
+    for name in "record", "player":
+        monkeypatch.setattr(hearing, name, getattr(hearing, name))
+    return band.Band(studio.ears, (band.LINE, band.WEBCAM, band.PHONE))
+
+
+def strip(each):
+    return f'.desk-strip[data-id="{each.id}"]'
+
+
+@pytest.mark.parametrize("size", [PHONE, TABLET])
+def test_a_solo_that_silences_the_picture_says_so_and_ends_with_one_tap(guest, mixing, size):
+    page = guest(size, tab="sound")
+    sounds = page.studio.sounds
+    sounds.listen(band.LINE.id)
+    mixing.play(0.3)
+    page.until("$('mixer-now').textContent === 'Chosen for the picture: USB Audio Interface'")
+    place = f"document.querySelector('{strip(band.WEBCAM)}').getBoundingClientRect().top + scrollY"
+    before = page.js(place)
+    page.tap("Solo", strip(band.WEBCAM))
+    page.arrives(lambda: sounds.channel(band.WEBCAM.id)["solo"])
+    page.until("!$('mixer-trouble').hidden")
+    assert page.page.inner_text("#mixer-trouble b") == "Solo is on: HD Webcam" and page.js(place) == before, "nothing jumps away under the finger"
+    assert page.page.inner_text(f"{strip(band.LINE)} .state") == "Silent: Solo is on elsewhere"
+    box = page.page.locator("#mixer-trouble").bounding_box()
+    assert 0 <= box["x"] and box["x"] + box["width"] <= size[0] and box["y"] + box["height"] <= size[1], "it can be seen without scrolling"
+    page.tap("End Solo")
+    page.until("$('mixer-trouble').hidden")
+    assert not sounds.channel(band.WEBCAM.id)["solo"]
+
+
+def test_outputs_that_are_all_off_are_named_and_the_way_back_stays_in_its_place(guest, mixing):
+    page = guest(tab="sound")
+    page.until("$('mixer-out').childElementCount")
+    assert page.page.locator("#out-usual").is_visible() and page.page.locator("#out-usual").is_disabled(), "there is nothing to undo"
+    page.tap("On", strip(band.SPEAKERS[0]))
+    page.until("!$('mixer-trouble').hidden && !$('out-usual').disabled")
+    assert page.page.inner_text("#mixer-trouble b") == "All outputs are off"
+    page.tap("Switch one on")
+    page.until("$('mixer-trouble').hidden && $('out-usual').disabled")
+    assert page.studio.sounds.out is None
+
+
+def test_choose_by_itself_tells_what_it_drops_and_brings_it_back(guest, mixing):
+    page = guest(tab="sound")
+    page.until("$('mixer-auto').getAttribute('aria-pressed') === 'true'")
+    page.tap("Picture", strip(band.WEBCAM))
+    assert page.said == "Chosen for the picture: HD Webcam + Alex's phone", "what has moved it until now stays"
+    page.until("$('mixer-auto').getAttribute('aria-pressed') === 'false'")
+    page.tap("Choose by itself")
+    page.until("$('toast').textContent.startsWith('The best input moves the picture now, instead of HD Webcam + Alex')")
+    page.until("$('mixer-auto').getAttribute('aria-pressed') === 'true'")
+    page.tap("Choose by itself")
+    page.arrives(lambda: set(page.studio.sounds.chosen) == {band.WEBCAM.id, band.PHONE.id})
+
+
+def test_sliders_like_the_places_that_matter(guest, mixing):
+    page = guest(tab="sound")
+    react = page.page.locator("[data-page=sound] [data-setting=show_sensitivity]")
+    page.until("document.querySelector('[data-page=sound] [data-setting=show_sensitivity]').value === '50'")
+    react.press("ArrowRight")
+    page.arrives(lambda: page.studio.show_sensitivity == 125)
+    react.fill("100")
+    page.arrives(lambda: page.studio.show_sensitivity == 400)
+    page.tap("More", strip(band.LINE))
+    low = page.page.locator("#map-dialog label", has_text="Low cut").locator("input")
+    low.press("ArrowRight")
+    page.arrives(lambda: page.studio.sounds.channel(band.LINE.id)["low_cut"] == 40)
+    words = page.page.inner_text("#map-dialog")
+    assert "40 Hz" in words and "Middle frequency" in words and "Center" in words
+
+
+def test_what_can_be_heard_but_is_silent_is_said(guest, mixing):
+    page = guest(tab="sound")
+    page.until("$('mixer-now').textContent.includes('Now: ')")
+    page.js("() => { heardAt -= QUIET; }")
+    page.until("$('mixer-now').textContent.includes('is connected, but silent')")
+
+
+def test_a_phone_that_sends_no_music_is_no_riddle(guest, mixing):
+    page = guest(tab="sound")
+    page.studio.ears.bluetooth = band.two_phones()
+    page.until("$('phones').childElementCount === 2")
+    assert "Alex's phone, connected" in page.page.inner_text("#phones") and "Tablet, not connected" in page.page.inner_text("#phones")
+    page.studio.ears.found = [band.LINE]
+    page.until("$('phones').textContent.includes('connected, but it sends no music')")
 
 
 def test_a_phone_on_its_side_has_next_and_start_in_view(guest):
