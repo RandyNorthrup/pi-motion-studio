@@ -37,6 +37,8 @@ PAGES = {
     "/eye.js": (WEB_DIR / "eye.js", "text/javascript; charset=utf-8"),
     "/sync.js": (WEB_DIR / "sync.js", "text/javascript; charset=utf-8"),
     "/sync.css": (WEB_DIR / "sync.css", "text/css; charset=utf-8"),
+    "/help.js": (WEB_DIR / "help.js", "text/javascript; charset=utf-8"),
+    "/help.css": (WEB_DIR / "help.css", "text/css; charset=utf-8"),
     "/shows.js": (WEB_DIR / "shows.js", "text/javascript; charset=utf-8"),
     "/shows.css": (WEB_DIR / "shows.css", "text/css; charset=utf-8"),
     "/medium.ttf": (ASSETS_DIR / "fonts" / "BarlowSemiCondensed-Medium.ttf", "font/ttf"),
