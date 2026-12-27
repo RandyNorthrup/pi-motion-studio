@@ -77,7 +77,14 @@
             <button data-value="one">Hold</button><button data-value="loop">Loop</button><button data-value="shuffle">Shuffle</button>
           </div>
           <p id="order-help"></p>
-          <label id="cycle" class="fader">Change every <output></output><input type="range" min="5" max="600" step="5" data-setting="show_seconds" data-unit=" s"></label>
+          <div id="cycle" class="stack" role="group" aria-label="Change every">
+            <div class="line"><span>Change every</span><output id="every"></output></div>
+            <div class="every">
+              <button data-every="-1" aria-label="More often">−</button>
+              <div class="choice" data-setting="show_seconds"><button data-value="10">10 s</button><button data-value="20">20 s</button><button data-value="30">30 s</button><button data-value="60">1 min</button><button data-value="300">5 min</button></div>
+              <button data-every="1" aria-label="Less often">+</button>
+            </div>
+          </div>
           <h3>Play from</h3>
           <div class="choice" data-setting="show_pool">
             <button data-value="all">All</button><button data-value="best">Best</button><button data-value="liked">Favorites</button>

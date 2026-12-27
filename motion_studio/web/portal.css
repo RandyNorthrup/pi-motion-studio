@@ -94,6 +94,9 @@ body:not(.seeing) #eye, body:not(.eyes) .only-eye { display: none; }      /* the
 .transport { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
 .transport button { grid-column: span 3; min-height: 60px; }
 #stay { grid-column: 1 / -1; }
+.every { display: grid; grid-template-columns: 46px minmax(0, 1fr) 46px; gap: 6px; }
+.every button { min-height: 48px; padding: 4px 2px; white-space: nowrap; }
+#every { font-weight: 600; font-variant-numeric: tabular-nums; }
 .transport small { display: block; font-weight: 500; line-height: 1.2; }
 #stay[aria-pressed=true] small { color: inherit; }
 #back, #next { min-height: 84px; font-size: 1.3rem; }

@@ -41,6 +41,7 @@ const KEYS = [  // what, and how: controller, keyboard, mouse
 ];
 const TO_HOME = ["Home screen", "Hold the Xbox, PS or Steam button", "", ""];     // only if there is one
 const KINDS = { line: "Cable", camera: "Webcam", phone: "Bluetooth", computer: "Network" };
+const CYCLES = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600];      // seconds that a visual may stay, as at the projection
 const POLL = 330;         // milliseconds between two looks at the state while the show page is open. Otherwise every third.
 
 let csrf = "";
@@ -254,6 +255,8 @@ function show() {
   text("pool-help", POOL_HELP[status.show_pool] || "");
   const staying = status.show_order === "one";
   $("cycle").hidden = staying;
+  text("every", withUnit(status.show_seconds, " s"));
+  for (const [by, end] of [["-1", 0], ["1", -1]]) $("cycle").querySelector(`[data-every="${by}"]`).disabled = status.show_seconds === CYCLES.at(end);
   $("order").hidden = $("stay").hidden = away;
   $("order-away").hidden = !away;
   if (away) text("order-away", status.ready?.on ? `${status.ready.title} has an order of its own. ${status.ready.parts.length > 1 ? "Next and Back go from one part to the other." : "Next brings another visual of it."}` : "The mapping has visuals of its own. Give a layer a setlist there, and Next and Back go through it.");
@@ -269,7 +272,7 @@ function show() {
     if (value === undefined) continue;
     if (box.type === "checkbox") box.checked = value;
     else if (box.type === "range") { box.value = value; showOutput(box); }
-    else all("button", box).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === value)));
+    else all("button", box).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === String(value))));
     showDefault(box, value);
   }
 
@@ -313,9 +316,9 @@ function showDefault(box, value) {
   const name = box.dataset.setting, first = status.defaults?.[name];
   if (first === undefined || box.type === "checkbox") return;
   if (!box.back) {
-    const says = box.type === "range" ? withUnit(first, box.dataset.unit) : all("button", box).find((b) => b.dataset.value === first).textContent;
+    const says = box.type === "range" ? withUnit(first, box.dataset.unit) : all("button", box).find((b) => b.dataset.value === String(first)).textContent;
     box.back = Object.assign(document.createElement("button"), { type: "button", className: "default", textContent: `Back to default: ${says}`, onclick: () => { held.delete(name); change({ [name]: first }); } });
-    (box.closest("label") || box).after(box.back);
+    (box.closest("label, .every") || box).after(box.back);
   }
   box.back.hidden = value === first;
 }
@@ -505,8 +508,15 @@ for (const box of all("[data-setting]")) {
       clearTimeout(box.timer);
       box.timer = setTimeout(() => change({ [name]: Number(box.value) }), 150);
     };
-  } else box.onclick = (e) => { if (e.target.dataset.value) change({ [name]: e.target.dataset.value }); };
+  } else box.onclick = ({ target: { dataset: { value } } }) => { if (value) change({ [name]: typeof status[name] === "number" ? Number(value) : value }); };
 }
+all("[data-every]").forEach((b) => {
+  b.onclick = () => {
+    const now = status.show_seconds, next = b.dataset.every === "1" ? CYCLES.find((each) => each > now) : CYCLES.findLast((each) => each < now);
+    held.set("show_seconds", Date.now() + 1000);       // somebody taps several times, and the answers come later
+    if (next) change({ show_seconds: next });
+  };
+});
 $("on-the-wall").onchange = async (e) => {        // the same code as here
   if (e.target.checked) await post("/api/way", { n: way.now });
   change({ show_qr_overlay: e.target.checked });

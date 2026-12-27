@@ -350,6 +350,26 @@ def test_redo_says_that_it_would_begin_a_whole_show(guest):
     page.until("[...document.querySelectorAll('#fx-head button')].some((each) => each.textContent === 'Redo: Birthday')")
 
 
+@pytest.mark.parametrize("size", [PHONE, WIDE_PHONE, TABLET], ids=lambda size: f"{size[0]}x{size[1]}")
+def test_how_long_a_visual_stays_is_one_tap(guest, size):
+    page = guest(size)
+    page.studio.apply({"show_order": "loop"})
+    page.until("$('every').getClientRects().length")
+    small = page.js("[...document.querySelectorAll('.every button')].filter((each) => { const { width, height } = each.getBoundingClientRect(); return width < 44 || height < 44 || each.scrollWidth > each.clientWidth; }).map((each) => each.textContent)")
+    assert not small, "each of them is large enough for a finger, and its words fit"
+    page.tap("1 min", ".every")
+    page.until("told.show_seconds === 60 && $('every').textContent === '1 min'")
+    for sign, seconds in ("+", 120), ("−", 60):
+        for _ in range(2):
+            page.tap(sign, ".every")
+        page.until(f"told.show_seconds === {seconds}")
+        assert page.studio.show_seconds == seconds
+    page.studio.apply({"show_seconds": 600})
+    page.until("document.querySelector('[data-every=\"1\"]').disabled")
+    page.tap("Back to default: 30 s")
+    page.until("told.show_seconds === 30")
+
+
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
     page = guest()
     page.tap("Choose a show")
