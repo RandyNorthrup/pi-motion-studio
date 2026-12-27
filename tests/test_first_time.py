@@ -370,6 +370,17 @@ def test_how_long_a_visual_stays_is_one_tap(guest, size):
     page.until("told.show_seconds === 30")
 
 
+def test_the_beat_says_where_its_tempo_comes_from_and_which_way_it_was_moved(guest):
+    page = guest()
+    state = {"tempo": 197.6, "place": 0, "bar_beats": 4, "source": "", "title": "", "track": None, "sources": [], "kinds": [], "osc": None}
+    say = "(state) => { showSync(state); return [$('tempo').textContent, $('beat-from').textContent, $('offset').textContent]; }"
+    assert page.js(say, state) == ["197.6", "Goes on with the last tempo", "On time"]
+    assert page.js(say, {**state, "tempo": None})[:2] == ["", "Nobody gives a beat. Tap along."]
+    for offset, words in (40, "40 ms earlier"), (-20, "20 ms later"):
+        page.js("(offset) => { status.sync_offset = offset; }", offset)
+        assert page.js(say, state)[2] == words
+
+
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
     page = guest()
     page.tap("Choose a show")

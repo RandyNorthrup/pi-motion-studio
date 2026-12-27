@@ -66,6 +66,7 @@
         <div class="beat"><b id="tempo"></b><div id="beats" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>
         <p id="track" hidden></p>
         <div class="taps"><button id="tap">Tap</button><button id="downbeat">Beat 1 now</button></div>
+        <p>If the light comes before the beat, tap Later. If it comes after the beat, tap Earlier.</p>
         <div class="nudge"><button data-nudge="-10">Later</button><span id="offset"></span><button data-nudge="10">Earlier</button></div>
       </div>
 
@@ -107,9 +108,9 @@
     <section data-page="library" class="stack">
       <div class="find">
         <input id="search" type="search" enterkeyhint="go" placeholder="Name or number" aria-label="Search visuals" autocomplete="off">
-        <div id="pool" class="choice">
+        <div class="show-me"><span>Show me</span><div id="pool" class="choice" role="group" aria-label="Show me">
           <button data-pool="all" aria-pressed="true">All</button><button data-pool="liked" aria-pressed="false">Favorites</button><button data-pool="hidden" aria-pressed="false">Hidden</button>
-        </div>
+        </div></div>
       </div>
       <p id="found"></p>
       <div id="visuals" class="visuals"></div>

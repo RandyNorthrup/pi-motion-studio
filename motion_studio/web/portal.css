@@ -105,6 +105,7 @@ body:not(.seeing) #eye, body:not(.eyes) .only-eye { display: none; }      /* the
 
 /* the library */
 .find { display: grid; gap: 8px; position: sticky; top: 0; z-index: 1; background: var(--black); padding: 4px 0 8px; }
+.show-me { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: center; }
 .visuals { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .visual { padding: 0; background: var(--panel); text-align: left; overflow: hidden; display: flex; flex-direction: column; }
 .visual img { aspect-ratio: 16 / 9; object-fit: cover; background: #000; }
@@ -152,7 +153,7 @@ dt:first-of-type, dd:first-of-type { border-top: 0; }
   body:is([data-tab=show], [data-tab=library]) .pages { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 20px; align-items: start; }
   body:is([data-tab=show], [data-tab=library]) [data-page=library] { display: grid; }
   [data-page=show] { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; scrollbar-width: none; }
-  .find { grid-template-columns: 1fr 380px; }
+  .find { grid-template-columns: 1fr 440px; }
   .visuals { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
 
 }
