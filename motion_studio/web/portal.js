@@ -128,32 +128,31 @@ async function start() {
   }
 }
 
-/* How another phone gets here. The hotspot of the Raspberry Pi may come and go. */
-async function ways() {
-  const wifi = await get("/api/wifi");
-  $("join").hidden = !wifi.hotspot;
-  text("wifi-name", wifi.ssid);
-  text("wifi-password", wifi.password);
-  text("wifi-address", wifi.address.replace("http://", ""));
-  const other = !wifi.hotspot ? `The phone has to be in the same ${wifi.wifi ? `Wi-Fi: ${wifi.wifi}` : "network"}.`
-    : wifi.other ? `A phone in ${wifi.other[0]} only needs the first code. Any other one joins the Wi-Fi of the studio first.` : "";
-  $("other-way").hidden = !other;
-  text("other-way", other);
-  $("bluetooth-way").hidden = !wifi.bluetooth;
-  text("bluetooth-way", wifi.bluetooth && `Without any Wi-Fi: a paired phone or tablet also reaches these controls, and TouchOSC the studio, at ${wifi.bluetooth.replace("http://", "")}`);
-  const [network, address] = wifi.other || [];
-  $("near").hidden = !address;
-  text("near-name", network || "");
-  text("near-address", address || "");
-  if (address) $("code-near").src = `/api/qr/other.png?${encodeURIComponent(address)}`;
-  const now = encodeURIComponent(`${wifi.hotspot} ${wifi.address}`); // another picture for another way
-  if (wifi.hotspot) $("code-wifi").src = `/api/qr/wifi.png?${now}`;
-  $("code-address").src = `/api/qr/address.png?${now}`;
+/* How another device gets here: one code at a time, and it signs the device in as well. The hotspot of the Raspberry Pi may come and go. */
+const way = { all: [], now: 0, asked: 0 };
+async function loadWays() {
+  way.asked = Date.now();
+  try {
+    const found = await get("/api/ways");
+    if (found.ways.length !== way.all.length) way.now = 0;
+    way.all = found.ways;
+    $("bluetooth-way").hidden = !found.bluetooth;
+    text("bluetooth-way", found.bluetooth && `Without any Wi-Fi: a paired phone or tablet also reaches these controls, and TouchOSC the studio, at ${found.bluetooth.replace("http://", "")}`);
+    showWay();
+  } catch { /* they come with the next look at this page */ }
 }
 
-function loadWays() {
-  ways().catch(() => { /* they come with the next look at this page */ });
+function showWay() {
+  const now = way.all[way.now], next = way.all[way.now + 1];
+  if (!now) return;
+  text("way-title", now.title);
+  text("way-line", now.line);
+  text("way-detail", now.detail);
+  $("way-code").src = `/api/way.png?n=${way.now}&${way.asked}`;
+  $("way-next").hidden = way.all.length < 2;
+  text("way-next", !next ? "Back to the first code" : now.joins ? "It is in the Wi-Fi now: next code" : "The device is not in this Wi-Fi");
 }
+$("way-next").onclick = () => { way.now = (way.now + 1) % way.all.length; showWay(); };
 
 async function enter(token) {
   csrf = token;
@@ -464,6 +463,7 @@ let beats = 0;
 setInterval(() => {
   if (!document.hidden && !csrf && beats++ % 4 === 0) get("/api/me").catch(() => {});
   // The meter wants quicker news than the rest.
+  if (!document.hidden && csrf && document.body.dataset.tab === "system" && Date.now() - way.asked > 45000) loadWays();     // a code is good for a minute and a half
   if (!document.hidden && csrf && (document.body.dataset.tab !== "system" || beats++ % 3 === 0)) refresh();
 }, POLL);
 openTab("show");

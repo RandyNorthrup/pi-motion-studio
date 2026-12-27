@@ -14,8 +14,8 @@ from urllib.parse import parse_qs, urlparse
 from ..auth import SESSION_COOKIE, SESSION_TTL_SEC, load_wifi_info, portal_address
 from ..lightshow.library import POOLS
 from ..lightshow.touchosc import kept
-from ..overlays import other_way
-from ..qr_util import build_wifi_qr_payload, make_qr_png
+from ..overlays import ways
+from ..qr_util import make_qr_png
 from ..studio import SETTINGS
 from . import eye, mapping, shows
 
@@ -205,33 +205,22 @@ class Handler(BaseHTTPRequestHandler):
         self.seen[self.client] = time.monotonic()
         self.json(self.studio.status() | {"eye": eye.there()})
 
-    def get_wifi(self, _query):
-        wifi = load_wifi_info()
-        self.json({"ssid": wifi["ssid"], "password": wifi.get("password", ""), "address": portal_address(wifi),
-                   "hotspot": bool(wifi.get("ap_enabled")), "wifi": wifi.get("wifi", ""), "other": other_way(wifi),
-                   "bluetooth": wifi.get("bluetooth", "")})
+    def _ways(self):
+        """How another device gets here. Its code signs it in as well."""
+        return ways(load_wifi_info(), self.auth.invite())
 
-    def _code(self, text):
-        picture = make_qr_png(text, 280)
-        if picture:
+    def get_ways(self, _query):
+        """What stands beside each code. They come one after the other, so that nobody has to choose."""
+        self.json({"ways": [{"title": way.title, "line": way.line, "detail": way.detail, "joins": way.joins} for way in self._ways()], "bluetooth": load_wifi_info().get("bluetooth", "")})
+
+    def get_way_code(self, query):
+        found, number = self._ways(), query.get("n", ["0"])[0]
+        if not (number.isdecimal() and int(number[:3]) < len(found)):
+            self.refuse(404, "There is no such code")
+        elif picture := make_qr_png(found[int(number)].code, 420):
             self.send(picture, "image/png")
         else:
             self.refuse(503, "The qrcode package is not installed")
-
-    def get_wifi_code(self, _query):
-        wifi = load_wifi_info()
-        self._code(build_wifi_qr_payload(wifi["ssid"], wifi.get("password", "")))
-
-    def get_other_code(self, _query):
-        """For phones that are in the other network beside the hotspot."""
-        other = other_way(load_wifi_info())
-        if other:
-            self._code(f"http://{other[1]}")
-        else:
-            self.refuse(404, "There is no other network")
-
-    def get_address_code(self, _query):
-        self._code(portal_address(load_wifi_info()))
 
     def get_touchosc(self, query):
         """The layout for TouchOSC, with everything that can be moved now."""
@@ -382,8 +371,8 @@ class Handler(BaseHTTPRequestHandler):
         self.studio.running = False
 
     GET = {  # path: (answer, whether it is open before signing in)
-        "/api/me": (get_me, True), "/api/status": (get_status, False), "/api/lights": (get_lights, False), "/api/wifi": (get_wifi, False),
-        "/api/qr/wifi.png": (get_wifi_code, False), "/api/qr/address.png": (get_address_code, False), "/api/qr/other.png": (get_other_code, False),
+        "/api/me": (get_me, True), "/api/status": (get_status, False), "/api/lights": (get_lights, False),
+        "/api/ways": (get_ways, False), "/api/way.png": (get_way_code, False),
         "/api/mapping": (mapping.get_mapping, False), "/api/found.jpg": (mapping.get_found, False),
         "/api/effects": (mapping.get_effects, False), "/api/forms": (mapping.get_forms, False), "/api/word": (mapping.get_word, False),
         "/live.mp4": (eye.get_eye, False), "/api/touchosc": (get_touchosc, False), "/api/ready": (shows.get_ready, False),

@@ -220,21 +220,31 @@ def test_effects_and_the_crossfader_go_back_as_well(artist, studio, files):
     assert studio.plans.mapping == before
 
 
-def test_the_ways_to_connect(artist):
-    assert artist.get("/api/wifi").json == {"ssid": "TestNet", "password": "example-password", "address": "http://192.168.4.1", "hotspot": True, "wifi": "", "other": None, "bluetooth": ""}
-    for code in ("wifi", "address"):
-        assert artist.get(f"/api/qr/{code}.png").content.startswith(b"\x89PNG")
+def test_the_ways_to_connect_come_one_after_the_other(artist, phone):
+    answer = artist.get("/api/ways").json
+    assert [(way["line"], way["detail"], way["joins"]) for way in answer["ways"]] == [("TestNet", "Password  example-password", True), ("192.168.4.1", "", False)] and answer["bluetooth"] == ""
+    for number in range(2):
+        assert artist.get(f"/api/way.png?n={number}").content.startswith(b"\x89PNG")
+    for number in "2", "-1", "x", "9" * 9:
+        assert artist.get(f"/api/way.png?n={number}").code == 404
+    assert phone().get("/api/ways").code == phone().get("/api/way.png?n=0").code == 401
+
+
+def test_the_code_of_the_page_signs_a_device_in(artist, phone, auth):
+    artist.get("/api/way.png?n=1")
+    fresh = phone("127.0.0.2")
+    assert fresh.post("/api/link", {"word": auth.invite()}).code == 200 and fresh.get("/api/status").code == 200
 
 
 def test_without_a_hotspot_everything_leads_to_the_other_address(artist, phone, monkeypatch):
     network = {"ssid": "TestNet", "password": "example-password", "portal_url": "http://192.168.4.1", "eth_url": "http://192.168.1.20", "addresses": ["http://192.168.1.20"], "wifi": "Home"}
     monkeypatch.setattr(web, "load_wifi_info", lambda: {**network, "ap_enabled": True})
-    assert artist.get("/api/wifi").json["other"] == ["Home", "192.168.1.20"] and artist.get("/api/qr/other.png").content.startswith(b"\x89PNG")
+    assert [way["line"] for way in artist.get("/api/ways").json["ways"]] == ["192.168.1.20", "TestNet", "192.168.4.1"]
     monkeypatch.setattr(web, "load_wifi_info", lambda: {**network, "ap_enabled": True, "addresses": ["http://127.0.0.1:8080"]})
     assert phone().get("/", host="studio.lan").headers["Location"] == "http://127.0.0.1:8080/?captive=1", "a phone stays in the network that it has come from"
     monkeypatch.setattr(web, "load_wifi_info", lambda: {**network, "ap_enabled": False})
-    ways = artist.get("/api/wifi").json
-    assert (ways["hotspot"], ways["address"], ways["wifi"], ways["other"]) == (False, "http://192.168.1.20", "Home", None) and artist.get("/api/qr/other.png").code == 404
+    way, = artist.get("/api/ways").json["ways"]
+    assert (way["line"], way["detail"]) == ("192.168.1.20", "In the Wi-Fi Home")
     assert phone().get("/", host="studio.lan").headers["Location"] == "http://192.168.1.20/?captive=1"
 
 
