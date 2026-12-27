@@ -19,7 +19,7 @@ from .bluetooth import Bluetooth
 from .link import Link
 from .soundmix import OUTPUTS, RATE, Mixer
 from .sounds import OFF, SIDES, times
-from .sources import AHEAD, DEAF, PATIENT, PIECE, STOCK, Input, Music, clicks, play_test, player, record, sound_inputs, speakers
+from .sources import DEAF, PATIENT, PIECE, STOCK, Input, Music, ahead, clicks, play_test, player, record, sound_inputs, speakers
 
 log = logging.getLogger(__name__)
 
@@ -335,7 +335,7 @@ class Ears:
             return 0.0
         first = next((device for device in on if device in self._players), on[0])
         stock = self.mixer.meters()[1][self._players[first].place].stock / RATE if first in self._players else 0.0
-        return AHEAD + (stock or STOCK["player"] + self.sounds.way(first)["late"] / 1000)
+        return ahead(first) + (stock or STOCK["player"] + self.sounds.way(first)["late"] / 1000)
 
     # -- what somebody has set ---------------------------------------------------------------------
     def _changed(self):

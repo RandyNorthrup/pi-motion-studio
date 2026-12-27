@@ -9,6 +9,7 @@ import time
 import numpy as np
 import pytest
 
+from motion_studio.lightshow import sources
 from motion_studio.lightshow.soundmix import CHANNELS, OUTPUTS, PIECE, RATE, Mixer
 
 
@@ -374,8 +375,9 @@ class Player:
 
     ROOM = round(0.14 * RATE)
 
-    def __init__(self, file):
-        self.file, self.sound, self._begun, self._end = file, bytearray(), None, threading.Event()
+    def __init__(self, file, step):
+        """``step``: how many frames it takes at once, as soon as there is room for all of them."""
+        self.file, self.step, self.sound, self._begun, self._end = file, step, bytearray(), None, threading.Event()
         self._thread = threading.Thread(target=self._work, daemon=True)
         self._thread.start()
 
@@ -385,13 +387,13 @@ class Player:
         while not self._end.wait(0.08 if next(looks) % 60 == 59 else 0.003):
             now = time.monotonic()
             gone = (now - self._begun) * RATE if self._begun else 0
-            while len(self.sound) / 4 - gone < self.ROOM:
+            while len(self.sound) // 4 // self.step * self.step - gone <= self.ROOM - self.step:       # also if it has only got a part of a step so far
                 try:
-                    piece = os.read(self.file, 1764)
+                    piece = os.read(self.file, self.step * 4 - len(self.sound) % (self.step * 4))
                 except BlockingIOError:
                     break
                 self.sound += piece
-            if self._begun is None and len(self.sound) / 4 >= self.ROOM:
+            if self._begun is None and len(self.sound) / 4 > self.ROOM - self.step:
                 self._begun = now
 
     def close(self):
@@ -400,7 +402,8 @@ class Player:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="there it works by itself only on Linux")
-def test_it_works_by_itself_with_programs_at_both_ends():
+@pytest.mark.parametrize("step", [round(sources.STEP * RATE), round(sources.LONG_STEP * RATE)])
+def test_it_works_by_itself_with_programs_at_both_ends(step):
     mixer = Mixer()
     mixer.strips[0].gain = mixer.strips[0].level = mixer.ways[0].level = 1.0
     mixer.strips[0].speaker = mixer.strips[0].picture = 1
@@ -413,7 +416,7 @@ def test_it_works_by_itself_with_programs_at_both_ends():
     mixer.open(0, come, RATE // 4)      # so much that a busy computer may be late here as well
     mixer.play_to(0, go, 660)
     assert mixer.works
-    player, sound, seen, begin, sent = Player(take), packed(tone(441, 4.0, 0.5)), 0.0, time.monotonic(), 0
+    player, sound, seen, begin, sent = Player(take, step), packed(tone(441, 4.0, 0.5)), 0.0, time.monotonic(), 0
     while (now := time.monotonic() - begin) < 3.0:
         while sent < now * RATE:        # as fast as it can be heard
             os.write(give, sound[sent * 4:(sent + 441) * 4])

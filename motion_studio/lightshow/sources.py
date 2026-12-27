@@ -25,7 +25,8 @@ DEAF = 1.5                      # seconds without any sound data until an input 
 STOCK = {"computer": 0.03, "phone": 0.12, "line": 0.015, "camera": 0.015, "inside": 0.07, "player": 0.015}  # seconds that the mixer keeps of each, because it comes in jumps. Bluetooth is late by up to a tenth of a second now and then
 PATIENT = "computer", "phone", "inside"         # those send nothing while they are silent
 BUFFER = 0.14                   # seconds of music that the player has in stock
-AHEAD = 0.13                    # seconds from when music goes to the player until it can be heard, less the time that a picture takes to the display. Measured, see docs/SYNC.md
+STEP, LONG_STEP = 0.01, 0.028   # seconds of music that it takes at once, and with PipeWire. That works in the steps of whoever has the shortest ones: with 10 ms it needs twice as much of the processor, and misses some
+AHEAD, LONGER = 0.13, 0.035     # seconds from when music goes to the player until it can be heard, less the time that a picture takes to the display, and what the long steps add to that. See ``ahead``
 MIXER = Path("/usr/share/alsa/alsa.conf.d/50-pipewire.conf")    # lets aplay play through PipeWire, which Pi Home sets up
 BOTH = "pi_home_both"           # its output for the TV and the audio jack together
 
@@ -250,9 +251,20 @@ def record(sound):
     return Program(_recorder(sound.id))
 
 
+def _is_mixed(device):
+    """Whether an output is one of PipeWire."""
+    return device.startswith("pipewire:")
+
+
 def player(device):
     """Open an output."""
-    return Program(["aplay", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", str(RATE), f"--buffer-time={BUFFER * 1e6:.0f}", "--period-time=10000"], takes=True, env=_as_ours())
+    step = LONG_STEP if _is_mixed(device) else STEP
+    return Program(["aplay", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", str(RATE), f"--buffer-time={BUFFER * 1e6:.0f}", f"--period-time={step * 1e6:.0f}"], takes=True, env=_as_ours())
+
+
+def ahead(device):
+    """By how many seconds what an output gets now has to move the picture later, so that both come together. The stock of the mixer comes on top of that."""
+    return AHEAD + LONGER * _is_mixed(device)
 
 
 def clicks():

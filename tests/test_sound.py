@@ -703,10 +703,32 @@ def test_other_apps_are_heard_without_what_the_mixer_plays_itself(monkeypatch):
 
 def test_our_players_have_a_name_and_stay_where_the_mixer_wants_them(monkeypatch):
     began = []
-    monkeypatch.setattr(sources.Program, "__init__", lambda _self, command, **more: began.append((command[0], more)))
+    monkeypatch.setattr(sources.Program, "__init__", lambda _self, command, **more: began.append((command, more)))
     sources.player("pipewire:NODE=hdmi")
-    [(name, more)] = began
+    [([name, *_], more)] = began
     assert name == "aplay" and more["takes"] and "motion_studio_speaker" in more["env"]["PIPEWIRE_ALSA"] and "node.dont-move = true" in more["env"]["PIPEWIRE_ALSA"] and more["env"]["PATH"]
+
+
+def test_only_players_at_pipewire_take_long_steps(monkeypatch):
+    """All of PipeWire works in the steps of whoever has the shortest ones. Measured on a Raspberry Pi: a third of a core for each output with 10 ms, and it still missed some."""
+    began = []
+    monkeypatch.setattr(sources.Program, "__init__", lambda _self, command, **_more: began.append(command))
+    for device in "pipewire:NODE=hdmi", "sysdefault:CARD=Headphones":
+        sources.player(device)
+    assert [command[-2:] for command in began] == [["--buffer-time=140000", "--period-time=28000"], ["--buffer-time=140000", "--period-time=10000"]]
+    sources.record(STEREO)
+    sources.record(PHONE)
+    assert all("--period-time=10000" in command for command in began[2:]), "the step of an input makes the picture late"
+
+
+def test_the_picture_waits_longer_for_an_output_with_long_steps(listening):
+    lags = []
+    for device in "sysdefault:CARD=Headphones", "pipewire:NODE=hdmi":
+        listening.ears.speakers = [Speaker(device, "Speakers")]
+        listening.studio.sounds.set(WEBCAM.id, speaker=True)
+        listening.later(WEBCAM, seconds=0.3)
+        lags.append(listening.ears.lag)
+    assert lags[1] - lags[0] == pytest.approx(sources.LONGER, abs=0.004) and lags[0] > sources.AHEAD
 
 
 def test_another_output_in_pi_home_is_noticed(monkeypatch, tmp_path):
