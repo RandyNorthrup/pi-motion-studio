@@ -46,6 +46,7 @@ class Knob:
     label: str
     start: float = 0.5
     options: tuple = ()     # names, if the knob only has steps
+    turn: tuple = ()        # an angle: how many degrees it is at 0 and at 1
 
     def option(self, value):
         """The number of the step that a knob is on."""
@@ -68,11 +69,21 @@ class Kind:
     def spoken(self, number, value):
         """Where the amount (0) or a knob (from 1) is, for people."""
         knob = self.knobs[number - 1] if number else None
+        if knob and knob.turn:
+            return f"{round(knob.turn[0] + (knob.turn[1] - knob.turn[0]) * value)}°"
         return knob.options[knob.option(value)] if knob and knob.options else f"{value * 100:.0f}%"
 
 
+ROUND, BOTH_WAYS = (0, 360), (-180, 180)
+ANGLES = {"Hue": ROUND, "Angle": ROUND, "Turn": BOTH_WAYS}      # what a knob with such a name is, unless it says something else
+
+
+def _knob(label, start=0.5, options=(), turn=None):
+    return Knob(label, start, options, ANGLES.get(label, ()) if turn is None else turn)
+
+
 def _knobs(*wanted):
-    return tuple(Knob(*(one if isinstance(one, tuple) else (one,))) for one in wanted)
+    return tuple(_knob(*(one if isinstance(one, tuple) else (one,))) for one in wanted)
 
 
 COLOR, LIGHT, BEND, MIRROR, RETRO, TIME, BEAT, CUT = GROUPS = "Color", "Blur and light", "Bend", "Mirror and repeat", "Retro", "Trails", "Beat", "Cut out"
@@ -86,7 +97,7 @@ KINDS = {
                    "return pow(clamp((c - 0.5) * exp2(k@.y * 4.0 - 2.0) + k@.x, 0.0, 1.0), vec3(exp2((0.5 - k@.z) * 4.0)));"),
     "tint": Kind("One color", COLOR, "The whole picture in one color.", "color", _knobs(("Hue", 0.05), ("Saturation", 0.8), ("Light", 0.6)),
                  "float g = gray(c); return min(mix(vec3(1.0), hue(k@.x), k@.y) * g * k@.z * 2.5 + max(0.0, g - 0.7) * 0.8, 1.0);"),
-    "duotone": Kind("Two colors", COLOR, "One color for the dark parts, another for the bright ones.", "color", _knobs(("Dark", 0.7), ("Bright", 0.1), ("Contrast", 0.5)),
+    "duotone": Kind("Two colors", COLOR, "One color for the dark parts, another for the bright ones.", "color", _knobs(("Dark", 0.7, (), ROUND), ("Bright", 0.1, (), ROUND), ("Contrast", 0.5)),
                     "float g = smoothstep(0.5 - 0.5 * (1.0 - k@.z), 0.5 + 0.5 * (1.0 - k@.z) + 0.01, gray(c)); return mix(hue(k@.x) * 0.4, hue(k@.y), g);"),
     "heat": Kind("Heat", COLOR, "Colors by brightness, like a thermal camera.", "color", _knobs(("Palette", 0.0, ("Fire", "Ice", "Acid", "Rainbow")), ("Shift", 0.0), ("Drift", 0.0)),
                  """float g = gray(c), p = pick(k@.x, 4.0), s = fract(g * 0.98 + k@.y + run@.x * 0.4); vec3 fire = clamp(vec3(s * 3.0, s * 3.0 - 1.0, s * 3.0 - 2.0), 0.0, 1.0);
@@ -104,7 +115,7 @@ KINDS = {
                     "return min(hue(dot(uv - 0.5, vec2(cos(k@.x * 6.2832) * ratio, sin(k@.x * 6.2832))) * (3.2 - 3.0 * k@.y) - run@.x * 0.8) * gray(c) * 1.8, 1.0);", lively=True, runs=((2, 0),)),
     "vignette": Kind("Vignette", COLOR, "Darker towards the edges.", "color", _knobs(("Size", 0.75), ("Softness", 0.6)),
                      "float d = length((uv - 0.5) * vec2(min(ratio, 1.4), 1.0)) * 1.4, s = 0.1 + k@.x * 1.1; return c * (1.0 - smoothstep(s * (1.0 - k@.y), s + 0.02, d));"),
-    "gradient": Kind("Gradient", COLOR, "The color slides into another one and gets darker, from one side to the other.", "color", _knobs(("Angle", 0.25), ("Hue", 0.42), ("Darkness", 0.35)),
+    "gradient": Kind("Gradient", COLOR, "The color slides into another one and gets darker, from one side to the other.", "color", _knobs(("Angle", 0.25), ("Hue", 0.42, (), BOTH_WAYS), ("Darkness", 0.35)),
                      "vec2 d = vec2(cos(k@.x * 6.2832), sin(k@.x * 6.2832)); float s = smoothstep(0.0, 1.0, 0.5 + dot(uv - 0.5, d) / (abs(d.x) + abs(d.y))); return clamp(turned(c, 6.2832 * (k@.y - 0.5) * s), 0.0, 1.0) * (1.0 - k@.z * s);"),
     "mono": Kind("Black and white", COLOR, "No colors at all.", "color", _knobs(("Contrast", 0.5),), "return vec3(clamp((gray(c) - 0.5) * exp2(k@.x * 4.0 - 2.0) + 0.5, 0.0, 1.0));"),
     "neon": Kind("Neon", COLOR, "Strong colors on black.", "color", _knobs(("Strength", 0.5), ("Darkness", 0.4)),
@@ -139,7 +150,7 @@ KINDS = {
                   "float f = 40.0 - k@.x * 37.0; return uv + sin(uv.yx * f + run@.x * vec2(6.0, 4.7)) * k@.y * vec2(0.09, 0.13);", lively=True, runs=((2, 0),)),
     "ripple": Kind("Ripples", BEND, "Rings run out of one place.", "place", _knobs(*MIDDLE, ("Size", 0.5), ("Strength", 0.4)),
                    "vec2 p = (uv - k@.xy) * vec2(ratio, 1.0); float d = length(p) + 0.0001; return uv + p / d * sin(d * (70.0 - k@.z * 60.0) - time * 5.0) * k@.w * 0.08;", pad=True, lively=True),
-    "twirl": Kind("Twirl", BEND, "Turns the middle further than the edge.", "place", _knobs(*MIDDLE, ("Turn", 0.7), ("Size", 0.7)),
+    "twirl": Kind("Twirl", BEND, "Turns the middle further than the edge.", "place", _knobs(*MIDDLE, ("Turn", 0.7, (), (-516, 516)), ("Size", 0.7)),
                   """vec2 p = (uv - k@.xy) * vec2(ratio, 1.0); float d = max(0.0, 1.0 - length(p) / (0.05 + k@.w));
                   return k@.xy + rolled(p, d * d * (k@.z - 0.5) * 18.0) / vec2(ratio, 1.0);""", pad=True),
     "bulge": Kind("Bulge", BEND, "A lens that swells or pinches the picture.", "place", _knobs(*MIDDLE, ("Swell", 0.8), ("Size", 0.7)),
@@ -170,7 +181,7 @@ KINDS = {
                     return fold(k@.xy + rolled(vec2(d, 0.0), a + (k@.w - 0.5) * 6.2832) / vec2(ratio, 1.0));""", pad=True),
     "tiles": Kind("Tiles", MIRROR, "The picture many times, side by side.", "place", _knobs(("Across", 0.3), ("Down", 0.3), ("Mirrored", 0.9, ("No", "Yes"))),
                   "vec2 p = uv * (1.0 + floor(k@.xy * 9.0)); return k@.z < 0.5 ? fract(p) : fold(p);", pad=True),
-    "facets": Kind("Facets", MIRROR, "Mirrors within mirrors, like a cut stone.", "place", _knobs(("Size", 0.4), ("Angle", 0.35), ("Turn", 0.5)),
+    "facets": Kind("Facets", MIRROR, "Mirrors within mirrors, like a cut stone.", "place", _knobs(("Size", 0.4), ("Angle", 0.35, (), (23, 115)), ("Turn", 0.5)),
                    """vec2 p = rolled((uv - 0.5) * vec2(ratio, 1.0), (k@.z - 0.5) * 6.2832); float s = 0.1 + k@.x * 0.4, a = 0.4 + k@.y * 1.6;
                    p = rolled(abs(p) - s, a); p = rolled(abs(p) - s * 0.6, a); p = abs(p) - s * 0.35; return fold(p / vec2(ratio, 1.0) + 0.5);"""),
     "move": Kind("Move", MIRROR, "Moves, turns and zooms the picture.", "place", _knobs(*MIDDLE, ("Zoom", 0.6), ("Turn", 0.53)),
@@ -217,7 +228,7 @@ KINDS = {
                   c = clamp(mix(vec3(gray(c)), c, 1.5), 0.0, 1.0); return floor(c * n + 0.5) / n * (1.0 - smoothstep(0.55 - k@.x * 0.5, 0.75 - k@.x * 0.5, length(a) + length(b)));"""),
     # -- trails ------------------------------------------------------------------------------------------------------
     "trails": Kind("Trails", TIME, "Light stays for a while where it has been.", "memory", _knobs(("Length", 0.5),), "return max(c, before(uv) * lasting(k@.x) - 0.004);"),
-    "echo": Kind("Feedback", TIME, "The picture flies into itself.", "memory", _knobs(("Zoom", 0.6), ("Turn", 0.5), ("Length", 0.6), ("Colors", 0.2)),
+    "echo": Kind("Feedback", TIME, "The picture flies into itself.", "memory", _knobs(("Zoom", 0.6), ("Turn", 0.5, (), (-10, 10)), ("Length", 0.6), ("Colors", 0.2)),
                  """vec2 p = rolled((uv - 0.5) * vec2(ratio, 1.0), (k@.y - 0.5) * 0.35) * exp2((0.5 - k@.x) * 0.35) / vec2(ratio, 1.0) + 0.5;
                  return max(c, clamp(turned(before(p), k@.w * 0.3), 0.0, 1.0) * lasting(k@.z) - 0.004);"""),
     "ghosts": Kind("Ghosts", TIME, "The picture follows slowly, and fast things blur.", "memory", _knobs(("Slowness", 0.5),), "return mix(before(uv), c, max(1.0 - lasting(k@.x), 0.02));"),
@@ -240,7 +251,7 @@ KINDS = {
                    "return (uv - 0.5) * (1.0 - k@.y * 0.6 * hit(every(k@.x), k@.z)) + 0.5;", lively=True),
     "swing": Kind("Swing", BEAT, "Rocks from side to side with the beat.", "place", _knobs(("Every", 0.6, EVERY), ("Strength", 0.3)),
                   "float a = sin(beat / every(k@.x) * 3.1416) * k@.y * 0.8; return fold(rolled((uv - 0.5) * vec2(ratio, 1.0), a) * (1.0 - abs(a) * 0.3) / vec2(ratio, 1.0) + 0.5);", lively=True),
-    "colors": Kind("Color steps", BEAT, "Another color with each beat.", "color", _knobs(("Every", 0.4, EVERY), ("Step", 0.35)),
+    "colors": Kind("Color steps", BEAT, "Another color with each beat.", "color", _knobs(("Every", 0.4, EVERY), ("Step", 0.35, (), ROUND)),
                    "return clamp(turned(c, floor(beat / every(k@.x)) * k@.y * 6.2832), 0.0, 1.0);", lively=True),
     "shutter": Kind("Shutter", BEAT, "Strips that open and close with the beat.", "color", _knobs(("Every", 0.6, EVERY), ("Strips", 0.3), ("Direction", 0.0, ("Across", "Down"))),
                     """float n = 1.0 + floor(k@.y * 20.0), q = (k@.z < 0.5 ? uv.x : uv.y) * n, o = 1.0 - abs(fract(beat / (2.0 * every(k@.x))) * 2.0 - 1.0);
@@ -352,4 +363,4 @@ def read_all(data):
 def catalog():
     """All kinds, for the controls."""
     return [{"kind": key, "title": kind.title, "group": kind.group, "about": kind.about, "pad": kind.pad, "clear": kind.clear,
-             "knobs": [{"label": knob.label, "start": knob.start, "options": knob.options} for knob in kind.knobs]} for key, kind in KINDS.items()]
+             "knobs": [{"label": knob.label, "start": knob.start, "options": knob.options, "turn": knob.turn} for knob in kind.knobs]} for key, kind in KINDS.items()]

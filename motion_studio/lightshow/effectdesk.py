@@ -233,7 +233,9 @@ class EffectDesk(Rows):
         options = kind.knobs[number - 1].options if number else ()
         start = kind.knobs[number - 1].start if number else 1.0
         if move:
-            return Row(key, label, f"{SOURCES[move.source]}: {move.low * 100:.0f} to {move.high * 100:.0f} %", about, press, default=lambda: self._rewire("drive", id=effect.id, knob=number, drive=None))
+            angle = number and kind.knobs[number - 1].turn
+            way = f"{kind.spoken(number, move.low)} to {kind.spoken(number, move.high)}" if angle else f"{move.low * 100:.0f} to {move.high * 100:.0f} %"
+            return Row(key, label, f"{SOURCES[move.source]}: {way}", about, press, default=lambda: self._rewire("drive", id=effect.id, knob=number, drive=None))
         by = (lambda way: self._turn(effect, number, (min(len(options) - 1, max(0, kind.knobs[number - 1].option(value) + way)) + 0.5) / len(options))) if options else (
             lambda way: self._turn(effect, number, value + way * NEXT))
         return Row(key, label, kind.spoken(number, value).replace("%", " %"), about, press, by, None if options else lambda to: self._turn(effect, number, to), None if options else value,

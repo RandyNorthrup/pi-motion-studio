@@ -161,6 +161,11 @@ dt:first-of-type, dd:first-of-type { border-top: 0; }
   .top { padding: 8px 0; }
   #tabs button { padding: 4px 11px; min-height: 44px; }
   body:is([data-tab=show], [data-tab=library]) .pages { grid-template-columns: minmax(300px, 1fr) minmax(0, 1fr); }
+  .monitor { display: grid; grid-template-columns: 200px minmax(0, 1fr); align-items: center; }      /* so that Back and Next are in view without scrolling */
+  .monitor h2 { margin: 6px 12px; font-size: 1.05rem; -webkit-line-clamp: 4; line-clamp: 4; }
+  .screen .why { padding: 4px 8px; font-size: .85rem; }
+  .screen .why b { font-size: 1.05rem; }
+  #back, #next { min-height: 64px; }
   .find { grid-template-columns: 1fr; }
   .visuals { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 }

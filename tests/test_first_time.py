@@ -439,6 +439,53 @@ def test_the_help_can_show_every_part_that_it_names(guest, tab):
     assert not page.asked and "here" in page.js("(where) => all(where).find((part) => part.getClientRects().length).className", where)
 
 
+def test_a_phone_on_its_side_has_next_and_start_in_view(guest):
+    page = guest(WIDE_PHONE)
+    for words in "Back", "Next", "Stay on this one", "Staying on this one":
+        found = page.page.locator("[data-page=show] .transport button").filter(has_text=words)
+        if found.count():
+            box = found.first.bounding_box()
+            assert box["y"] + box["height"] <= WIDE_PHONE[1], words
+    page.js("openTab('ready')")
+    page.until("document.querySelectorAll('.ready-card').length > 20")
+    for card in "Birthday", "Wedding":
+        page.page.locator(".ready-card").filter(has_text=card).first.tap()
+        page.until("$('map-dialog').open")
+        page.rest()
+        box = page.button("Start", "#map-dialog").bounding_box()
+        last = page.page.locator("#map-dialog input").last.bounding_box()
+        assert last["y"] + last["height"] <= box["y"] and box["y"] + box["height"] <= WIDE_PHONE[1], card
+        page.tap("Close", "#map-dialog")
+        page.rest()
+
+
+def test_an_angle_is_written_in_degrees(guest):
+    page = guest(tab="effects")
+    page.studio.plans.change(page.studio.plans.mapping.with_effects("", read_all([{"id": "e1", "kind": "hue", "knobs": [0.25, 0.5, 0]}])))
+    page.until("document.querySelectorAll('.knob').length === 4")
+    seen = [each.replace("\n", " ") for each in page.page.locator(".knob label").all_inner_texts()]
+    assert [each.split()[0] for each in seen] == ["Amount", "Hue", "Saturation", "Drift"] and seen[1].endswith("90°") and seen[2].endswith("50 %")
+    page.page.locator(".moves").nth(1).tap()
+    page.tap("Beat", ".mover")
+    page.until("document.querySelector('.driven')")
+    assert page.page.inner_text(".driven output") == "0° to 360°"
+
+
+def test_new_words_for_a_show_that_is_on(guest):
+    page = guest(tab="ready")
+    page.studio.shows.start("birthday")
+    page.until("status.ready?.on === 'birthday'")
+    page.tap("Words")
+    page.until("$('map-dialog').open")
+    page.rest()
+    name = page.page.locator("#map-dialog input").first
+    assert name.get_attribute("placeholder") == "Optional"
+    name.fill("Zoe")
+    page.tap("Use these words", "#map-dialog")
+    page.until("$('toast').textContent === 'Birthday begins again, with your words'")
+    assert page.studio.shows.on() == "birthday" and page.studio.shows.words("birthday")["name"] == "Zoe"
+
+
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
     page = guest()
     page.tap("Choose a show")

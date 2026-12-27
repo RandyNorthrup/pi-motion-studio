@@ -74,8 +74,9 @@ class ReadyDesk:
     def _rows(self):
         """What can be done on a card: (what, caption, value, explanation)."""
         on = self.shows.on() == self.key
-        yield "start", "Start again" if on else "Start", "", "The show begins at once. What you have now is not lost: it comes back when the show ends."
-        for field in CATALOG[self.key].fields:
+        fields = CATALOG[self.key].fields
+        yield "start", "Start" if not on else "Use these words" if fields else "Start again", "", "The show begins at once. What you have now is not lost: it comes back when the show ends."
+        for field in fields:
             value = self.words[field.key]
             if field.options:
                 yield field.key, field.label, dict(field.options)[value], "Left and right change it."

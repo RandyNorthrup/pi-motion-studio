@@ -4,6 +4,7 @@
 
 const STILL = { source: "beat", shape: "sine", length: 4, low: 0, high: 1, lead: 0, calm: 0.3 };     // what a knob does at first when it moves by itself
 const percent = (value) => `${Math.round(value * 100)} %`;
+const inDegrees = ([low, high]) => (value) => `${Math.round(low + (high - low) * value)}°`;
 
 let catalog = null;         // all effects, and what can move a knob
 let whose = "";             // the layer whose effects are open. Without one they are those of everything
@@ -60,29 +61,29 @@ function chooseEffect(title, onPick) {
 const addEffect = () => chooseEffect("Add an effect", async (kind) => { const answer = await rechain({ do: "add", kind }); if (answer) { openEffect = ""; toast(`${kindOf(kind).title} is on`); } });
 
 /* ---------- a knob ---------- */
-/* What moves a fader by itself. ``set`` gets what changes, or null for nothing at all. */
-function mover(now, set, key) {
+/* What moves a fader by itself. ``set`` gets what changes, or null for nothing at all, and ``says`` writes a place of the fader. */
+function mover(now, set, key, says) {
   const timed = now && ["beat", "time"].includes(now.source), unit = now?.source === "time" ? "s" : now?.length > 1 ? "beats" : "beat";
   const pick = (names, chosen, name) => el("div", { className: "steps" }, Object.entries(names).map(([id, label]) => press(label, () => set({ [name]: id }), { "aria-pressed": String(id === chosen), key: `${key} ${name} ${id}` })));
   const sources = pick(catalog.sources, now?.source, "source");
   sources.prepend(press("Off", () => set(null), { "aria-pressed": String(!now), key: `${key} off` }));
-  const slide = (label, name) => fader(label, now[name], (value, gesture) => set({ [name]: value }, gesture), `${key} ${name}`);
+  const slide = (label, name, written) => fader(label, now[name], (value, gesture) => set({ [name]: value }, gesture), `${key} ${name}`, written);
   return el("div", { className: "mover stack" }, sources,
     timed ? pick(catalog.shapes, now.shape, "shape") : null,
     timed ? stepper("Once around", now.length, catalog.lengths, (length) => `${length} ${unit}`, (length) => set({ length }), `${key} length`) : null,
-    now ? el("div", { className: "pair" }, slide("From", "low"), slide("To", "high")) : null,
+    now ? el("div", { className: "pair" }, slide("From", "low", says), slide("To", "high", says)) : null,
     timed ? slide("Starts ahead by", "lead") : now ? slide("Falls back slowly", "calm") : null);
 }
 
 /* A fader, and the button that says what moves it. While something moves it, there is nothing to slide. */
-function moving(label, value, now, turn, drive, key, options = []) {
+function moving(label, value, now, turn, drive, key, options = [], says = percent) {
   const open = openKnob === key, at = Math.min(options.length - 1, Math.floor(value * options.length));
-  const body = now ? el("div", { className: "fader driven" }, el("span", { textContent: label }), el("output", { textContent: `${Math.round(now.low * 100)} to ${percent(now.high)}` }),
+  const body = now ? el("div", { className: "fader driven" }, el("span", { textContent: label }), el("output", { textContent: `${says(now.low).replace(" %", "")} to ${says(now.high)}` }),
     el("i", { style: { "--from": percent(Math.min(now.low, now.high)).replace(" ", ""), "--to": percent(1 - Math.max(now.low, now.high)).replace(" ", "") } }))
     : options.length ? el("div", { className: "picks" }, el("span", { textContent: label }),
       el("div", { className: "steps", role: "group", "aria-label": label }, options.map((option, i) => press(option, () => turn((i + 0.5) / options.length), { "aria-pressed": String(i === at), key: `${key} ${option}` }))))
-      : fader(label, value, turn, key);
-  return el("div", { className: "knob" }, body, moves(label, now, key), open ? mover(now, drive, key) : null);
+      : fader(label, value, turn, key, says);
+  return el("div", { className: "knob" }, body, moves(label, now, key), open ? mover(now, drive, key, says) : null);
 }
 
 const moves = (label, now, key) => press(now ? catalog.sources[now.source] : "Follow the music", () => { openKnob = openKnob === key ? "" : key; drawMapping(); },
@@ -92,8 +93,8 @@ const knobKey = (each, number) => `${whose || "all"} ${each.id} ${number}`;
 const driven = (each, number) => (drive, gesture) => rewire(each.id, { do: "drive", knob: number, drive }, gesture);
 
 function knob(each, kind, number) {
-  const { label, options } = number ? kind.knobs[number - 1] : { label: "Amount", options: [] };
-  return moving(label, number ? each.knobs[number - 1] : each.amount, each.moves[number], (to, gesture) => rewire(each.id, { do: "turn", turns: [[number, to]] }, gesture), driven(each, number), knobKey(each, number), options);
+  const { label, options, turn } = number ? kind.knobs[number - 1] : { label: "Amount", options: [], turn: [] };
+  return moving(label, number ? each.knobs[number - 1] : each.amount, each.moves[number], (to, gesture) => rewire(each.id, { do: "turn", turns: [[number, to]] }, gesture), driven(each, number), knobKey(each, number), options, turn.length ? inDegrees(turn) : percent);
 }
 
 /* Two knobs that are a place in the picture. */

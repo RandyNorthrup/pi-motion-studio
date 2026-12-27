@@ -218,7 +218,7 @@ def test_names_of_effects_and_of_their_knobs(dressed):
     seen = dressed.board.effects()
     assert [seen[f"/effect/{number}/there"] for number in range(1, 7)] == [1, 1, 0, 0, 0, 0] and seen["/effect/1/name"] == "Hue" and "/effect/3/name" not in seen
     assert [seen[f"/effect/1/knob/{number}/there"] for number in range(1, 5)] == [1, 1, 1, 0] and seen["/effect/1/knob/2/name"] == "Saturation"
-    assert seen["/effect/1/amount/text"] == "100%" and seen["/effect/1/knob/1/text"] == "33%" and seen["/effect/2/knob/1/text"] == "Top", "steps have names"
+    assert seen["/effect/1/amount/text"] == "100%" and seen["/effect/1/knob/1/text"] == "119°" and seen["/effect/2/knob/1/text"] == "Top", "steps have names"
     assert seen["/layer/1/effect/1/knob/1/text"] == "Beat" and seen["/layer/1/effect/1/amount/text"] == "100%", "what moves by itself tells what moves it"
     assert [seen[f"{path}/effect/hint"] for path in ("", "/layer/1", "/layer/2", "/layer/8")] == ["2 effects", "1 effect", board_module.NO_EFFECTS, board_module.NO_LAYER]
 
