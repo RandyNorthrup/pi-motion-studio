@@ -106,7 +106,68 @@ def test_the_best_input_is_used_as_soon_as_it_is_there(listening):
     assert later(WEBCAM) == "Webcam" and not hearing.problem
     assert later(WEBCAM, STEREO, seconds=2) == "Stereo" and later(WEBCAM, STEREO, PHONE, seconds=2) == "Phone"
     assert later(WEBCAM) == "Webcam"
-    assert [program.closed for program in listening.opened if program.what in (WEBCAM, STEREO, PHONE)] == [False, True, True], "it went on without a gap"
+    assert [program.closed for program in listening.opened if program.what in (WEBCAM, STEREO, PHONE)] == [True, True, True, False], "the webcam has rested while there was something better"
+
+
+def awake(hearing):
+    """What is open of what has a cable."""
+    return {number for number in hearing._lines if number in (WEBCAM.id, STEREO.id)}
+
+
+def test_a_microphone_that_nobody_needs_rests(listening):
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    sounds.listen(STEREO.id)
+    assert later(WEBCAM, STEREO, seconds=1) == "Stereo" and awake(hearing) == {STEREO.id}
+    assert all(program.what is not WEBCAM for program in listening.opened), "it was not even switched on for a moment"
+    webcam = next(one for one in hearing.channels() if one["id"] == WEBCAM.id)
+    assert webcam["there"] and not webcam["failed"], "people see it at the mixer all the same"
+    listening.playing.clear()
+    assert later(seconds=20) == "Stereo" and awake(hearing) == {STEREO.id}, "also when the music pauses"
+    for name in "speaker", "solo":
+        sounds.set(WEBCAM.id, **{name: True})
+        later()
+        assert awake(hearing) == {WEBCAM.id, STEREO.id}, name
+        sounds.set(WEBCAM.id, **{name: False})
+        later()
+        assert awake(hearing) == {STEREO.id}, name
+    hearing.show(WEBCAM.id, True)
+    assert later() == "Webcam + Stereo"
+    hearing.show(WEBCAM.id, False)
+    hearing.show(STEREO.id, False)
+    assert later() == "" and not awake(hearing), "nothing moves the picture, so nobody has to listen"
+
+
+def test_whoever_looks_at_the_meters_wakes_everything(listening):
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    sounds.listen(STEREO.id)
+    later(WEBCAM, STEREO)
+    assert awake(hearing) == {STEREO.id}
+    hearing.loud()
+    later()
+    assert hearing.loud()[WEBCAM.id][0] > 0.2, "the menu at the projection asks for them in each frame"
+    later(seconds=ears.LOOKED + 1)
+    assert awake(hearing) == {STEREO.id}, "nobody has looked for a while"
+    hearing.looked()
+    later()
+    assert awake(hearing) == {WEBCAM.id, STEREO.id}, "the page of a phone says so as well"
+
+
+def test_what_was_chosen_and_is_gone_wakes_the_next_best(listening):
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    sounds.listen(STEREO.id)
+    later(WEBCAM, STEREO)
+    assert later(WEBCAM) == "Webcam" and later(WEBCAM, STEREO) == "Stereo"
+    later()
+    assert awake(hearing) == {STEREO.id}
+
+
+def test_while_the_best_one_plays_those_after_it_rest(listening):
+    later, hearing = listening.later, listening.ears
+    assert later(WEBCAM, STEREO, seconds=1) == "Stereo" and awake(hearing) == {STEREO.id}
+    listening.playing.discard(STEREO.id)
+    assert later(seconds=ears.QUIET + 3) == "Webcam" and awake(hearing) == {WEBCAM.id, STEREO.id}, "the better one may come back"
+    listening.playing.add(STEREO.id)
+    assert later(seconds=2) == "Stereo" and awake(hearing) == {STEREO.id}
 
 
 def test_one_that_is_silent_makes_room_for_the_next_best(listening):
@@ -528,6 +589,7 @@ def test_a_device_keeps_its_place(listening):
     others = [Input(f"line{number}", f"Line {number}", "line") for number in range(PLACES)]
     later(*others)
     assert len(sounds.places) == PLACES and set(sounds.places) == {one.id for one in others}, "those that are not there make room"
+    listening.ears.looked()
     later(*others, STEREO)
     assert "stereo" not in sounds.places and len(listening.ears._lines) == PLACES, "there is no more room"
 
@@ -535,6 +597,8 @@ def test_a_device_keeps_its_place(listening):
 def test_the_meters_show_what_comes_and_what_goes(listening):
     listening.ears.speakers = [Speaker("jack", "Audio jack")]
     listening.later(PHONE, STEREO)
+    listening.ears.looked()
+    listening.later()
     meters = listening.ears.meters()
     assert meters["in"][PHONE.id][0] == pytest.approx(9000 / 32768, abs=0.01) and meters["in"]["stereo"][3] == 0
     assert meters["out"]["jack"][0] > 0.2 and meters["sum"][0] > 0.2 and meters["picture"] > 0.3
