@@ -14,6 +14,7 @@ from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, GREEN, KEY, PANEL, SOFT, WHITE
 from .drive import LENGTHS, SHAPES, SOURCES, Drive
 from .effects import GROUPS, KINDS, MOST
+from .helpsheet import buttons_of
 from .mapping import BLENDS, SIDES, Mistake, rewired
 from .rows import SPEED, Row, Rows
 
@@ -100,6 +101,11 @@ class EffectDesk(Rows):
     def _now(self):
         """The effect that is open, or None."""
         return next((effect for effect in self.plans.mapping.effects_of(self.layer) if effect.id == self.effect), None)
+
+    def _meant(self):
+        """The effect that is open, or the chosen one in the list of those that work. None if there is none."""
+        number = self.effect or self.row.key
+        return next((effect for effect in self.plans.mapping.effects_of(self.layer) if effect.id == number), None)
 
     def _place(self):
         """The name under which the chosen row of this page is remembered."""
@@ -203,10 +209,12 @@ class EffectDesk(Rows):
         self.tried, self._shown = made or "", kind
 
     def _keep(self, kind):
-        """The effect stays, and its knobs come next."""
+        """The effect stays, and its knobs come next. In the list before that, it is the chosen one."""
         if self._shown != kind:
             self._look_at(kind)
-        self.group, self.effect, self.tried = None, self.tried, ""
+        self.group, self.tried, made = None, "", self.tried
+        self.focus(made)
+        self.effect = made
         self._gesture += 1
 
     def forget(self):
@@ -243,7 +251,8 @@ class EffectDesk(Rows):
         """The effects in their order, and how the layer is mixed."""
         studio, plans, effects = self.studio, self.plans, self.plans.mapping.effects_of(self.layer)
         for effect in effects:
-            yield self._fader(effect, 0, effect.id, KINDS[effect.kind].title, KINDS[effect.kind].about, lambda effect=effect: setattr(self, "effect", effect.id))._replace(lit=effect.on)
+            row = self._fader(effect, 0, effect.id, KINDS[effect.kind].title, KINDS[effect.kind].about, lambda effect=effect: setattr(self, "effect", effect.id))
+            yield row._replace(lit=effect.on, value=row.value if effect.on else "Off")
         if len(effects) < MOST:
             yield Row("add", "Add an effect", f"{len(effects)} of {MOST}", ABOUT["add"], self.add)
         if not plans.on:
@@ -346,10 +355,9 @@ class EffectDesk(Rows):
         elif what == "add" and page != "add":
             self.add()
         elif what in ("switch", "delete"):
-            number = self.effect or row.key
-            effect = next((effect for effect in self.plans.mapping.effects_of(self.layer) if effect.id == number), None)
+            effect = self._meant()
             if effect and page != "add":
-                self._switch(effect) if what == "switch" else self._remove(number)
+                self._switch(effect) if what == "switch" else self._remove(effect.id)
 
     def _other_group(self, by):
         self.group, self._stays = (self.group + by) % len(GROUPS), 0.0
@@ -407,30 +415,27 @@ class EffectDesk(Rows):
         return KINDS[effect.kind].title, KINDS[effect.kind].knobs[self.knob - 1].label if self.knob else "Amount"
 
     def _hints(self):
-        """What else the buttons do, in short lines."""
-        inputs, page = self.desk.inputs, self.page
-        sony, more = inputs.playstation, len(self.owners) > 1
+        """What else the buttons do for the chosen row, in short lines."""
+        inputs, page, more = self.desk.inputs, self.page, len(self.owners) > 1
         if inputs.touched:
             if page == "add":
                 return "Swipe sideways: more effects", "Tap the picture: none of them"
             lines = ["Swipe up, down: more"] if len(self.rows) > MOST_ROWS else []
             return (*lines, *(["Swipe sideways: another layer"] if more else []), f"Tap the picture: {'close' if page == 'chain' else 'back'}")
-        if inputs.pads:
-            names = ("L1, R1", "L2, R2", "Square", "Triangle", "Circle") if sony else ("LB, RB", "LT, RT", "X", "Y", "B")
-        else:
-            names = "Page up, down", "Comma, slash", "X", "Z", "Esc"
-        pages, order, switch, undo, back = names
+        names = buttons_of(inputs.playstation)
+        pages, order, switch, undo, back = inputs.say((f"{names['l1']}, {names['r1']}", f"{names['l2']}, {names['r2']}", names["x"], names["y"], names["b"]), ("Page up, down", "Comma, slash", "X", "Z", "Esc"))
         if page == "add":
             return f"{pages}: more effects", f"{back}: none of them"
-        lines = [f"{switch}: on, off     {undo}: undo     {back}: {'close' if page == 'chain' else 'back'}"] if page != "knob" else [f"{undo}: undo     {back}: back"]
-        lines += [f"{pages}: another layer"] if more else []
-        lines += [f"{order}: order     {'Right stick: turn' if inputs.pads else 'Home: default'}"]
-        return tuple(lines)
+        meant = self._meant() if page != "knob" else None
+        turns = [f"{order}: order"] if meant and len(self.plans.mapping.effects_of(self.layer)) > 1 else []
+        turns += inputs.say(["Right stick: turn     Press it: default"] if self.row.to else ["Press right stick: default"] if self.row.default else [], ["Home: default"] if self.row.default else [])
+        lines = [f"{switch}: on, off     " * bool(meant) + f"{undo}: undo     {back}: {'close' if page == 'chain' else 'back'}", f"{pages}: another layer" * more, "     ".join(turns)]
+        return tuple(line for line in lines if line)
 
     def draw(self, alpha):
         seen, inputs = self._seen(), self.desk.inputs
         shown = tuple((row.key, row.label, row.value, row.share, row.lit, bool(row.change), y) for row, y in seen)
-        shown = 1.0, self.left, *self._titles(), shown, self.row.key, self.row.about, self._part(seen), self._hints(), inputs.touched
+        shown = 1.0, self.left, *self._titles(), shown, self.row.key, inputs.told(self.row.about), self._part(seen), self._hints(), inputs.touched
         self.gfx.keep("effects", shown, lambda: self._paint(*shown), alpha)
         report = self.studio.stage_report
         if report:      # it changes all the time, so it is no part of the page

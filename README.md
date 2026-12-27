@@ -54,7 +54,7 @@ Everything for a show also works with a game controller, a keyboard or a mouse a
 
 | | Controller (Xbox / PlayStation) | Keyboard | Mouse |
 |---|---|---|---|
-| Next visual | RT or A / R2 or Cross | Space or → | Wheel button |
+| Another visual | RT or A / R2 or Cross | Space or → | Wheel button |
 | Visual before | LT or B / L2 or Circle | Backspace or ← | Side button |
 | Visual by its number | In the bar | Type it, then Enter | In the bar |
 | Blackout | View / Create | Period or 0 | |
@@ -65,12 +65,14 @@ Everything for a show also works with a game controller, a keyboard or a mouse a
 | Ready shows | In the bar | F5 | In the bar |
 | The same while live | Hold Menu / Options | Hold Enter | Hold the right button |
 | **Help** | Xbox / PS button | F1 or H | In the bar |
-| A setting back to its default | Press the right stick | Home | |
+| A setting back to its default | Press the right stick, in a menu | Home, in a menu | |
 | Back to [Pi Home](https://github.com/RandyNorthrup/pi-home) | Hold the Xbox / PS button | Hold the Windows key | In the bar |
 
-A touch screen works like a mouse. Tap the picture beside a menu to go back, swipe through long lists, and tap the lower edge for the bar. While the show is live, hold a finger there for a second.
+On a touch screen, tap the lower edge for the bar, and **<** and **>** on a button for the value before and after. A quick stroke to the side brings another visual, or the one before. Tap the picture beside a menu to go back, and swipe through long lists. While the show is live, hold a finger at the lower edge for a second.
 
-The triggers follow the sequence: with Shuffle, the next visual is a random one, and the one before is always the one that was really on. [All buttons of the controller](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Controller) · [All keys](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Keyboard-and-Mouse)
+At the first start, a card with a code for your phone is on the projection. Any button or a tap on it begins without a phone. The hints on the projection follow what you have used last: a controller, a keyboard or a finger. The shoulders and the triggers do the same with the bar open, and turn the pages of everything larger.
+
+The triggers follow the sequence: with Shuffle, another visual is a random one, and the one before is always the one that was really on. Quick presses count, and the number of what comes is there at once. Rude words in the names of visuals are shown as \*\*\*. [All buttons of the controller](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Controller) · [All keys](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Keyboard-and-Mouse)
 
 ## Ready shows
 

@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pygame
@@ -9,10 +10,13 @@ import pytest
 
 from layout import watched
 from motion_studio import overlays
-from motion_studio.lightshow import shapes
+from motion_studio.lightshow import paths, shapepicker, shapes
+from motion_studio.lightshow.desk import Desk
 from motion_studio.lightshow.effects import GROUPS
 from motion_studio.lightshow.mapdesk import LAYERS
 from motion_studio.lightshow.mapping import WHOLE, Content, Layer, Mapping, Zone, sent, with_form
+from motion_studio.lightshow.polite import polite
+from motion_studio.lightshow.sync.hub import Sync
 
 
 def words(stage):
@@ -95,7 +99,7 @@ def test_reset_brings_the_whole_picture_back(stage, player):
 def test_a_finger_goes_back_and_on_at_the_sides_of_a_button(stage, player):
     desk, studio = player.desk, stage.studio
     player.tap(640, 700)
-    assert desk.open == "bar" and words(stage).count("<") == words(stage).count(">") == sum(bool(button.change) for button in desk.buttons)
+    assert desk.open == "bar" and words(stage).split(" | ").count("<") == words(stage).split(" | ").count(">") == sum(bool(button.change) for button in desk.buttons)
 
     def tap(caption, side):
         middle, wide = desk._bar_places()[to(desk.buttons, caption)]
@@ -493,3 +497,354 @@ def test_a_number_that_does_not_exist_does_not_change_what_follows(stage, player
     assert not lights.loading and not lights.ahead
     studio.show_wish = "next"
     assert stage.run(5, until=lambda: lights.picture.id != order[2]) and lights.picture.id == order[3 % len(order)]
+
+
+# -- hints that are true --------------------------------------------------------------------------
+KEYS_ONLY = "Page up", "Esc", "F1", "Home:", "Press right stick", "LB, RB", "Xbox button", "Tab:", "Press "
+FINGER_ONLY = "Tap here", "Tap:", "Tap the picture", "Tap to", "Tap beside", "Swipe", "< and >"
+
+
+@pytest.mark.parametrize("page", ["bar", "list", "map", "effects", "ready", "help", "number"])
+def test_hints_speak_of_what_somebody_has_in_their_hand(stage, player, page):
+    desk = player.desk
+    desk.do(page)
+    player.tap(640, 5)      # a finger did something last, wherever that leads
+    desk.do(page)
+    stage.run(0.5)
+    said = words(stage)
+    assert not [hint for hint in KEYS_ONLY if hint in said] and ("Tap" in said or "finger" in said), said
+    player.send(pygame.KEYDOWN, key=pygame.K_F15, unicode="")
+    stage.run(0.05)
+    desk.do(page)
+    said = words(stage)
+    assert "LB" not in said and "Xbox" not in said and not [hint for hint in FINGER_ONLY if hint in said] and ("Esc" in said or "F1" in said or "Page down" in said), said
+    player.press("LEFTSTICK")
+    desk.do(page)
+    said = words(stage)
+    assert "Esc" not in said and "F1" not in said and not [hint for hint in FINGER_ONLY if hint in said]
+
+
+def test_the_help_has_a_page_for_a_finger(stage, player):
+    desk = player.desk
+    player.tap(640, 700)
+    desk.do("help")
+    assert "What a finger does" in words(stage) and "A quick stroke to the left" in words(stage)
+    desk.close_menu()
+    desk.close_menu()
+    player.press("Y")
+    desk.do("help")
+    seen = []
+    for _ in range(3):
+        seen.append("What the buttons do" in words(stage) and "pad" or "What a finger does" in words(stage) and "finger" or "Keyboard and mouse" in words(stage) and "keys")
+        player.press("RIGHTSHOULDER")
+    assert seen == ["pad", "keys", "finger"] and "What the buttons do" in words(stage)
+
+
+def test_the_hint_for_the_default_is_only_there_where_it_works(stage, player):
+    desk, studio = player.desk, stage.studio
+    desk.do("bar")
+    hinted = []
+    for at, button in enumerate(desk.buttons):
+        desk.focus = at
+        studio.set_toast("")
+        hint = "Press right stick: default" in words(stage)
+        desk.to_default(button)
+        assert hint is ("no default" not in studio.toast[0]), button.caption
+        hinted += [button.caption] if hint else []
+    assert "Sensitivity" in hinted and "Library" not in hinted
+
+
+def test_up_does_nothing_where_there_is_no_other_value(stage, player):
+    desk = player.desk
+    desk.do("bar")
+    for at, button in enumerate(desk.buttons):
+        desk.focus = at
+        if not button.change:
+            player.press("DPAD_UP", "DPAD_DOWN")
+            assert desk.open == "bar", button.caption
+
+
+def test_the_shoulders_and_the_triggers_mean_the_same_with_and_without_the_bar(stage, player):
+    desk, studio, lights = player.desk, stage.studio, stage.show.lights
+    studio.apply({"show_order": "loop", "show_sensitivity": 100})
+    for page in "", "bar":
+        desk.open = page
+        player.press("RIGHTSHOULDER")
+        assert studio.show_sensitivity == 125
+        player.press("LEFTSHOULDER")
+        assert studio.show_sensitivity == 100
+        first = lights.picture.id
+        player.pull("TRIGGERRIGHT")
+        assert stage.run(5, until=lambda first=first: lights.picture.id != first)
+        player.pull("TRIGGERLEFT")
+        assert stage.run(5, until=lambda first=first: lights.picture.id == first)
+    said = words(stage)
+    assert desk.open == "bar" and "LB, RB: sensitivity" in said and "LT, RT: visual" in said
+
+
+def test_the_library_waits_and_remembers_the_place(stage, player):
+    desk = player.desk
+    desk.do("list")
+    stage.run(0.3)
+    assert "X: all, best, favorites" in words(stage)
+    player.type("t")
+    player.press("DPAD_RIGHT")
+    stage.run(30)
+    assert desk.open == "list" and desk.text == "t" and desk.spot == 1, "somebody who looks at pictures needs time"
+    stage.run(31)
+    assert not desk.open
+    desk.do("list")
+    stage.run(0.3)
+    assert (desk.text, desk.spot) == ("t", 1)
+    player.type("a", "u")
+    assert desk.text == "au", "whoever types begins a new search"
+    desk.close_menu()
+    stage.studio.apply({"show_pool": "best"})
+    desk.do("list")
+    assert (desk.text, desk.pool) == ("", "best")
+
+
+def test_the_button_for_the_beat_keeps_its_name(stage, player):
+    studio = stage.studio
+    studio.sync = sync = Sync(studio, network=False)
+    studio.clock = sync.clock
+    desk = stage.show.desk = player.desk = Desk(studio, stage.gfx, stage.show.lights)
+    desk.do("bar")
+    desk.focus = to(desk.buttons, "Tempo")
+    assert "now nothing" in words(stage)
+    for beat in range(4):
+        studio.clock.tick(100 + beat / 2)
+        studio.clock.tap(100 + beat / 2)
+    said = words(stage)
+    sync.close()
+    assert "| Tempo |" in said and "now your taps" in said
+
+
+def test_the_editor_says_what_the_sticks_move_and_how_to_turn_the_page(stage, player):
+    desk = player.desk
+    player.press("START")
+    desk.do("map")
+    said = words(stage)
+    assert "LB | RB" in said and "Left stick: move the zone" in said and "Right stick: turn, size" in said
+    player.press("X")
+    assert "Left stick: move the corner" in words(stage)
+    player.press("RIGHTSHOULDER")
+    assert "Left stick: move the zone" in words(stage), "there is no path yet"
+    desk.map.focus = to(desk.map.buttons, "Path")
+    player.press("DPAD_UP")
+    assert "Left stick: move the path" in words(stage)
+    player.press("X")
+    assert "Left stick: move the point" in words(stage)
+    player.press("RIGHTSHOULDER")
+    said = words(stage)
+    assert "Left stick" not in said and "LT, RT: another visual" in said
+    player.press("RIGHTSHOULDER")
+    said = words(stage)
+    assert "Left stick" not in said and "Step back | Undo" in said and "Step on | Redo" in said
+    player.press("BACK")
+    assert stage.studio.blackout and desk.open == "map"
+
+
+def test_a_path_is_called_by_its_name(stage, player):
+    desk, plans = player.desk, stage.studio.plans
+    desk.do("map")
+    desk.map.page = 1
+    desk.map.focus = to(desk.map.buttons, "Path", "None")
+    for name in "Line", "Circle", "Square", "Figure 8", "Wave":
+        player.press("DPAD_UP")
+        assert desk.map.buttons[desk.map.focus].value() == name
+        zone = plans.mapping.zones[0]
+        assert paths.name_of(tuple((x + 0.1, y - 0.05) for x, y in zone.path)) == name, "wherever it is"
+    desk.map.add_stop()
+    assert desk.map.buttons[desk.map.focus].value() == "6 points"
+
+
+def test_an_effect_that_was_added_is_the_chosen_one(stage, player):
+    desk = player.desk
+    desk.do("effects")
+    stage.run(0.1)
+    said = words(stage)
+    assert "X: on, off" not in said and "order" not in said and "Right stick: turn" not in said, "there is no effect yet"
+    player.press("A", "A", "B")
+    effect = stage.studio.plans.mapping.effects_of("")[0]
+    assert desk.effects.row.key == effect.id and "X: on, off" in words(stage) and "Right stick: turn" in words(stage)
+    player.press("X")
+    assert "| Off" in words(stage) and not stage.studio.plans.mapping.effects_of("")[0].on
+
+
+def test_the_keys_say_how_to_get_out_and_what_was_not_found(stage, player):
+    desk = player.desk
+    player.press("START")
+    desk.do("list")
+    player.pull("TRIGGERLEFT")
+    said = words(stage)
+    assert desk.open == "keys" and "Y: large letters" in said and "B: cancel" in said
+    player.press("Y")
+    assert "Y: small letters" in words(stage)
+    for letter in "qxq":
+        desk.keys.type(letter)
+    stage.run(0.5)
+    with watched(stage.gfx) as boxes:
+        stage.run(1 / 60)
+    assert next(box for box in boxes if box.whole == "Nothing found").bottom < 720 - desk.keys.high, "above the keys"
+    desk.open = ""
+    desk.do("number")
+    said = words(stage)
+    assert "X: delete" in said and "B: cancel" in said and "comes here" in said
+
+
+def test_the_shoulders_lead_on_from_the_keys_for_a_word(stage, player):
+    desk = player.desk
+    player.press("START")
+    desk.do("map")
+    desk.map.focus = to(desk.map.buttons, "New shape")
+    player.press("A", "LEFTSHOULDER")
+    assert desk.open == "keys" and desk.keys.title == "Type a word"
+    player.press("LEFTSHOULDER")
+    assert desk.open == "shapes" and desk.shapes.page == 2
+    player.press("RIGHTSHOULDER", "RIGHTSHOULDER")
+    assert desk.open == "shapes" and desk.shapes.page == 0
+
+
+def test_the_line_of_a_ready_show_comes_back_and_its_words_begin_with_the_name(stage, player):
+    desk, studio = player.desk, stage.studio
+    player.press("START")
+    studio.shows.start("wedding", {})
+    desk.do("ready")
+    said = words(stage)
+    assert desk.ready.page == "strip" and "opens the line again" in said and "All shows" in said
+    player.press("DPAD_RIGHT")
+    assert "RT does that too while no menu is open" in words(stage)
+    desk.ready.row = [what for what, *_ in desk.ready._buttons()].index("words")
+    player.press("A")
+    assert desk.ready.page == "card" and desk.ready.row == 1 and list(desk.ready._rows())[1][2] == "Empty"
+    player.press("B")
+    assert desk.ready.page == "wall"
+    player.press("B")
+    assert not desk.open
+
+
+# -- looks ----------------------------------------------------------------------------------------
+def test_rude_names_have_stars_wherever_they_are_shown(stage, player):
+    lights, library = stage.show.lights, stage.show.lights.library
+    number = lights.picture.id
+    with library._lock:
+        library._base.execute("UPDATE pictures SET name = 'Bowel pr Whore 2 - grapes' WHERE id = ?", (number,))
+    clean = "Bowel pr *** 2 - grapes"
+    library.judge(number, liked=True)
+    assert library.name(number) == library.picture(number).name == clean
+    assert library.search("whore")[0][0]["name"] == clean, "it can still be found"
+    assert library.favorites(5)[0][2] == clean
+    for name in "Peacock Analyzer", "Class Assassin", "Shitake", "Grapes of Scunthorpe Drapes":
+        assert (polite(name) == name) is (name not in ("Shitake", "Grapes of Scunthorpe Drapes")), "rather one too many"
+
+
+def test_the_strip_of_the_editor_covers_the_shapes_as_little_as_it_can(stage, player):
+    desk, plans = player.desk, stage.studio.plans
+
+    def at(*heights):
+        plans.change(replace(plans.mapping, zones=tuple(Zone(f"z{number}", "Zone", points=((0.3, y - 0.1), (0.5, y - 0.1), (0.5, y + 0.1), (0.3, y + 0.1)), layers=("l1",)) for number, y in enumerate(heights))))
+        desk.map.number = "z0"
+        stage.run(0.05)
+        return desk.map.top
+    desk.do("map")
+    assert at(0.85) == 0 and at(0.15) > 500
+    assert at(0.5, 0.85, 0.85) == 0, "the others count as well"
+    desk.map.page = 1
+    plans.change(sent(plans.mapping, "z0", "circle"))
+    stage.run(0.05)
+    plans.change(replace(plans.mapping, zones=(replace(plans.mapping.zones[0], path=((0.4, 0.9), (0.6, 0.9))), Zone("z1", "Zone", points=((0.1, 0.05), (0.3, 0.05), (0.3, 0.2), (0.1, 0.2)), layers=("l1",)))))
+    stage.run(0.05)
+    assert desk.map.top == 0, "the path is what somebody works on"
+    desk.map.page = 0
+    desk.map._other_zone(1)
+    stage.run(0.05)
+    assert desk.map.top > 500, "another page or another shape decides again"
+
+
+def test_the_name_of_an_input_is_not_cut(stage, player, monkeypatch):
+    desk = player.desk
+    monkeypatch.setattr(stage.show.lights.ears, "source", SimpleNamespace(input=SimpleNamespace(id="x", name="USB Audio Interface Analog Stereo")))
+    assert desk._input() in ("USB", "USB Audio")
+    desk.focus = to(desk.buttons, "Sound")
+    assert "now USB Audio Interface Analog Stereo" in desk.buttons[desk.focus].about()
+
+
+# -- small things ---------------------------------------------------------------------------------
+@pytest.mark.parametrize("kind", list(paths.READY))
+def test_a_ready_path_keeps_the_shape_on_the_wall(kind):
+    for x, y in (0.5, 0.5), (0.3, 0.7), (0.6, 0.4):
+        mapping = sent(Mapping((Layer("l1", "Show"),), (Zone("z1", "Zone", points=((x - 0.1, y - 0.15), (x + 0.1, y - 0.15), (x + 0.1, y + 0.15), (x - 0.1, y + 0.15)), layers=("l1",)),)), "z1", kind)
+        way = np.array(paths.track(mapping.zones[0].path, mapping.zones[0].way == "loop", mapping.zones[0].curved)[0]) / (1280, 720)
+        assert way[:, 0].min() > 0.05 and way[:, 0].max() < 0.95 and way[:, 1].min() > 0.1 and way[:, 1].max() < 0.9, (kind, x, y)
+        assert np.ptp(way, 0).max() > 0.12, "it is still a way to go"
+
+
+def test_a_second_shape_stands_beside_the_first(stage, player):
+    mapping = with_form(Mapping((Layer("l1", "Show"),), ()), {"shape": "figure", "figure": "star"})[0]
+    for number in range(3):
+        mapping = with_form(mapping, {"shape": "figure", "figure": "heart"} if number else {"shape": "rectangle"}, "z1")[0]
+    boxes = [(np.min(zone.points, 0), np.max(zone.points, 0)) for zone in mapping.zones]
+    for at, (low, high) in enumerate(boxes):
+        assert low.min() >= 0 and high.max() <= 1
+        for other_low, other_high in boxes[:at]:
+            shared = np.prod(np.maximum(0, np.minimum(high, other_high) - np.maximum(low, other_low)))
+            assert shared < 0.35 * np.prod(high - low)
+    desk = player.desk
+    player.type("m")
+    desk.map.focus = to(desk.map.buttons, "New shape")
+    assert "takes the place of the whole picture" in words(stage)
+    player.type("n")
+    desk.map.focus = to(desk.map.buttons, "New shape")
+    assert "takes the place of the whole picture" not in words(stage)
+
+
+def test_the_wall_of_shapes_opens_at_the_present_one(stage, player):
+    desk = player.desk
+    player.type("m")
+    desk.map.sight.switch(True)
+    for facts, page in ({"shape": "ellipse"}, 0), ({"shape": "figure", "figure": "cake"}, 1), ({"shape": "text", "text": "G"}, 2), ({"shape": "text", "text": "HEY"}, 2):
+        desk.map._form(facts)
+        desk.map._pick_shape()
+        assert desk.shapes.page == page and (shapepicker.PAGES[page][1][desk.shapes.spot] == facts or facts.get("text") == "HEY")
+        desk.close_menu()
+
+
+def test_up_means_longer_everywhere(stage, player):
+    desk, plans = player.desk, stage.studio.plans
+    desk.do("map")
+    desk.map.page = 1
+    desk.map._other_path(1)
+    desk.map.focus = to(desk.map.buttons, "Once around")
+    before = plans.mapping.zones[0].lap
+    player.press("DPAD_UP")
+    assert plans.mapping.zones[0].lap > before
+
+
+def test_a_visual_stays_for_its_whole_time_after_hold(stage, player):
+    lights, studio = stage.show.lights, stage.studio
+    studio.apply({"show_order": "one", "show_seconds": 5})
+    stage.run(12)
+    first = lights.picture.id
+    studio.apply({"show_order": "loop"})
+    stage.run(4)
+    assert lights.picture.id == first
+    assert stage.run(6, until=lambda: lights.picture.id != first)
+
+
+def test_a_ready_show_can_be_ended_after_a_change(stage, player):
+    desk, studio = player.desk, stage.studio
+    before = studio.plans.mapping
+    for end in "line", "reset":
+        studio.shows.start("wedding", {})
+        desk.do("map")
+        desk.map._set_zone(soft=0.5)
+        desk.open = ""
+        assert studio.shows.on() == "wedding", "it is still that show"
+        if end == "line":
+            desk.do("ready")
+            desk.ready.row = [what for what, *_ in desk.ready._buttons()].index("end")
+            player.press("A")
+        else:
+            studio.reset()
+        assert not studio.shows.on() and studio.plans.mapping == before, end

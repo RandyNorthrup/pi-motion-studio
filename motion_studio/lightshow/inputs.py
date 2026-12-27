@@ -38,6 +38,8 @@ FIRST, AGAIN = 0.4, 0.11  # seconds until a held button counts again
 TAP = 0.8               # seconds until the button in the middle counts as held. That belongs to Pi Home, and a short press to the help
 DEVICES = Path("/proc/bus/input/devices")
 NOT_MICE = re.compile(r"controller|gamepad|joystick|dualsense|dualshock|playstation|xbox|valve|steam|nintendo|joy-?con", re.IGNORECASE)
+# An explanation is written for buttons. A finger does the same things in other words.
+FINGER = ("Up and down:", "< and >:"), ("Left and right change", "A tap changes"), ("Press", "Tap"), ("press", "tap")
 REST = 0.16             # how far a stick may be off its middle at rest
 FULL = 32767
 
@@ -247,6 +249,16 @@ class Inputs:
     def by_pad(self):
         """Whether hints name the buttons of a controller."""
         return self.used == "pad" and bool(self.pads)
+
+    def say(self, pad, keys, finger=""):
+        """Of three hints, the one for what somebody works with."""
+        return finger if self.touched else pad if self.by_pad else keys
+
+    def told(self, about):
+        """An explanation in the words for what somebody works with."""
+        for said, instead in FINGER if self.touched else ():
+            about = about.replace(said, instead)
+        return about
 
     @property
     def playstation(self):

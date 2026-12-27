@@ -7,6 +7,7 @@ import numpy as np
 from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, KEY, SOFT, WHITE
 from . import forms, keypad
+from .helpsheet import buttons_of
 
 PLAIN = {"rectangle": "Rectangle", "ellipse": "Ellipse", "polygon": "Polygon"}
 _KEYS = tuple(forms.FIGURES)
@@ -55,8 +56,12 @@ class ShapePicker:
         self.desk, self.gfx = desk, desk.gfx
         self.page, self.spot, self.done, self.title = 0, 0, None, ""
 
-    def begin(self, title, done, *, page=0):
-        self.title, self.done, self.page, self.spot = title, done, page, 0
+    def begin(self, title, done, now=None):
+        """``now`` is the shape that somebody has already, and the wall opens there."""
+        self.title, self.done, self.page, self.spot = title, done, LETTER_PAGE if now and now["shape"] == "text" else 0, 0
+        for page, (_, things, *_) in enumerate(PAGES):
+            if now in things:
+                self.page, self.spot = page, things.index(now)
 
     def _choose(self, facts):
         self.desk.close_menu()
@@ -71,6 +76,10 @@ class ShapePicker:
             else:
                 self.desk.open = "shapes"
         self.desk.ask("Type a word", keypad.LETTERS, ready, button="Add", text=letters, most=forms.MOST_LETTERS)
+
+    def beside_word(self, by):
+        """From the keys for a word to the page before or after them."""
+        self.desk.open, self.page, self.spot = "shapes", (WORD_PAGE + by) % len(PAGES), 0
 
     def press(self, what):
         _, things, columns, rows = PAGES[self.page]
@@ -118,8 +127,8 @@ class ShapePicker:
 
     def draw(self, alpha):
         inputs = self.desk.inputs
-        left, right, back = ("L1", "R1", "Circle") if inputs.playstation else ("LB", "RB", "B")
-        hint = "Tap beside the shapes: back" if inputs.touched else f"{left}, {right}: other page     {back}: back" if inputs.pads else "Tab: other page     Type a word     Esc: back"
+        names = buttons_of(inputs.playstation)
+        hint = inputs.say(f"{names['l1']}, {names['r1']}: other page     {names['b']}: back", "Page up, page down: other page     Type a word     Esc: back", "Tap beside the shapes: back")
         shown = 1.0, self.page, self.spot, self.title, hint
         self.gfx.keep("shapes", shown, lambda: self._paint(*shown), alpha)
 

@@ -31,6 +31,7 @@ class LightShow(Player):
         self._probes, self._display = [], ([], [])      # milliseconds for a frame of a new visual, and to put a picture on the display in both ways
         self._asked, self._nothing = False, ""          # whether somebody waits for the next one, and why there is none
         self._onward = False                            # and whether that is one that has not been on before
+        self._order, self._began = "", 0.0              # the order until now, and how old the visual was when the show began to go on by itself
         self._bar = None                                # the bar in which the next one has begun to wait
         self._told = self._last = 0.0
         self.rig = Rig()                                # time, beat and music for all effects
@@ -135,6 +136,10 @@ class LightShow(Player):
     def _choose(self):
         studio, wish = self.studio, self.studio.show_wish
         studio.show_wish = None
+        if studio.show_order != self._order:
+            if self._order == "one" and self.now is not None:       # its time only begins now
+                self._began = self.now.age
+            self._order = studio.show_order
         waited, self._asked = self._asked, self._asked or wish is not None
         if wish is not None:
             onward, self._onward, self._told = self._onward and waited and self._on_its_way, wish in ("next", "random"), 0.0
@@ -146,6 +151,8 @@ class LightShow(Player):
             if len(self.past) > 1:
                 self.past.pop()
                 self._ask(self.past[-1])
+            else:
+                studio.set_toast("There was no visual before this one")
         elif wish == "next":
             if waited or not self._on_its_way:      # the one that comes by itself comes at once now
                 self._ask(self._next)
@@ -157,7 +164,7 @@ class LightShow(Player):
         elif self._coming is None and self._getting_ready is None and not self.failed:
             if self.now is None:
                 self._ask(self._next if self.past else self._first)
-            elif studio.show_order != "one" and self.now.age > studio.show_seconds:
+            elif studio.show_order != "one" and self.now.age - self._began > studio.show_seconds:
                 self._ask(self._next)
         self._get_ready()
 
@@ -178,7 +185,7 @@ class LightShow(Player):
             self.past = [*self.past[-PAST:], picture.id]
         self._watched = self._took = self._engine_took = 0.0
         self._probes, self._since = [], 0
-        self._told = 0.0
+        self._told = self._began = 0.0
 
     # -- effects ------------------------------------------------------------------------
     def attend(self, dt, clock=None):
@@ -303,7 +310,7 @@ class LightShow(Player):
         self._told, picture = now, self.picture
         self.studio.show = {
             "id": picture.id if picture else None, "name": picture.name if picture else "", "liked": bool(picture and picture.id in self.library.liked),
-            "left": None if self.now is None or self.studio.show_order == "one" else max(0, round(self.studio.show_seconds - self.now.age)),
+            "left": None if self.now is None or self.studio.show_order == "one" else max(0, round(self.studio.show_seconds + self._began - self.now.age)),
             "level": round(self.ears.loudness.level, 2), "own": self.library.own,
             "coming": bool(self.loading), "loading": self.loading, "first": len(self.past) < 2,
         }

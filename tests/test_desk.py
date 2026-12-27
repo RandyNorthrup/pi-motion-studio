@@ -534,7 +534,7 @@ def test_the_mouse_takes_hold_of_corners(stage, player):
     assert desk.map.corner is None and corners(stage, 1)[2, 0] * 1280 == pytest.approx(0.65 * 1280 + 20)
     player.point(20, 20, click=1)
     assert desk.map.zone.id == "z1"
-    player.point(300, 720 - STRIP + 24, click=1)
+    player.point(360, 720 - STRIP + 24, click=1)
     assert desk.map.page == LAYERS
     player.point(20, 20, click=3)
     assert not desk.open
@@ -564,11 +564,11 @@ def test_every_button_of_the_editor_works(stage, player, monkeypatch):
     assert not studio.plans.mapping.zones
     for page in ZONES, MOVEMENT:
         desk.map.page = page
-        assert {button.caption for button in desk.map.buttons} <= {"Zone", "Path", "New shape", "Step", "Editor"}, "without a zone, the others do nothing"
+        assert {button.caption for button in desk.map.buttons} <= {"Zone", "Path", "New shape", "Step back", "Editor"}, "without a zone, the others do nothing"
         for number, button in enumerate(desk.map.buttons):
             desk.map.focus = number
             desk.map.press("up")
-            if button.caption not in ("New shape", "Editor", "Step"):
+            if button.caption not in ("New shape", "Editor", "Step back"):
                 desk.map.press("ok")
             assert desk.open == "map"
     stage.run(0.1)
@@ -737,7 +737,7 @@ def test_the_bar_leads_to_the_home_screen_if_there_is_one(stage, player):
 
 def test_the_bar_and_the_keys_tap_and_move_the_beat(stage, player):
     studio = stage.studio
-    assert all(callable(button.caption) is False for button in player.desk.buttons), "there is no clock"
+    assert "Tempo" not in [button.caption for button in player.desk.buttons], "there is no clock"
     player.type("t", "LEFTBRACKET")
     assert studio.sync_offset == 0
     studio.sync = Sync(studio, network=False)
@@ -745,13 +745,13 @@ def test_the_bar_and_the_keys_tap_and_move_the_beat(stage, player):
     desk = Desk(studio, stage.gfx, stage.show.lights)
     try:
         button = desk.buttons[8]
-        assert (button.caption(), button.value()) == ("Tempo", "Tap")
+        assert (button.caption, button.value()) == ("Tempo", "Tap")
         assert fits(desk)
         for beat in range(4):
             studio.clock.tick(100 + beat / 2)
             studio.clock.tap(100 + beat / 2)
         studio.clock.tick(101.6)
-        assert (button.caption(), button.value()) == ("Tapped", "120")
+        assert (button.caption, button.value()) == ("Tempo", "120") and "your taps" in button.about()
         desk._show("bar")
         for focus in (0, 8):
             desk.focus = focus
@@ -1178,7 +1178,7 @@ def test_a_controller_makes_a_path(stage, player):
     stage.run(0.3)
     pad.axes.clear()
     moved = np.array(plans.mapping.zone("z2").path) - before
-    assert moved[1, 1] > 0.1 and not np.delete(moved, 1, 0).any() and np.array_equal(plans.mapping.zone("z2").points, begun)
+    assert moved[1, 1] > 0.1 and np.abs(np.delete(moved, 1, 0)).max() < 1e-9 and np.array_equal(plans.mapping.zone("z2").points, begun)
     # The first point takes the zone along.
     desk.map.stop, before = 0, np.array(plans.mapping.zone("z2").path)
     pad.axes[pygame.CONTROLLER_AXIS_LEFTX] = 32767
@@ -1207,7 +1207,7 @@ def test_the_buttons_of_the_movement(stage, player):
     desk, plans = player.desk, stage.studio.plans
     player.type("m")
     desk.map.page = MOVEMENT
-    assert [button.caption for button in desk.map.buttons] == ["Zone", "Path", "Step", "Editor"]
+    assert [button.caption for button in desk.map.buttons] == ["Zone", "Path", "Step back", "Editor"]
     desk.map.add_stop()     # adding a point begins a path
 
     def press(caption, *ways):
@@ -1216,7 +1216,7 @@ def test_the_buttons_of_the_movement(stage, player):
             desk.map.press(way)
         return plans.mapping.zones[0], desk.map.buttons[desk.map.focus].value()
     assert plans.mapping.zones[0].way == "back" and len(plans.mapping.zones[0].path) == 2
-    assert press("Once around", "up")[0].lap == 6 and press("Once around", "down", "down")[1] == "10 s"
+    assert press("Once around", "down")[0].lap == 6 and press("Once around", "up", "up")[1] == "10 s"
     zone, says = press("Once around", "ok")
     assert (zone.lap, zone.lap_unit, says) == (4, "bars", "4 bars") and press("Once around", "ok")[1] == "8 s", "120 beats per minute if nobody tells"
     assert press("At the end", "up")[1] == "One way" and press("Facing", "up")[1] == "Along path" and press("Begins at", "down")[1] == "95 %" and press("Lines", "ok")[1] == "Curves"

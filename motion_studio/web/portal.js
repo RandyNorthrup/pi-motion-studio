@@ -19,7 +19,7 @@ const NOTHING = {
   hidden: "No visual is hidden.",
 };
 const KEYS = [  // what, and how: controller, keyboard, mouse
-  ["Next visual", "RT or A / R2 or Cross", "Space or →", "Wheel button"],
+  ["Another visual", "RT or A / R2 or Cross", "Space or →", "Wheel button"],
   ["Previous visual", "LT or B / L2 or Circle", "Backspace or ←", "Side button"],
   ["Go to a number", "In the bar: Visual", "Type the number", "In the bar: Visual"],
   ["Blackout", "View / Create", ". or 0", ""],
