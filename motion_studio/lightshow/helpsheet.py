@@ -6,6 +6,7 @@ import numpy as np
 
 from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, KEY, SOFT, WHITE
+from ..settings import beside
 from .paths import track
 
 # What can be done with one entry of a menu. ``about`` says in a line what it is for, and ``default`` brings back how it was in the beginning.
@@ -90,7 +91,7 @@ class HelpSheet:
     def _after(self, by=1):
         """Another page. The one for a controller is only there with a controller."""
         sheets = [sheet for sheet in SHEETS if sheet != "pad" or self.desk.inputs.pads]
-        return sheets[(sheets.index(self.sheet) + by) % len(sheets)] if self.sheet in sheets else sheets[0]
+        return beside(sheets, self.sheet, by, around=True) if self.sheet in sheets else sheets[0]
 
     def turn(self, by):
         self.sheet = self._after(by)

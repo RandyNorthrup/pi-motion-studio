@@ -16,6 +16,7 @@ import pygame
 
 from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, KEY, PANEL, SOFT, WHITE
+from ..settings import beside
 from . import finder, forms, paths, shapes
 from .effectdesk import BLENDS_ABOUT
 from .grasp import REACH, Grasp, Sight, hit, leaves, outlines, stands
@@ -329,8 +330,7 @@ class MapDesk:
 
     def _cycle(self, name, values, by):
         if self.zone:
-            values = tuple(values)
-            self._set_zone(**{name: values[(values.index(getattr(self.zone, name)) + by) % len(values)]})
+            self._set_zone(**{name: beside(values, getattr(self.zone, name), by, around=True)})
 
     def _slide(self, thing, name, by):
         if thing is None:
@@ -356,7 +356,7 @@ class MapDesk:
     def _other_zone(self, by):
         zones = self.mapping.zones
         if zones:
-            self.number, self.corner, self.stop, self._ready = zones[(zones.index(self.zone) + by) % len(zones)].id, None, None, -1
+            self.number, self.corner, self.stop, self._ready = beside(zones, self.zone, by, around=True).id, None, None, -1
 
     def _other_corner(self, by):
         if self.zone:
@@ -370,14 +370,13 @@ class MapDesk:
         if zone is None:
             return
         if zone.shape == "figure":
-            keys = tuple(forms.FIGURES)
-            self._form({"shape": "figure", "figure": keys[(keys.index(zone.figure) + by) % len(keys)]})
+            self._form({"shape": "figure", "figure": beside(forms.FIGURES, zone.figure, by, around=True)})
         elif zone.shape == "text":
             at = CHARACTERS.find(zone.text.upper())
             if at >= 0:     # words are typed
                 self._form({"shape": "text", "text": CHARACTERS[(at + by) % len(CHARACTERS)]})
         else:
-            self._form({"shape": PLAIN[(PLAIN.index(zone.shape) + by) % len(PLAIN)]})
+            self._form({"shape": beside(PLAIN, zone.shape, by, around=True)})
 
     def _form(self, facts):
         """Give the chosen zone another shape, at the place where it is."""
@@ -647,7 +646,7 @@ class MapDesk:
     def _other_layer(self, by):
         layers = self.mapping.layers
         if layers:
-            self.layer = layers[(layers.index(self.level) + by) % len(layers)].id
+            self.layer = beside(layers, self.level, by, around=True).id
 
     def _switch_layer(self):
         if self.level:
@@ -655,7 +654,7 @@ class MapDesk:
 
     def _blend(self, by):
         if self.level:
-            self._set_layer(blend=BLENDS[(BLENDS.index(self.level.blend) + by) % len(BLENDS)])
+            self._set_layer(blend=beside(BLENDS, self.level.blend, by, around=True))
 
     def _content(self, by):
         """The show, the setlists, white light, or a mask. Everything else has more choices than a strip can show."""

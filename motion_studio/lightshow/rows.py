@@ -8,6 +8,8 @@ from collections import namedtuple
 
 import pygame
 
+from ..settings import beside
+
 SPEED = 0.6                 # how far a fader goes in a second with the right stick
 
 # ``change`` gets 1 or -1, ``to`` a place from 0 to 1 for a row with a fader, whose place is ``share``. Without a ``key`` it is a heading.
@@ -45,8 +47,7 @@ class Rows:
 
     def _go(self, by):
         """To the next row. One can see what comes after it."""
-        keys = [one.key for one in self.rows if one.key]
-        self.focus(keys[(keys.index(self.row.key) + by) % len(keys)])
+        self.focus(beside([one.key for one in self.rows if one.key], self.row.key, by, around=True))
         at = self._at(self.row.key)
         self._first = min(max(self._first, at - self.most + 2), at - 1)
 
@@ -61,7 +62,8 @@ class Rows:
 
     # -- where they are ------------------------------------------------------------------------------------
     def _at(self, key):
-        return next(place for place, row in enumerate(self.rows) if row.key == key)
+        """The place of a row. All of them may be new ones from one moment to the next, because somebody changes something on a phone."""
+        return next((place for place, row in enumerate(self.rows) if row.key == key), 0)
 
     def _seen(self):
         """[(row, its middle)] of what has room, with the chosen row among it. The rows only move if they have to."""
@@ -71,9 +73,8 @@ class Rows:
 
     def _part(self, seen):
         """Which part of the rows can be seen, from 0 to 1, or None if that is all of them."""
-        rows = self.rows
-        first = rows.index(seen[0][0])
-        return None if len(seen) == len(rows) else (first / len(rows), (first + len(seen)) / len(rows))
+        first, count = self._first, max(len(self.rows), self._first + len(seen))
+        return None if len(seen) == count else (first / count, (first + len(seen)) / count)
 
     def _hit(self, x, y):
         """The row at a place, or None."""

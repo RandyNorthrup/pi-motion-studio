@@ -12,6 +12,7 @@ import pygame
 
 from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, GREEN, KEY, PANEL, SOFT, WHITE
+from ..settings import beside
 from .drive import LENGTHS, SHAPES, SOURCES, Drive
 from .effects import GROUPS, KINDS, MOST
 from .helpsheet import buttons_of
@@ -56,13 +57,6 @@ ABOUT = {
 
 def percent(value):
     return f"{value * 100:.0f} %"
-
-
-def beside(values, now, by, *, around=False):
-    """The value ``by`` places after the one that is there now."""
-    values = tuple(values)
-    at = min(range(len(values)), key=lambda place: abs(values[place] - now)) if isinstance(now, (int, float)) else values.index(now)
-    return values[(at + by) % len(values) if around else min(len(values) - 1, max(0, at + by))]
 
 
 class EffectDesk(Rows):
@@ -367,7 +361,7 @@ class EffectDesk(Rows):
     def _other_owner(self, by):
         """The effects of another layer, or of everything."""
         owners = self.owners
-        self.layer, self.effect, self.knob = owners[(owners.index(self.layer) + by) % len(owners)], "", None
+        self.layer, self.effect, self.knob = beside(owners, self.layer, by, around=True), "", None
         self._dodge()
 
     def focus(self, key):

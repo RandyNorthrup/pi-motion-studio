@@ -11,6 +11,7 @@ import numpy as np
 
 from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, GREEN, KEY, RED, SOFT, WHITE
+from ..settings import beside
 from .helpsheet import buttons_of
 from .rows import Row, Rows
 from .sounds import LOW_CUTS, OFF, SIDES, STRIP, WAY, decibels, level_at, on_meter, share
@@ -264,7 +265,7 @@ class SoundDesk(Rows):
             sides = setting.options
 
             def turn(by):
-                write(sides[(sides.index(value) + by) % len(sides)])
+                write(beside(sides, value, by, around=True))
             return Row(name, LABELS[name], SIDE_NAMES[value], ABOUT[name], lambda: turn(1), turn, default=lambda: write(SIDES[0]))
         if name == "level":
             about = "level" if setting is STRIP["level"] else "volume"
@@ -361,7 +362,7 @@ class SoundDesk(Rows):
         """The page of the next input or output. At the mixer itself, the picture reacts more or less."""
         pages = [one["id"] for one in (*self.ears.channels(), *self.ears.outputs())]
         if self.open in pages:
-            self._enter(pages[(pages.index(self.open) + by) % len(pages)])
+            self._enter(beside(pages, self.open, by, around=True))
         else:
             self.desk.do("wilder" if by > 0 else "calmer")
 

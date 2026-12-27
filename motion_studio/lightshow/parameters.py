@@ -10,7 +10,7 @@ from functools import partial
 import math
 import threading
 
-from ..settings import Number, Switch
+from ..settings import Number, Switch, beside
 from .board import FAVORITES, INPUTS, LAYERS, OUTPUTS, SCENES, SETLISTS, ZONES
 from .effects import KNOBS, MOST
 from .mapping import BLENDS, CHANGES, Content, rewired
@@ -332,7 +332,7 @@ def show_number(studio, number):
 def next_blend(table, path):
     blend = table.get(path)
     if blend.get() is not None:
-        blend.set(BLENDS[(BLENDS.index(blend.get()) + 1) % len(BLENDS)])
+        blend.set(beside(BLENDS, blend.get(), 1, around=True))
 
 
 def paused(board, number):

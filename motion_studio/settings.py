@@ -3,6 +3,13 @@
 from dataclasses import dataclass
 
 
+def beside(values, now, by, *, around=False):
+    """The value ``by`` places after the one that is there now, or after the closest one if they are numbers. What is not among them, or not any more, counts as the first one."""
+    values = tuple(values)
+    at = min(range(len(values)), key=lambda place: abs(values[place] - now)) if isinstance(now, (int, float)) else values.index(now) if now in values else 0
+    return values[(at + by) % len(values) if around else min(len(values) - 1, max(0, at + by))]
+
+
 @dataclass(frozen=True)
 class Choice:
     default: str

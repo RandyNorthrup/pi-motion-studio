@@ -19,6 +19,7 @@ import pygame
 from ..engine.render import SCREEN_H as H, SCREEN_W as W, Texture
 from ..gfx import AMBER, BLACK, KEY, PANEL, RED, SOFT, WHITE
 from ..overlays import ConnectCard
+from ..settings import beside
 from . import keypad
 from .effectdesk import EDGE, KEYS as EFFECTS, WIDE, EffectDesk
 from .helpsheet import Button, HelpSheet, buttons_of
@@ -213,7 +214,7 @@ class Desk:
         ears = self.lights.ears
         inputs = {sound.id: sound for sound in ears.found}
         if inputs:
-            sound = inputs[step(tuple(inputs), ears.source.input.id, by, around=True) if ears.source and ears.source.input.id in inputs else next(iter(inputs))]
+            sound = inputs[beside(inputs, ears.source.input.id, by, around=True) if ears.source and ears.source.input.id in inputs else next(iter(inputs))]
             self.studio.choose_input(sound.id, sound.name)
             self.studio.set_toast(f"Audio input: {sound.name}")
 
@@ -228,7 +229,7 @@ class Desk:
         self.studio.set_toast("The best source gives the beat" if chosen == "auto" else f"Beat from: {KINDS[chosen].title}")
 
     def _set(self, name, values, by, *, around=False):
-        self.studio.apply({name: step(values, getattr(self.studio, name), by, around=around)})
+        self.studio.apply({name: beside(values, getattr(self.studio, name), by, around=around)})
 
     def _judge(self, number, **opinion):
         """The memory card may be slow, so the display does not wait for it."""
@@ -493,11 +494,11 @@ class Desk:
                 break
 
     def _in_list(self, what):
-        last = len(self.entries) - 1
-        if what == "ok" and self.entries:
+        last, entry = len(self.entries) - 1, self.entries[self.spot] if self.spot < len(self.entries) else None         # the next page may have been asked for, but not have come yet
+        if what == "ok" and entry:
             if self.pick:
-                self.pick(self.entries[self.spot])
-            elif not self._play(self.entries[self.spot]["id"]):
+                self.pick(entry)
+            elif not self._play(entry["id"]):
                 return
             self.close_menu()
         elif what == "left" and self.spot > 0:
@@ -517,13 +518,13 @@ class Desk:
         elif what == "search":
             self._search()
         elif what == "pool":
-            self.pool = step(tuple(POOLS), self.pool, 1, around=True)
+            self.pool = beside(POOLS, self.pool, 1, around=True)
             self._turn_to(0)
         elif what == "erase" and self.text:
             self.text = self.text[:-1]
             self._turn_to(0)
-        elif what in ("like", "hide") and self.entries:
-            entry, opinion = self.entries[self.spot], "liked" if what == "like" else "hidden"
+        elif what in ("like", "hide") and entry:
+            opinion = "liked" if what == "like" else "hidden"
             entry[opinion] = not entry[opinion]
             self._judge(entry["id"], **{opinion: entry[opinion]})
 

@@ -7,6 +7,7 @@ from PIL import Image
 
 from ..engine.render import SCREEN_H as H, SCREEN_W as W, Texture
 from ..gfx import AMBER, BLACK, KEY, PANEL, SOFT, WHITE
+from ..settings import beside
 from . import keypad
 from .checks import Mistake
 from .helpsheet import buttons_of
@@ -90,8 +91,7 @@ class ReadyDesk:
 
     def _change(self, field, by):
         """Another one of the things that a field offers."""
-        values = [value for value, _ in field.options]
-        self.words[field.key] = values[(values.index(self.words[field.key]) + by) % len(values)]
+        self.words[field.key] = beside(dict(field.options), self.words[field.key], by, around=True)
 
     def _type(self, field, text=None):
         """Type the words of a field."""
@@ -197,8 +197,8 @@ class ReadyDesk:
             self._do(rows[self.row][0], 1 if what == "right" else -1)
         elif what in ("page on", "page back"):      # the next show without a way back over the wall
             keys = self._keys()
-            self.spot = (keys.index(self.key) + (1 if what == "page on" else -1)) % len(keys)
-            self._open(keys[self.spot])
+            self._open(beside(keys, self.key, 1 if what == "page on" else -1, around=True))
+            self.spot = keys.index(self.key)
 
     def _on_strip(self, what):
         buttons = list(self._buttons())
