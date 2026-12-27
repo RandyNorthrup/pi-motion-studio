@@ -663,9 +663,11 @@ def test_choosing_a_ready_show(artist, studio):
     fields = next(show for show in artist.get("/api/ready").json["shows"] if show["key"] == "wedding")["fields"]
     assert [field["value"] for field in fields] == ["Zo\u00eb & \u00c1ngel", ""], "the words are there again"
 
-    assert artist.post("/api/ready", {"action": "undo"}).code == 200 and studio.plans.mapping == before and not studio.plans.on
-    refused = artist.post("/api/ready", {"action": "undo"})
-    assert refused.code == 409 and "Mapping page" in refused.json["error"]
+    assert artist.post("/api/ready", {"action": "end"}).json["kept"] == "" and studio.plans.mapping == before and not studio.plans.on
+    assert artist.post("/api/ready", {"action": "end"}).code == 409, "there is none"
+    artist.post("/api/ready", {"action": "start", "show": "techno"})
+    studio.plans.change(studio.plans.mapping.with_zone(studio.plans.mapping.zones[0].id, name="Changed"))
+    assert artist.post("/api/ready", {"action": "end"}).json["kept"] in studio.plans.saved and studio.plans.mapping == before, "also after somebody has changed it"
 
 
 def test_what_a_ready_show_refuses(artist, studio):
@@ -713,7 +715,7 @@ def test_the_pictures_of_the_ready_shows(artist, phone):
         assert answer.code == 200 and answer.headers["Content-Type"] == "image/jpeg" and answer.content[:2] == b"\xff\xd8"
     assert artist.get("/ready/../forms.json").code == artist.get("/ready/nothing.jpg").code == 404
     stranger = phone("127.0.0.3")
-    assert stranger.get("/ready/wedding.jpg").code == 404 and stranger.get("/api/ready").code == 401 and stranger.post("/api/ready", {"action": "undo"}).code == 401
+    assert stranger.get("/ready/wedding.jpg").code == 404 and stranger.get("/api/ready").code == 401 and stranger.post("/api/ready", {"action": "end"}).code == 401
 
 
 # -- the projection as a video ---------------------------------------------------------------------

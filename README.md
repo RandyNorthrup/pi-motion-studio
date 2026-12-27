@@ -88,7 +88,7 @@ A ready show is a complete light show: shapes, words, movement in time with the 
 3. **Start.** The show runs by itself. **Next part** goes on when you want it to.
 4. **Make it yours.** The editor for the mapping opens with everything in it. Move, change or delete what you like, and save it under a name.
 
-Nothing of yours is lost. **Undo** brings back what was there before, what you saved stays, and a setup that you had not saved is kept under a name of its own. The studio remembers the words for the next time.
+Nothing of yours is lost. **End this show** brings back what was there before, what you saved stays, and a setup that you had not saved is kept under a name of its own. The studio remembers the words for the next time.
 
 Every ready show is made for a Raspberry Pi 3 Model B+: it plays one visual at a time and has few zones. `python3 scripts/bench_shows.py` measures all of them on your device.
 

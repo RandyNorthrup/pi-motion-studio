@@ -242,6 +242,20 @@ def test_what_somebody_hides_is_gone_from_the_library_at_once(guest):
     page.until(f"document.querySelector('.visual[data-visual=\"{number}\"]')")
 
 
+def test_a_ready_show_has_a_button_that_ends_it(guest):
+    page = guest()
+    before = page.studio.plans.mapping
+    page.studio.shows.start("jazz")
+    page.studio.plans.change(page.studio.plans.mapping.with_zone(page.studio.plans.mapping.zones[0].id, name="Changed"))
+    page.until("status.ready.on === 'jazz'")
+    page.tap("End this show")
+    page.rest()
+    assert page.studio.shows.on() == "jazz", "nobody ends a show with one wrong tap"
+    page.tap("Tap again to end it")
+    page.until("!status.ready.on")
+    assert page.said.startswith("Jazz") and "saved as My setup 1" in page.said and page.studio.plans.mapping == before
+
+
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
     page = guest()
     page.tap("Choose a show")

@@ -2,7 +2,7 @@
 
 /* The ready shows: choose one by its picture, type the words for it, and make it your own. mapping.js has the parts that this is made of. */
 
-const NOT_LOST = "Nothing is lost: Undo brings back what you have now, and what you saved stays.";
+const NOT_LOST = "Nothing is lost: when the show ends, what you have now comes back, and what you saved stays.";
 
 let ready = null;           // { groups, shows }: everything that there is to choose from
 
@@ -67,9 +67,9 @@ async function startReady(show, words) {
   openTab("show");
 }
 
-async function undoReady() {
-  const { error } = await post("/api/ready", { action: "undo" });
-  toast(error || "It is as it was before");
+async function endReady(title) {
+  const { error, kept } = await post("/api/ready", { action: "end" });
+  toast(error || `${title} has ended. ${kept ? `Your changes to it are saved as ${kept}, on the Mapping page.` : "It is as it was before."}`);
   await refresh();
 }
 
@@ -92,6 +92,8 @@ function showReady() {
 function readyParts(now, entry, small) {
   const open = small && press(now.on ? "All shows" : "Choose a show", () => openTab("ready"), now.on ? {} : { className: "main" });
   if (!now.on) return small ? [el("h3", { textContent: "Ready shows" }), el("p", { textContent: "Complete light shows for parties, weddings and concerts. Choose one, type a name, and make it yours." }), open] : [el("p", { textContent: NOT_LOST })];
+  const end = press("End this show", () => {});
+  twice(end, "Tap again to end it", () => endReady(now.title));
   const jump = (place) => async () => { const { error } = await post("/api/mapping", { action: "wish", layer: now.layer, what: place }); if (error) toast(error); await refresh(); };
   return [
     el("div", { className: "line" }, el("b", { textContent: `${now.title} is on` })),
@@ -99,7 +101,7 @@ function readyParts(now, entry, small) {
     el("div", { className: "ready-do" },
       now.words && press("Words", () => openReady(now.on)),
       press("Make it yours", () => { openTab("mapping"); toast("Move, change or delete everything. Save it under a name to keep it."); }),
-      now.undo && press("Undo", undoReady), open),
+      end, open),
     now.undo && now.kept && el("p", { textContent: `What was there before is also saved as ${now.kept}.` }),
   ].filter(Boolean);
 }
