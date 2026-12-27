@@ -5,6 +5,8 @@ import socket
 import threading
 import time
 
+from ...auth import load_wifi_info, portal_address
+from ..door import Door
 from ..osc import Osc
 from ..tablets import Tablets
 from ..wire import Wire
@@ -45,10 +47,14 @@ class Sync:
             board = studio.board
             self.osc = Osc(self.loop, registry, self.announcer, paired=studio.osc_paired, news=[(self._news, 0.0), (board.quick, 0.1), (board.effects, 0.1), (board.points, 0.05), (board.slow, 1.0)],
                            tablets=Tablets(studio))
+            self.osc.welcome = lambda address: self.pair(address, True)
+            own = str(load_wifi_info()["bluetooth"]).removeprefix("http://")
+            self.osc.near = own.rpartition(".")[0] + "." if own else ""
+            self._sent_away = set()         # nobody but a person can let these in again
         if network:
             self.loop.members += [
                 self.announcer, Os2l(self.clock, self.loop, self.announcer), ProDj(self.clock, self.loop), AbletonLink(self.clock, self.loop),
-                StagelinQ(self.clock, self.loop), Cable(self.clock, self.loop), *([self.osc, Wire(self.loop, self.osc)] if self.osc else []),
+                StagelinQ(self.clock, self.loop), Cable(self.clock, self.loop), *([self.osc, Wire(self.loop, self.osc), Door(self.loop, self.osc, lambda own: portal_address(load_wifi_info(), own))] if self.osc else []),
             ]
             self.loop.start()
         threading.Thread(target=self._think, daemon=True, name="beat").start()
@@ -91,12 +97,19 @@ class Sync:
 
     def pair(self, address, on):
         """Let a device change the show over OSC, or not any more."""
-        if self.osc is None or on and address not in self.osc.asking:
+        if self.osc is None or on and address not in {*self.osc.asking, *self.osc.paired}:
             return False
+        (self._sent_away.discard if on else self._sent_away.add)(address)
+        self.osc.vouched.pop(address, None)
         paired = self.osc.paired - {address} | ({address} if on else set())
         self.osc.paired = set(sorted(paired)[:MOST_PAIRED])
         self.studio.keep_paired(sorted(self.osc.paired))
         return True
+
+    def vouch(self, address):
+        """Somebody at this address is signed in to the controls. So its faders are welcome as well."""
+        if self.osc is not None and address not in self._sent_away:
+            self.osc.vouch(address, time.monotonic())
 
     # -- for OSC ----------------------------------------------------------------------------
     def _parameters(self):

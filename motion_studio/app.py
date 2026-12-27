@@ -73,9 +73,9 @@ class Telemetry(threading.Thread):
 class Show:
     """The visuals, the blackout over them, and what the studio itself has to say on top."""
 
-    def __init__(self, studio, gfx, ears):
+    def __init__(self, studio, gfx, ears, invite=None):
         self.studio, self.gfx, self.ears = studio, gfx, ears
-        self.connect, self.messages, self.dark, self.faded = ConnectCard(gfx), Messages(gfx), 0.0, 0.0
+        self.connect, self.messages, self.dark, self.faded = ConnectCard(gfx, invite), Messages(gfx), 0.0, 0.0
         self.lights = self.stage = self.desk = None
         self._begin()
 
@@ -120,7 +120,10 @@ class Show:
             gfx.screen((0, 0, 0), 1 - light)
         self.desk.draw(dt)
         if studio.show_qr_overlay:
-            self.connect.draw(studio.first_password)
+            if studio.card_wish:
+                self.connect.turn(studio.card_wish)
+                studio.card_wish = 0
+            self.connect.draw(studio.first_password, studio.joined)
         if not studio.live and not studio.blackout and not studio.fade:
             self.messages.draw(now, studio.toast, "" if lights.now else studio.problem)
 
@@ -164,7 +167,7 @@ def main(arguments=None):
     if ears.link:
         ears.link.ticks = sync.relay.hear
     server = start_studio_server(studio, auth, port=options.port)
-    show = Show(studio, gfx, ears)
+    show = Show(studio, gfx, ears, auth.invite)
 
     clock, pace = pygame.time.Clock(), Pace()
     # The display sets the pace. Waiting here as well would use up the time that a slow frame needs to catch up.

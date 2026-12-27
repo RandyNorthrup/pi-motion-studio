@@ -21,7 +21,8 @@ WIFI_META_FILE = Path("/etc/motion_studio/wifi.json")
 LOCAL_WIFI_META_FILE = Path.home() / ".motion_studio_wifi.json"
 
 SESSION_COOKIE = "ms_session"
-SESSION_TTL_SEC = 60 * 60 * 12  # 12 hours
+SESSION_TTL_SEC = 60 * 60 * 24 * 30     # a month, so that a tablet for the stage stays signed in. A new password ends all of them.
+INVITED_SEC = 90.0                      # how long a code stays good after it was last on the projection
 RATE_LIMIT_WINDOW = 60.0
 RATE_LIMIT_MAX_FAILS = 6
 
@@ -117,12 +118,22 @@ def load_wifi_info() -> dict:
     return default
 
 
+def portal_address(wifi, own=""):
+    """Of the controls. ``own``: the address that a phone has used to get here. It can only use one in the same network."""
+    if own:
+        for address in wifi.get("addresses") or ():
+            if address.split("//")[-1].split(":")[0] == own:
+                return address
+    return wifi["portal_url"] if wifi.get("ap_enabled") else wifi["eth_url"]
+
+
 class AuthManager:
     def __init__(self, auth_path: Path | None = None):
         self.path = auth_path or AUTH_FILE
         self.lock = threading.Lock()
         self._failures: dict[str, deque[float]] = {}
         self.first_password: str | None = None  # until somebody has signed in with it
+        self._invitation, self._invited = "", 0.0   # the word in the code on the projection, and until when it is good
         self._data = self._load_or_init()
 
     def _load_or_init(self) -> dict:
@@ -189,6 +200,32 @@ class AuthManager:
             if not self._data.get("admin_seen", True):
                 self._data["admin_seen"] = True
                 self._persist(self._data)
+        return True, ""
+
+    def invite(self) -> str:
+        """A word for the code on the projection. It signs in one device, which then needs no password."""
+        now = time.monotonic()
+        with self.lock:
+            if not self._invitation or now > self._invited:
+                self._invitation = secrets.token_urlsafe(9)
+            self._invited = now + INVITED_SEC
+            return self._invitation
+
+    def accept(self, word: str, client_ip: str) -> tuple[bool, str]:
+        """Whether a device has read the code. Then the next device needs a new one."""
+        if self.is_rate_limited(client_ip):
+            return False, "Too many attempts. Please wait a minute."
+        with self.lock:
+            good = bool(self._invitation) and time.monotonic() <= self._invited and hmac.compare_digest(self._invitation.encode(), word.encode("utf-8", "replace"))
+            if good:
+                self._invitation, self.first_password = "", None
+                if not self._data.get("admin_seen", True):
+                    self._data["admin_seen"] = True
+                    self._persist(self._data)
+        if not good:
+            self._record_failure(client_ip)
+            return False, "This code has been used, or is too old. Show a new one on the projection, or enter the password."
+        self._clear_failures(client_ip)
         return True, ""
 
     def change_password(self, new_password: str) -> tuple[bool, str]:

@@ -16,6 +16,7 @@ from motion_studio.lightshow.library import Library
 from motion_studio.lightshow.drive import Drive
 from motion_studio.lightshow.mapping import Mapping
 from motion_studio.lightshow.native import engine
+from motion_studio.lightshow.shows import CATALOG
 from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.sync.hub import Sync
 from motion_studio.web import server as web
@@ -177,7 +178,7 @@ def test_nothing_else_is_served(artist, path):
 
 
 @pytest.mark.parametrize("body", [b"", b"{", b"[1, 2]", b"\xff\xfe", b"null", b'{"show_seconds": Infinity}'])
-@pytest.mark.parametrize("path", ["/api/config", "/api/lights", "/api/audio", "/api/mapping", "/api/login", "/api/password"])
+@pytest.mark.parametrize("path", ["/api/config", "/api/lights", "/api/audio", "/api/mapping", "/api/ready", "/api/login", "/api/password"])
 def test_broken_requests_get_an_answer(artist, path, body):
     assert artist.post(path, body).code in (200, 400, 401, 404)
 
@@ -516,6 +517,29 @@ def test_a_visual_has_a_picture_under_its_key(artist):
     assert artist.get("/light/key/nothing.jpg").code == 404
 
 
+def test_the_code_on_the_projection_signs_in_one_device(studio, auth, phone):
+    studio.first_password, studio.show_qr_overlay = "ABCD-EFGHJ", True
+    word, tablet = auth.invite(), phone()
+    assert word == auth.invite() and len(word) >= 12, "it stays the same while nobody has used it"
+    assert tablet.post("/api/link", {"word": "something"}).code == 401 and studio.show_qr_overlay
+    answer = tablet.post("/api/link", {"word": word})
+    assert answer.code == 200 and answer.json["signed_in"] and not studio.show_qr_overlay and not studio.first_password
+    tablet.token = answer.json["csrf"]
+    assert tablet.get("/api/status").code == 200 and tablet.post("/api/config", {"blackout": True}).code == 200 and studio.blackout
+    assert phone().post("/api/link", {"word": word}).code == 401, "it is good for one device"
+    assert auth.invite() != word
+
+
+def test_a_code_is_good_only_while_it_is_shown_and_cannot_be_guessed(auth, phone, monkeypatch):
+    word = auth.invite()
+    assert not auth.accept("", "10.0.0.7")[0]
+    monkeypatch.setattr(auth, "_invited", time.monotonic() - 1)
+    assert not auth.accept(word, "10.0.0.8")[0] and auth.invite() != word
+    codes = [phone().post("/api/link", {"word": f"guess {number}"}).code for number in range(8)]
+    assert codes[0] == 401 and codes[-1] == 429
+    assert phone().post("/api/link", {"word": auth.invite()}).code == 429
+
+
 # -- the beat, and OSC ----------------------------------------------------------------------------
 @pytest.fixture()
 def synced(studio):
@@ -560,9 +584,9 @@ def test_nonsense_moves_no_beat(synced, artist, data):
 
 
 def test_a_device_is_let_in_and_sent_away(synced, artist):
-    assert artist.get("/api/status").json["sync"]["osc"]["mode"] == "off"
-    assert artist.post("/api/config", {"osc": "paired"}).code == 200
+    assert artist.get("/api/status").json["sync"]["osc"]["mode"] == "off"        # until the loop turns
     synced.sync.tick(time.monotonic())
+    assert artist.get("/api/status").json["sync"]["osc"]["mode"] == "paired"
     synced.sync.osc.read(b"/show/next\0\0,f\0\0?\x80\0\0", "10.0.0.5", 9000, time.monotonic())
     osc = artist.get("/api/status").json["sync"]["osc"]
     assert osc["asking"] == ["10.0.0.5"] and not osc["paired"]
@@ -570,6 +594,27 @@ def test_a_device_is_let_in_and_sent_away(synced, artist):
     osc = artist.get("/api/status").json["sync"]["osc"]
     assert osc["paired"] == ["10.0.0.5"] and not osc["asking"]
     assert artist.post("/api/sync", {"action": "pair", "id": "10.0.0.5", "on": False}).code == 200 and not synced.osc_paired
+
+
+def test_whoever_is_signed_in_may_move_the_faders(synced, artist):
+    """The tablet that has fetched its layout here does not have to be let in as well."""
+    synced.sync.tick(time.monotonic())
+    assert artist.get("/api/status").code == 200
+    fader = b"/show/blackout\0\0,f\0\0?\x80\0\0"
+    synced.sync.osc.read(fader, "127.0.0.1", 9000, time.monotonic())
+    osc = artist.get("/api/status").json["sync"]["osc"]
+    assert osc["paired"] == ["127.0.0.1"] and not osc["asking"] and list(synced.osc_paired) == ["127.0.0.1"]
+    assert artist.post("/api/sync", {"action": "pair", "id": "127.0.0.1", "on": False}).code == 200
+    artist.get("/api/status")
+    synced.sync.osc.read(fader, "127.0.0.1", 9000, time.monotonic())
+    assert artist.get("/api/status").json["sync"]["osc"]["paired"] == []        # sent away is sent away
+
+
+def test_a_stranger_at_the_door_vouches_for_nobody(synced, phone):
+    synced.sync.tick(time.monotonic())
+    assert phone().get("/api/status").code == 401
+    synced.sync.osc.read(b"/show/next\0\0,f\0\0?\x80\0\0", "127.0.0.1", 9000, time.monotonic())
+    assert synced.sync.osc.status()["asking"] == ["127.0.0.1"]
 
 
 def test_the_layout_for_touchosc_is_a_download(studio, artist):
@@ -581,3 +626,43 @@ def test_the_layout_for_touchosc_is_a_download(studio, artist):
         assert sizes[size].startswith(b"<?xml")
     assert sizes["tablet"] != sizes["phone"] and artist.get("/api/touchosc?for=watch").code == 404
     studio.sync.close()
+
+
+# -- the ready shows ---------------------------------------------------------------------------------
+def test_choosing_a_ready_show(artist, studio):
+    found = artist.get("/api/ready").json
+    assert list(found["groups"].values()) == ["Occasions", "Festival and concert"] and [show["number"] for show in found["shows"]] == list(range(1, len(CATALOG) + 1))
+    wedding = next(show for show in found["shows"] if show["key"] == "wedding")
+    assert (wedding["title"], [field["key"] for field in wedding["fields"]]) == ("Wedding", ["names", "date"]) and wedding["about"]
+    assert artist.get("/api/status").json["ready"] == {"on": "", "parts": []}
+
+    before = studio.plans.mapping
+    answer = artist.post("/api/ready", {"action": "start", "show": "wedding", "words": {"names": "Zo\u00eb & \u00c1ngel", "nothing": 1}})
+    assert answer.code == 200 and answer.json["on"] == "wedding"
+    state = artist.get("/api/status").json["ready"]
+    assert state["title"] == "Wedding" and [name for _, name in state["parts"]] == ["Welcome", "Dinner", "First dance", "Party"] and state["undo"] and state["words"]
+    assert state["layer"] in {layer.id for layer in studio.plans.mapping.layers} and "Zo\u00eb & \u00c1ngel" in {zone.text for zone in studio.plans.mapping.zones}
+    fields = next(show for show in artist.get("/api/ready").json["shows"] if show["key"] == "wedding")["fields"]
+    assert [field["value"] for field in fields] == ["Zo\u00eb & \u00c1ngel", ""], "the words are there again"
+
+    assert artist.post("/api/ready", {"action": "undo"}).code == 200 and studio.plans.mapping == before and not studio.plans.on
+    refused = artist.post("/api/ready", {"action": "undo"})
+    assert refused.code == 409 and "Mapping page" in refused.json["error"]
+
+
+def test_what_a_ready_show_refuses(artist, studio):
+    before = studio.plans.mapping
+    for data, code, about in (({"action": "start", "show": "wedding", "words": {"names": "x" * 41}}, 409, "room for 40"), ({"action": "start", "show": "wedding", "words": {"names": "\U0001f382"}}, 409, "leave it out"),
+                              ({"action": "start", "show": "nothing"}, 409, "no such show"), ({"action": "start", "show": ["wedding"]}, 409, "no such show"), ({"action": "dance"}, 400, "Unknown")):
+        answer = artist.post("/api/ready", data)
+        assert answer.code == code and about in answer.json["error"], data
+    assert studio.plans.mapping == before
+
+
+def test_the_pictures_of_the_ready_shows(artist, phone):
+    for key in CATALOG:
+        answer = artist.get(f"/ready/{key}.jpg")
+        assert answer.code == 200 and answer.headers["Content-Type"] == "image/jpeg" and answer.content[:2] == b"\xff\xd8"
+    assert artist.get("/ready/../forms.json").code == artist.get("/ready/nothing.jpg").code == 404
+    stranger = phone("127.0.0.3")
+    assert stranger.get("/ready/wedding.jpg").code == 404 and stranger.get("/api/ready").code == 401 and stranger.post("/api/ready", {"action": "undo"}).code == 401

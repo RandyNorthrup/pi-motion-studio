@@ -248,6 +248,8 @@ def test_movements_stay_within_their_ends_and_come_back():
         assert 0 <= min(places) < 0.2 and 0.8 < max(places) <= 1, shape
         if shape not in ("random", "wander"):
             assert places[:40] == pytest.approx(places[40:80], abs=1e-9)
+    assert all(min(wave("stay", i / 40), wave("stay", i / 40 + 0.5)) == 0 for i in range(40)), "one has gone before the other comes"
+    assert [wave("stay", place) for place in (0.1, 0.25, 0.4)] == [1, 1, 1]
     assert max(abs(wave("wander", i / 100) - wave("wander", (i + 1) / 100)) for i in range(500)) < 0.03
 
 

@@ -208,18 +208,19 @@ class SetPlayer(Player):
         library = self.house.library
         if entry.kind == "visual":
             return library.find(entry.key)
-        deck = self._decks.get(entry.id)
+        deck = self._decks.get(entry)       # not by its number: another setlist may have the same ones
         if not deck:
             if entry.pool == "picks":
-                numbers = [number for number in (library.find(key) for key, _ in entry.picks) if number is not None]
+                numbers = [number for number in (library.find(key) for key, _ in entry.picks) if number is not None] or entry.picks and library.ids("best", self.calm())
             else:
-                numbers = library.ids(entry.pool, self.calm()) or library.ids("all", self.calm())
+                numbers = library.ids(entry.pool, self.calm())
+            numbers = numbers or library.ids("all", self.calm())
             deck = [number for number in numbers if number not in self._broken]
             random.shuffle(deck)
             on = self.picture.id if self.picture else None
             if len(deck) > 1 and deck[-1] == on:
                 deck[0], deck[-1] = deck[-1], deck[0]
-            self._decks = {**dict(list(self._decks.items())[-20:]), entry.id: deck}
+            self._decks = {**dict(list(self._decks.items())[-20:]), entry: deck}
         return deck.pop() if deck else None
 
     def _failed(self, _number):

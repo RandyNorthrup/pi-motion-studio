@@ -211,6 +211,7 @@ class Stage:
         self.active, self.running = [], []      # the streams that need the engine, and those of them that nobody has faded out
         self.pace = FRAME                       # milliseconds between two frames of the display
         studio.refusal = self.refusal
+        studio.shows.moment = lambda: (lights.house.time, self.clock.place)
 
     @property
     def library(self):

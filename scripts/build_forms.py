@@ -10,10 +10,14 @@ from fontTools.ttLib import TTFont
 import numpy as np
 import pygame
 
+from festive_forms import DRAWINGS, outlined
+
 ASSETS = Path(__file__).resolve().parent.parent / "motion_studio" / "assets"
 FACE = ASSETS / "fonts" / "Barlow-ExtraBold.ttf"
+HEBREW_FACE = ASSETS / "fonts" / "Heebo-Hebrew-ExtraBold.ttf"      # the other one has no Hebrew letters
 ASCII = "".join(map(chr, range(33, 127)))
-CHARACTERS = ASCII + "".join(map(chr, range(0xC0, 0x100))) + "ŒœŠšŽžŸĄąĆćĘęŁłŃńŚśŹźŻżČčĎďĚěŇňŘřŤťŮůĞğİıŞş€£¿¡•"
+CHARACTERS = ASCII + "".join(map(chr, (*range(0xC0, 0x180), *range(0x1EA0, 0x1EFA)))) + "ƠơƯưȘșȚț€£¿¡•"      # names from all of Europe, and from Vietnam
+HEBREW = "".join(map(chr, range(0x5D0, 0x5EB)))
 CLOSE = 0.4             # units of the font that a side may be off the curve. A capital letter is 700 high.
 SIZE = 1000             # of a ready shape
 
@@ -27,7 +31,7 @@ def curve(start, middle, end):
     return ((1 - t) ** 2 * start + 2 * t * (1 - t) * middle + t * t * end).tolist()
 
 
-def contours(glyphs, name):
+def contours(glyphs, name, size=1.0):
     """The closed lines of a letter, with y downward."""
     pen, rings, ring = DecomposingRecordingPen(glyphs), [], []
     glyphs[name].draw(pen)
@@ -46,7 +50,7 @@ def contours(glyphs, name):
                 to = end if number == len(off) - 1 else ((middle[0] + off[number + 1][0]) / 2, (middle[1] + off[number + 1][1]) / 2)
                 ring += curve(ring[-1], middle, to)
         elif what == "closePath":
-            rings.append([(x, -y) for x, y in ring])
+            rings.append([(x * size, -y * size) for x, y in ring])
         else:
             raise SystemExit(f"cannot draw {what}")
     return rings
@@ -134,6 +138,7 @@ FIGURES = {
     "moon": ("Moon", [moon()]),
     "ring": ("Ring", [arc(0, 0, 1, 0, 360, 97)[:-1], arc(0, 0, 0.62, 0, 360, 73)[:-1]]),
     "frame": ("Frame", [[(0, 0), (1.6, 0), (1.6, 0.9), (0, 0.9)], [(0.14, 0.14), (1.46, 0.14), (1.46, 0.76), (0.14, 0.76)]]),
+    "square": ("Square frame", [[(0, 0), (1, 0), (1, 1), (0, 1)], [(0.13, 0.13), (0.87, 0.13), (0.87, 0.87), (0.13, 0.87)]]),
     "half": ("Half circle", [arc(0, 0, 1, 180, 360, 60)]),
     "drop": ("Drop", [[(0, -1.7), *arc(0, 0, 1, -36, 216, 80)]]),
     "shield": ("Shield", [[(0, 0), (1, 0), *arc(0, 0.45, 1, 0, 60, 24), *[(1 - x, y) for x, y in arc(0, 0.45, 1, 60, 0, 24)]]]),
@@ -143,16 +148,28 @@ FIGURES = {
 }
 
 
-def united(rings):
-    """One outline around parts that lie over each other. Drawn large, traced, and made simple again."""
+def united(rings, close=2.5):
+    """One outline around parts that lie over each other, with the holes in them. Drawn large, traced, and made simple again, in the same size and place."""
     import cv2
     every = np.concatenate([np.asarray(ring, float) for ring in rings])
     low, scale = every.min(0), 4000 / np.ptp(every, 0).max()
-    canvas = np.zeros(np.ceil(np.ptp(every, 0)[::-1] * scale).astype(int) + 9, np.uint8)
-    for ring in rings:
-        cv2.fillPoly(canvas, [np.round((np.asarray(ring, float) - low) * scale + 4).astype(np.int32)], 255)
-    found, _ = cv2.findContours(canvas, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-    return [cv2.approxPolyDP(ring, 2.5, True).reshape(-1, 2).astype(float).tolist() for ring in found]
+    count = np.zeros(np.ceil(np.ptp(every, 0)[::-1] * scale).astype(int) + 9, np.int8)
+    for ring in rings:      # a hole runs the other way around
+        part = np.zeros(count.shape, np.uint8)
+        cv2.fillPoly(part, [np.round((np.asarray(ring, float) - low) * scale + 4).astype(np.int32)], 1)
+        count += part.astype(np.int8) * (1 if area(ring) > 0 else -1)
+    found, _ = cv2.findContours((count > 0).astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    return [((cv2.approxPolyDP(ring, close, True).reshape(-1, 2) - 4) / scale + low).tolist() for ring in found if cv2.contourArea(ring) > 60]
+
+
+def hanging(rings, deep):
+    """The same on a string, as over the bed of a baby. ``deep`` is how far the string goes into it."""
+    every = np.concatenate([np.asarray(ring, float) for ring in rings])
+    low, high = every.min(0), np.ptp(every, 0)[1]
+    rings = [((np.asarray(ring, float) - low) / high).tolist() for ring in rings]
+    middle = float(np.ptp(every, 0)[0] / high / 2)
+    top = min(y for ring in rings for x, y in ring if abs(x - middle) < 0.1)      # a heart has a dent there
+    return united([*rings, [(middle - 0.022, -2), (middle + 0.022, -2), (middle + 0.022, top + deep), (middle - 0.022, top + deep)]])
 
 
 def figure(rings):
@@ -162,21 +179,30 @@ def figure(rings):
     return tidy([((np.asarray(ring, float) - low) * scale).tolist() for ring in rings])
 
 
+def alphabet(font, characters, *, most=False, unite=False):
+    """{letter: [how far it is to the next one, its closed lines]}, in the size of FACE. With ``most`` a few may be missing. ``unite`` letters whose strokes lie over each other."""
+    glyphs, names, widths, size = font.getGlyphSet(), font.getBestCmap(), font["hmtx"], 1000 / font["head"].unitsPerEm
+    absent = [char for char in characters if ord(char) not in names]
+    if absent and not most:
+        raise SystemExit(f"the font has no {''.join(absent)}")
+    drawn = {char: contours(glyphs, names[ord(char)], size) for char in characters if char not in absent}
+    return {char: [round(widths[names[ord(char)]][0] * size), tidy(united(rings, 1.5) if unite and len(rings) > 1 else rings)] for char, rings in drawn.items()}
+
+
 def main():
     font = TTFont(FACE)
-    glyphs, names, widths = font.getGlyphSet(), font.getBestCmap(), font["hmtx"]
-    letters = {}
-    for char in CHARACTERS:
-        name = names.get(ord(char))
-        if name is None:
-            raise SystemExit(f"the font has no {char}")
-        letters[char] = [widths[name][0], tidy(contours(glyphs, name))]
+    names, widths = font.getBestCmap(), font["hmtx"]
+    letters = {**alphabet(font, CHARACTERS, most=True), **alphabet(TTFont(HEBREW_FACE), HEBREW, unite=True)}
     pygame.init()
     large = pygame.font.Font(str(FACE), font["head"].unitsPerEm)
     pulls = {a + b: large.size(a + b)[0] - large.size(a)[0] - large.size(b)[0] for a in ASCII for b in ASCII}
     flat = {char: [wide, [[value for point in ring for value in point] for ring in rings]] for char, (wide, rings) in letters.items()}
     figures = {key: [name, [[value for point in ring for value in point] for ring in figure(united(rings) if key == "note" else rings)]]
                for key, (name, rings) in FIGURES.items()}
+    figures |= {key: [name, [[value for point in ring for value in point] for ring in figure(outlined(draw(letters["\u05e9"][1]) if key == "dreidel" else draw()))]]
+                for key, (name, draw) in DRAWINGS.items()}
+    figures |= {f"hanging {key}": [f"Hanging {key}", [[value for point in ring for value in point] for ring in figure(hanging(FIGURES[key][1], deep))]] for key, deep in (("moon", 0.04), ("star", 0.2), ("cloud", 0.1), ("heart", 0.2))}
+
     def lines(table):
         return ",\n".join(f"  {json.dumps(key, ensure_ascii=False)}: {json.dumps(value, separators=(',', ':'))}" for key, value in table.items())
     text = (f'{{\n "space": {widths[names[32]][0]},\n "pulls": {json.dumps({pair: pull for pair, pull in pulls.items() if abs(pull) > 3}, separators=(",", ":"))},\n'

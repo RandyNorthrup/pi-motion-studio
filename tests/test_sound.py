@@ -1,5 +1,6 @@
 """What the show listens to: inputs with a cable, phones, and computers in the network."""
 
+import json
 import socket
 import sys
 import textwrap
@@ -27,7 +28,9 @@ class Fake:
     def __init__(self, sound):
         self.input, self.works, self.heard, self.closed = sound, "silent" not in sound.name, "silent" not in sound.name, False
 
-    def listen(self, _dt):
+    ahead = 0.0
+
+    def listen(self, _dt, _ago=0.0):
         return SILENCE
 
     def close(self):
@@ -170,7 +173,16 @@ def recorder(tmp_path, monkeypatch):
         """))
     played = tmp_path / "played.raw"
     speaker = tmp_path / "aplay"
-    speaker.write_text(f"#!/bin/sh\ncat > {played}\n")
+    speaker.write_text(textwrap.dedent(f"""\
+        #!{sys.executable}
+        import sys, time
+        with open({str(played)!r}, "wb") as file:       # it takes as much as can be heard, like a sound card
+            begin, taken = time.monotonic(), 0
+            while piece := sys.stdin.buffer.read(1764):
+                file.write(piece)
+                taken += 1
+                time.sleep(max(0.0, begin + taken * 0.01 - time.monotonic()))
+        """))
     for file in (program, speaker):
         file.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
@@ -188,7 +200,70 @@ def test_sound_is_heard_and_missed_when_it_is_gone(recorder, make):
     source.close()
     assert not source.works and source.heard and loudest > 8000
     if getattr(source, "speaker", ""):
-        assert recorder.stat().st_size == 30 * 441 * 4, "all of it has come out of the speaker"
+        played = recorder.read_bytes()
+        begin = next(at for at in range(0, len(played), 4) if any(played[at:at + 4]))
+        assert len(played) - begin > 29.5 * 441 * 4 and max(memoryview(played).cast("h")) > 8000, "all of it has come out of the speaker"
+
+
+def test_clicks_come_out_of_the_speaker_and_are_heard_once_a_second(recorder):
+    source, heard, begin = sources.Clicks("jack"), [], time.monotonic()
+    while time.monotonic() < begin + 2.6:
+        now = time.monotonic() - begin
+        if max(memoryview(source.listen(1 / 60)).cast("h")) > 8000 and (not heard or now - heard[-1] > 0.5):
+            heard.append(now)
+        time.sleep(0.005)
+    source.close()
+    assert len(heard) == 2 and heard[1] - heard[0] == pytest.approx(1.0, abs=0.08)
+    assert max(memoryview(recorder.read_bytes()).cast("h")) > 15000
+
+
+# -- the picture and the sound at the same time ------------------------------------------------------------
+def test_an_older_piece_is_found_although_the_sound_comes_in_jumps():
+    recent, now, at = sources.Recent(), 50.0, 0
+    for step in range(200):             # each sound has its own number. They come in pieces of 40 ms, a little early or late
+        now = 50.0 + step * 0.04
+        recent.add(b"".join((number % 30000).to_bytes(2, "little") * 2 for number in range(at, at + 1764)), now + (step % 3) * 0.004)
+        at += 1764
+    found = []
+    for part in range(8):               # what a picture gets every 5 ms
+        piece = memoryview(recent.piece(now + part * 0.005, 0.15)).cast("h")
+        assert list(piece[::2]) == [(piece[0] + number) % 30000 for number in range(len(piece) // 2)], "without a seam"
+        found.append(piece[-1])
+    steps = [(after - before) % 30000 for before, after in zip(found, found[1:], strict=False)]
+    assert all(200 < step < 240 for step in steps), "evenly, although nothing new has come"
+    assert (at - 1 - found[0]) % 30000 / sources.RATE == pytest.approx(0.15, abs=0.02)
+    assert memoryview(recent.piece(now)).cast("h")[-1] == (at - 1) % 30000, "the newest one"
+
+
+@pytest.mark.parametrize("ahead, offset, ago, shift", [(0.13, 0, 0.13, 0), (0.13, 80, 0.05, 0.08), (0.13, 300, 0.0, 0.13), (0.13, -100, 0.23, -0.1), (0.0, 0, 0, 0), (0.0, 50, 0, 0), (0.0, -100, 0.1, -0.1), (None, -100, 0, 0)])
+def test_the_picture_moves_when_the_music_can_be_heard(listening, ahead, offset, ago, shift):
+    asked, beats = [], []
+    listening.later(PHONE)
+    source = listening.ears.source
+    source.ahead, source.listen = ahead, lambda _dt, ago: asked.append(ago) or SILENCE
+    listening.ears.beat = SimpleNamespace(hear=lambda _sound, when: beats.append(when), forget=lambda: None)
+    listening.studio.apply({"sync_offset": offset})
+    listening.later()
+    now = ears.time.monotonic()
+    assert asked == [pytest.approx(ago)] and beats == [pytest.approx(now + shift)], "the beat is not moved twice"
+
+
+SINKS = [("alsa_output.usb-Player.analog-stereo", "Player"), ("pi_home_both", ""), ("alsa_output.platform-3f00b840.mailbox.stereo-fallback", "bcm2835 Headphones"), ("alsa_output.platform-3f902000.hdmi.hdmi-stereo", "vc4-hdmi")]
+
+
+def test_with_a_mixer_the_music_goes_where_pi_home_says(monkeypatch, tmp_path):
+    things = [{"info": {"props": {"media.class": "Audio/Sink", "node.name": name, "alsa.card_name": card}}} for name, card in SINKS]
+    things += [{"info": None}, {}, {"info": {"props": {"media.class": "Audio/Source", "node.name": "webcam"}}}, {"info": {"props": {"media.class": "Audio/Sink", "node.name": "no; good"}}}]
+    monkeypatch.setattr(sources, "MIXER", tmp_path)
+    monkeypatch.setattr(sources.shutil, "which", lambda name: name)
+    monkeypatch.setattr(sources.subprocess, "run", lambda *_, **__: SimpleNamespace(stdout=json.dumps(things)))
+    monkeypatch.setenv("PI_HOME", "1")
+    found = sources.speakers()
+    assert [name for _, name in found] == ["As set in Pi Home", "TV or monitor (HDMI)", "Audio jack", "TV and audio jack together", "Player"]
+    assert found[0][0] == "pipewire" and found[2][0] == "pipewire:NODE=alsa_output.platform-3f00b840.mailbox.stereo-fallback"
+    monkeypatch.setattr(sources, "MIXER", tmp_path / "nothing")
+    monkeypatch.setattr(sources, "_listing", lambda _program: [("Headphones", "bcm2835 Headphones", 0, 0)])
+    assert sources.speakers() == [("sysdefault:CARD=Headphones", "Headphone jack")]
 
 
 # -- Bluetooth -------------------------------------------------------------------------------------------

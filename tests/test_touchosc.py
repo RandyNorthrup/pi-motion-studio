@@ -42,6 +42,7 @@ LEFT_OUT = {
     r"/zone/\d+/soft": "edges are set up before the show",
     r"/zone/\d+/moves": "paths are set up before the show, and a zone without one has nothing to stop",
     r"/show/number": "a fader through all numbers would be no use. Other programs type them",
+    r"/ready/(show|undo)": "a ready show is chosen by its picture. During the show, a wrong touch must not take away everything",
 }
 
 

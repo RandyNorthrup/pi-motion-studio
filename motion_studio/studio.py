@@ -14,6 +14,7 @@ from .lightshow.download import Download
 from .lightshow.finder import Finder
 from .lightshow.mapping import CHANGES, Plans
 from .lightshow.parameters import controls
+from .lightshow.shows.start import ReadyShows
 from .lightshow.sync.clock import KINDS
 
 
@@ -68,7 +69,7 @@ SETTINGS = {
     "show_qr_overlay": Switch(False, keep=False),
     "sync_source": Choice("auto", ("auto", *KINDS)),        # who gives the beat
     "sync_offset": Number(0, -500, 500),        # milliseconds by which the show is ahead of the music
-    "osc": Choice("off", ("off", "paired", "open")),        # who may move the show over OSC: nobody, devices that have been let in, or everybody
+    "osc": Choice("paired", ("off", "paired", "open")),     # who may move the show over OSC: nobody, devices that have been let in, or everybody
 }
 DEFAULTS = {name: setting.default for name, setting in SETTINGS.items()}
 MOST_COMPUTERS = 20
@@ -93,6 +94,8 @@ class Studio:
         self.home = bool(os.environ.get("PI_HOME"))  # whether a home screen has started the studio, and waits for its end
         saved = config.load()
         kept = _table(saved.get("settings"))
+        if saved.get("edition", 1) == 1 and kept.get("osc") == "off":      # nobody has chosen that: it was the default before edition 2
+            kept = {name: value for name, value in kept.items() if name != "osc"}
         for name, setting in SETTINGS.items():
             value = kept.get(name, setting.default) if setting.keep else setting.default
             try:
@@ -113,6 +116,7 @@ class Studio:
         # The mapping, what it has to say about its layers, and what somebody wants from them, see ``Stage._wishes``.
         self.plans, self.stage_report, self.layer_wishes = Plans(), {}, deque(maxlen=50)
         self.mix_goal = None                # the side that the crossfader is on its way to, 0 or 1
+        self.shows = ReadyShows(self.plans, saved.get("show_words"))
         self.finder = Finder()
         self.refusal = lambda _mapping: ""  # why a mapping with one more layer does not fit. The stage knows.
         self.resting = ""                   # the zone that somebody is adjusting at the projection. It does not travel meanwhile.
@@ -123,9 +127,11 @@ class Studio:
         self.sync = self.clock = None       # who follows the beat, see lightshow/sync
         self.osc_paired = [str(address) for address in _list(saved.get("osc_paired"))]
         self.download = Download()
+        self.card_wish, self.joined = 0, 0.0    # to the next code of the card for phones, and when a device has come into the hotspot
         self.first_password = ""  # on display until somebody has signed in with it
         self.fps, self.temperature, self.power_ok, self.problem = 0.0, "n/a", True, ""
         self.toast, self.notes = ("", SOFT, 0.0), 0
+        self.menu = ""          # which one is open at the projection, see desk.py
 
     # -- changes ------------------------------------------------------------------
     def apply(self, changes):
@@ -210,27 +216,31 @@ class Studio:
     def save(self):
         """Write changed settings. Called every few seconds, to spare the memory card, and as soon as ``unsaved`` is set."""
         self.unsaved.clear()
+        self.shows.save()
         self.plans.save()
         with self.lock:
             entries, self._entries = self._entries, {}
             if self._dirty:
                 self._dirty = False
-                entries |= {"settings": {name: getattr(self, name) for name, setting in SETTINGS.items() if setting.keep}, "show_key": self.show_key}
+                entries |= {"settings": {name: getattr(self, name) for name, setting in SETTINGS.items() if setting.keep}, "show_key": self.show_key, "edition": 2}
         if entries:
             config.update(**entries)
 
-    def set_toast(self, text, kind="info", seconds=2.4):
-        """A short note on the projection, and on the phones as well."""
+    def set_toast(self, text, kind="info", seconds=2.4, *, quiet=False):
+        """A short note on the projection, and on the phones as well. A ``quiet`` one never covers a running show: the projection has it only while a menu is open."""
+        if quiet and not self.menu and not self.show_qr_overlay:
+            seconds = 0
         with self.lock:
             self.toast = (text, TOAST_COLORS[kind], time.monotonic() + seconds)
             self.notes += bool(text)
 
     # -- reports ------------------------------------------------------------------
     def status(self):
+        ready = self.shows.state()
         with self.lock:
             return {
                 **{name: getattr(self, name) for name in SETTINGS}, "defaults": DEFAULTS, "show": self.show, "audio": self.ears.status() if self.ears else {}, "download": self.download.report(),
                 "problem": self.problem, "note": [self.notes, self.toast[0]], "fps": round(self.fps, 1), "temperature": self.temperature,
                 "power_ok": self.power_ok, "home": self.home, "sync": self.sync.status() if self.sync else None,
-                "mapping": {"revision": self.plans.revision, "on": self.plans.on, **self.stage_report},
+                "mapping": {"revision": self.plans.revision, "on": self.plans.on, **self.stage_report}, "ready": ready,
             }

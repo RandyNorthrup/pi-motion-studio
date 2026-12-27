@@ -10,6 +10,7 @@ import pytest
 from motion_studio import overlays
 from motion_studio.engine import gl as G
 from motion_studio.engine.render import READ_H, READ_W, Texture, numbers
+from motion_studio.auth import load_wifi_info, portal_address
 from motion_studio.overlays import ConnectCard, Messages
 
 
@@ -231,10 +232,10 @@ def test_a_broken_shader_says_why(gfx):
 def follow(card, address):
     """Draw the card until it shows this address. Another thread finds it."""
     until = time.monotonic() + 5
-    while card.address != address and time.monotonic() < until:
+    while not (there := any(address in way.code for way in card.ways)) and time.monotonic() < until:
         card.draw()
         time.sleep(0.01)
-    return card.address == address
+    return there
 
 
 def test_codes_are_made_beside_the_show(gfx, monkeypatch):
@@ -259,7 +260,53 @@ def test_codes_are_made_beside_the_show(gfx, monkeypatch):
     while not card.current and time.monotonic() < until:
         card.draw()
         time.sleep(0.01)
-    assert card.current and card.wifi["ssid"] == "Studio"
+    assert card.current and card.ways[0].line == "Studio"
+
+
+def test_the_code_signs_in_one_device_and_then_there_is_a_new_one(gfx, monkeypatch):
+    seen, words, real = [], ["first"], overlays.make_qr_matrix
+    monkeypatch.setattr(overlays, "load_wifi_info", lambda: {"ap_enabled": False, "eth_url": "http://10.0.0.2:8080", "addresses": []})
+    monkeypatch.setattr(overlays, "make_qr_matrix", lambda text: seen.append(text) or real(text))
+    card = ConnectCard(gfx, lambda: words[-1])
+    card.LOOK = 0.05
+    assert follow(card, "http://10.0.0.2:8080") and set(seen) == {"http://10.0.0.2:8080/?in=first"}
+    first = card.codes
+    words.append("second")
+    until = time.monotonic() + 5
+    while card.codes is first and time.monotonic() < until:
+        card.draw()
+        time.sleep(0.01)
+    assert card.codes is not first and seen[-1] == "http://10.0.0.2:8080/?in=second"
+
+
+WIFI = {"ap_enabled": True, "eth_url": "http://10.0.0.2:8080", "addresses": ["http://10.0.0.2:8080"], "wifi": "Home", "portal_url": "http://192.168.4.1", "ssid": "Studio", "password": "12345678"}
+
+
+def test_there_is_only_one_code_at_a_time():
+    home, join, controls = overlays.ways(WIFI, "abc")
+    assert (home.code, home.line, home.detail) == ("http://10.0.0.2:8080/?in=abc", "10.0.0.2:8080", "In the Wi-Fi Home") and "right" in home.hint
+    assert join.code.startswith("WIFI:") and join.line == "Studio" and join.joins and "12345678" in join.detail
+    assert controls.code == "http://192.168.4.1/?in=abc" and not controls.joins
+    assert [way.title for way in overlays.ways({**WIFI, "addresses": []})] == [join.title, controls.title], "nothing but the hotspot"
+    alone, = overlays.ways({**WIFI, "ap_enabled": False})
+    assert alone.code == "http://10.0.0.2:8080" and not alone.hint
+
+
+def test_the_card_goes_on_when_a_device_has_joined_the_hotspot(gfx, monkeypatch):
+    monkeypatch.setattr(overlays, "load_wifi_info", lambda: dict(WIFI))
+    card = ConnectCard(gfx)
+    assert follow(card, "10.0.0.2")
+    card.draw(joined=time.monotonic())
+    assert card.page == 0, "somebody in the other network does not care"
+    card.turn(1)
+    card.draw(joined=time.monotonic() - 9)
+    assert card.ways[card.page].joins
+    card.draw(joined=time.monotonic() + 1)
+    assert card.ways[card.page].code == "http://192.168.4.1"
+    card.turn(1)
+    assert card.page == 0
+    card.turn(-1)
+    assert card.page == 2
 
 
 def test_a_shader_only_gets_the_values_that_are_new(gfx):
@@ -287,7 +334,7 @@ def test_a_shader_only_gets_the_values_that_are_new(gfx):
 
 def test_messages_and_the_connect_card_draw(gfx):
     messages, card = Messages(gfx), ConnectCard(gfx)
-    assert follow(card, overlays.portal_address(overlays.load_wifi_info()))
+    assert follow(card, portal_address(load_wifi_info()))
     for draw in (lambda: messages.draw(1.0, ("Hello", (120, 200, 255), 3.0), "No audio input."), messages.loading, card.draw, lambda: card.draw("ABCD-EFGHJ")):
         gfx.ren.clear()
         draw()

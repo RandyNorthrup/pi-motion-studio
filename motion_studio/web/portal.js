@@ -27,7 +27,7 @@ const KEYS = [  // what, and how: controller, keyboard, mouse
   ["Bar with everything", "Menu / Options", "Enter", "Right click"],
   ["The same while live", "Hold Menu", "Hold Enter", "Hold right button"],
   ["Library", "In the bar", "L, then type", "In the bar"],
-  ["Mapping", "In the bar", "M", "In the bar"],
+  ["Mapping", "In the bar", "M", "In the bar"], ["Ready shows", "In the bar", "F5", "In the bar"],
   ["Sound", "In the bar", "F3", "In the bar"], ["Effects", "In the bar", "F4", "In the bar"],
   ["Tap the tempo", "In the bar", "T", "In the bar"],
   ["Move the beat", "", "[ and ]", ""],
@@ -63,7 +63,7 @@ async function post(path, data = {}) {
   }
   const result = await answer.json().catch(() => ({}));
   if (answer.ok) return result;
-  if (answer.status === 401 && path !== "/api/login") signedOut();
+  if (answer.status === 401 && path !== "/api/login" && path !== "/api/link") signedOut();
   return { error: result.error || "That did not work" };
 }
 
@@ -109,9 +109,17 @@ function signedOut() {
   $("studio").hidden = true;
 }
 
+let word = new URLSearchParams(location.search).get("in");       // from the code on the projection
+if (word) history.replaceState(null, "", "/");
+
 async function start() {
   try {
-    const me = await get("/api/me");
+    let me = await get("/api/me");
+    if (word && !me.signed_in) {
+      me = await post("/api/link", { word });
+      word = "";
+      if (me.error) toast(me.error);
+    }
     if (me.signed_in) enter(me.csrf); else signedOut();
   } catch {
     toast("Connecting to the studio…");
@@ -208,6 +216,7 @@ function show() {
   showCollection(status.download || {}, now);
   showFacts();
   showMapping(status.mapping);
+  showReady();
 
   // What the studio has to say appears here as well, because the projection is silent while it is live.
   const [count, note] = status.note || [0, ""];
@@ -370,8 +379,9 @@ async function judge(action, on) {
 /* ---------- events ---------- */
 function openTab(name) {
   document.body.dataset.tab = name;
-  all("#tabs button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.tab === name)));
+  all("#tabs button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.tab === (name === "ready" ? "show" : name))));      // the ready shows belong to the show
   scrollTo(0, 0);
+  if (name === "ready" && csrf) loadReady();
   if (name === "mapping" && csrf) loadMapping();
   if (name === "effects" && csrf) loadEffects();
   if (name === "system" && csrf) loadWays();

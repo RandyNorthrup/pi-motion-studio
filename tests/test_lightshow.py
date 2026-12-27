@@ -553,16 +553,15 @@ def test_the_card_for_phones(stage, hotspot, monkeypatch):
     network = {"ssid": "TestNet", "password": "example-password", "portal_url": "http://192.168.4.1", "eth_url": "http://192.168.1.20", "ap_enabled": hotspot}
     monkeypatch.setattr(overlays, "load_wifi_info", lambda: dict(network))
     stage.studio.first_password, stage.studio.show_qr_overlay = "abc-def", True
-    assert soon(stage, lambda: stage.show.connect.wifi == network)
+    assert soon(stage, lambda: stage.show.connect.shown)
     seen = stage.gfx.ren.screenshot().astype(int)
-    assert abs(seen[360, 640] - (23, 22, 20)).max() < 4, "a dark card in the middle"
-    for left, there in (300, hotspot), (750, True):
-        code = seen[200:440, left:left + 160]
-        assert ((code.min(2) > 250).mean() > 0.3 and (code.max(2) < 5).mean() > 0.3) == there
+    assert abs(seen[360, 350] - (23, 22, 20)).max() < 4, "a dark card in the middle"
+    code = seen[110:500, 445:835]
+    assert (code.min(2) > 250).mean() > 0.3 and (code.max(2) < 5).mean() > 0.3
     card = stage.show.connect.picture
     stage.studio.first_password = ""
     stage.run(0.1)
-    assert stage.show.connect.picture is card and stage.show.connect.shown == ""
+    assert stage.show.connect.picture is card and stage.show.connect.shown == (0, "")
 
 
 def test_the_card_follows_the_network(stage, monkeypatch):
@@ -575,25 +574,23 @@ def test_the_card_follows_the_network(stage, monkeypatch):
     monkeypatch.setattr(card.gfx, "text", lambda line, *rest, **more: (words.append(line), text(line, *rest, **more)))
     stage.studio.show_qr_overlay = True
     assert soon(stage, lambda: "TestNet" in words)
-    assert "192.168.4.1" in words and not any("192.168.1.20" in word for word in words)
+    assert not any("192.168" in word for word in words), "one thing after the other"
     words.clear()
     stage.run(0.1)
     assert "TestNet" not in words, "it is painted once"
+    stage.studio.card_wish = 1
+    stage.run(0.1)
+    assert "192.168.4.1" in words
     network |= {"wifi": "Home", "addresses": ["http://192.168.1.20"]}
-    assert soon(stage, lambda: "In Home" in words)
-    assert "192.168.1.20" in words and "192.168.4.1" in words and len(card.codes) == 3, "phones in the other network get a code of their own"
-    seen = stage.gfx.ren.screenshot().astype(int)
-    for left in 140, 530, 910:
-        code = seen[200:440, left:left + 160]
-        assert (code.min(2) > 250).mean() > 0.3 and (code.max(2) < 5).mean() > 0.3
+    assert soon(stage, lambda: "In the Wi-Fi Home" in words)
+    assert "192.168.1.20" in words and len(card.codes) == 3, "devices in the other network need nothing else, so their code comes first"
     words.clear()
     network["addresses"] = ["http://192.168.1.77"]
     assert soon(stage, lambda: "192.168.1.77" in words), "a new address"
     words.clear()
-    network["addresses"] = ["http://192.168.1.20"]
     network["ap_enabled"] = False
-    assert soon(stage, lambda: "Home" in words)
-    assert "192.168.1.20" in words and "TestNet" not in words and "In Home" not in words and len(card.codes) == 1
+    assert soon(stage, lambda: "192.168.1.20" in words)
+    assert "TestNet" not in words and len(card.codes) == 1
 
 
 def test_new_visuals_are_used_without_a_restart(stage, monkeypatch):

@@ -39,7 +39,7 @@ from motion_studio import config, overlays
 from motion_studio.app import Show
 from motion_studio.auth import AuthManager
 from motion_studio.gfx import GfxEngine
-from motion_studio.lightshow import finder, inputs, library, media
+from motion_studio.lightshow import finder, inputs, library, media, shows
 from motion_studio.lightshow.ears import Ears, Music
 from motion_studio.lightshow.mapdesk import LAYERS, MAPPING, MOVEMENT, ZONES
 from motion_studio.lightshow.sources import Input
@@ -260,6 +260,29 @@ def effects_at_the_projection(scene):
     scene.studio.plans.change(before)
 
 
+def ready_at_the_projection(scene):
+    """The ready shows: both walls of pictures, the words of one show, typing a name, and the strip below a show that runs."""
+    desk, player = scene.show.desk, Player(scene)
+    press, snap, before = player.press, scene.snap, scene.studio.plans.mapping
+    desk.do("ready")
+    snap("ready-wall", 1.5)
+    press("RIGHTSHOULDER")
+    snap("ready-wall-stages")
+    desk.ready._open("wedding")
+    snap("ready-card", 1)
+    press("DPAD_DOWN", "A")
+    snap("ready-keys")
+    desk.close_menu()
+    desk.ready.row = 0
+    press("A")
+    snap("ready-strip", 3)
+    press("GUIDE")
+    snap("help-ready")
+    press("GUIDE")
+    desk.open = ""
+    scene.studio.plans.change(before)
+
+
 def projection(scene):
     """Every screen at the projection."""
     inputs.controller.Controller = Pad
@@ -340,10 +363,12 @@ def projection(scene):
     press("RIGHTSHOULDER")
     snap("pick-letter")
     press("RIGHTSHOULDER")
+    press("RIGHTSHOULDER")
     snap("pick-word")
     desk.open = ""
 
     effects_at_the_projection(scene)
+    ready_at_the_projection(scene)
 
     star, *_, heart = scene.shapes()
     desk.do("map")
@@ -547,6 +572,17 @@ def effects_in_the_browser(page):
     page.snap("dialog-effects", "#map-dialog")
 
 
+def ready_in_the_browser(page):
+    page.open(PHONE)
+    page.tab("ready")
+    page.page.wait_for_function("() => [...document.querySelectorAll('.ready-card img')].slice(0, 8).every((e) => e.complete && e.naturalWidth)")
+    page.snap("page-ready")
+    page.page.evaluate("() => openReady('wedding')")
+    page.page.wait_for_selector(".ready-words")
+    page.snap("page-ready-words")
+    page.page.evaluate("() => closeDialog()")
+
+
 def shapes_in_the_browser(page, made):
     star, heart = made[0], made[-1]
     page.open(DESKTOP, 1.0)
@@ -583,6 +619,7 @@ def page(scene):
                 on_a_phone(controls, scene)
                 panels_on_a_phone(controls)
                 on_a_computer(controls)
+                ready_in_the_browser(controls)
                 dressed = threading.Event()
                 wishes.append(lambda: (scene.dress(), dressed.set()))
                 dressed.wait(30)
@@ -640,8 +677,8 @@ def art(scene):
 
 
 def readme(folder):
-    """Put pictures of the wiki side by side for the README."""
-    def side_by_side(name, names, columns, width, gap=16):
+    """Put pictures of the wiki side by side for the README, and some of the ready shows."""
+    def side_by_side(name, names, columns, width, gap=16, folder=folder):
         pictures = [Image.open(folder / f"{each}.jpg") for each in names]
         pictures = [picture.resize((width, picture.height * width // picture.width), Image.Resampling.LANCZOS) for picture in pictures]
         high = pictures[0].height
@@ -652,12 +689,18 @@ def readme(folder):
 
     side_by_side("controls", ("page-show", "page-library", "page-map-phone", "page-system"), 4, 390)
     side_by_side("projection", ("bar", "map-movement", "sound", "help-xbox"), 2, 800)
-    column, phone = Image.open(folder / "effects-knobs.jpg"), Image.open(folder / "page-effects.jpg")
-    phone = phone.resize((phone.width * column.height // phone.height, column.height), Image.Resampling.LANCZOS)
-    sheet = Image.new("RGB", (column.width + phone.width + 48, column.height + 32), (46, 42, 38))
-    sheet.paste(column, (16, 16))
-    sheet.paste(phone, (column.width + 32, 16))
-    sheet.save(README / "effects.jpg", quality=84, optimize=True, progressive=True)
+    side_by_side("shows", ("wedding", "birthday", "newyear", "sweet", "techno", "disco", "halloween", "rock", "jazz"), 3, 480, folder=shows.PICTURES)
+
+    def with_phone(name, projected, page):
+        column, phone = Image.open(folder / f"{projected}.jpg"), Image.open(folder / f"{page}.jpg")
+        phone = phone.resize((phone.width * column.height // phone.height, column.height), Image.Resampling.LANCZOS)
+        sheet = Image.new("RGB", (column.width + phone.width + 48, column.height + 32), (46, 42, 38))
+        sheet.paste(column, (16, 16))
+        sheet.paste(phone, (column.width + 32, 16))
+        sheet.save(README / f"{name}.jpg", quality=84, optimize=True, progressive=True)
+
+    with_phone("effects", "effects-knobs", "page-effects")
+    with_phone("ready", "ready-wall", "page-ready")
     shutil.copyfile(folder / "map-page-zone.jpg", README / "mapping.jpg")
     shutil.copyfile(folder / "shapes-moving.webp", README / "shapes-moving.webp")
 

@@ -105,8 +105,8 @@ def test_a_finger_draws_and_presses(stage, player):
     finger("UP", 600, 710)
     assert desk.open == "bar", "like the mouse at the lower edge"
     captions = [button.caption for button in desk.buttons]
-    finger("DOWN", desk._bar_x(captions.index("Sequence")), 640)
-    finger("UP", desk._bar_x(captions.index("Sequence")), 640)
+    finger("DOWN", desk._bar_places()[captions.index("Sequence")][0], 640)
+    finger("UP", desk._bar_places()[captions.index("Sequence")][0], 640)
     assert stage.studio.show_order == "loop"
     player.send(pygame.MOUSEBUTTONDOWN, pos=(300, 100), button=1, touch=True)
     stage.run(0.05)
@@ -174,7 +174,7 @@ def test_a_finger_opens_the_bar_while_the_show_is_live(stage, player):
     captions = [button.caption for button in desk.buttons]
     desk.focus = captions.index("Live")
     assert "Hold a finger" in desk.buttons[desk.focus].about()
-    player.tap(desk._bar_x(captions.index("Live")), 640)
+    player.tap(desk._bar_places()[captions.index("Live")][0], 640)
     assert not stage.studio.live
 
 
@@ -214,12 +214,12 @@ def test_the_mouse_draws_and_points(stage, player):
     player.point(600, 710)
     assert desk.open == "bar"
     captions = [button.caption for button in desk.buttons]
-    player.point(round(desk._bar_x(captions.index("Sequence"))), 640, click=1)
+    player.point(round(desk._bar_places()[captions.index("Sequence")][0]), 640, click=1)
     assert studio.show_order == "loop" and desk.open == "bar"
     player.send(pygame.MOUSEWHEEL, y=1)
     stage.run(0.05)
     assert studio.show_order == "shuffle"
-    player.point(round(desk._bar_x(captions.index("Library"))), 640, click=1)
+    player.point(round(desk._bar_places()[captions.index("Library")][0]), 640, click=1)
     assert desk.open == "list" and stage.run(5, until=lambda: desk.entries)
     player.point(*desk._card_at(1), click=1)
     assert not desk.open and stage.run(5, until=lambda: lights.picture.id == desk.entries[1]["id"])
@@ -256,6 +256,34 @@ def test_the_button_in_the_middle_tells_what_the_others_do(stage, player, shown,
     stage.studio.home = True
     player.press("GUIDE")
     assert {"Triangle", "L1", "PS button: help.  Hold it: back to Pi Home"} <= set(shown)
+
+
+def test_a_controller_that_comes_or_goes_does_not_disturb_the_show(stage, player, monkeypatch):
+    studio, desk = stage.studio, player.desk
+    studio.show_qr_overlay = False
+    monkeypatch.setattr(Pad, "plugged", [("Xbox Wireless Controller", 9)])
+    studio.set_toast("")
+    player.send(pygame.CONTROLLERDEVICEADDED, device_index=0)
+    stage.run(0.05)
+    assert studio.toast[0].startswith("Controller connected") and studio.toast[2] <= time.monotonic(), "a phone can read it, the projection stays as it is"
+    desk.do("bar")
+    player.send(pygame.CONTROLLERDEVICEREMOVED, instance_id=9)
+    stage.run(0.05)
+    assert studio.toast[0] == "Controller disconnected" and studio.toast[2] > time.monotonic() + 3, "somebody is at the bar and wants to know"
+
+
+def test_the_card_for_phones_is_turned_and_put_away(stage, player):
+    studio, number = stage.studio, stage.show.lights.picture.id
+    studio.show_qr_overlay = True
+    player.press("DPAD_RIGHT")
+    assert studio.show_qr_overlay and not player.desk.open and not studio.card_wish, "it has been turned, and nothing else has happened"
+    player.point(640, 300, click=1)
+    assert studio.show_qr_overlay
+    player.press("B")
+    assert not studio.show_qr_overlay and stage.show.lights.picture.id == number and not player.desk.open
+    studio.show_qr_overlay = True
+    player.point(60, 60, click=1)
+    assert not studio.show_qr_overlay, "beside it"
 
 
 def test_the_help_belongs_to_what_is_open_and_leads_back_there(stage, player, shown):
@@ -621,16 +649,22 @@ def test_any_button_ends_the_patterns(stage, player):
     assert not looking.state and looking._screen is None
 
 
+def fits(desk):
+    """Whether the buttons of the bar lie side by side on the display."""
+    edges = [(middle - wide / 2, middle + wide / 2) for middle, wide in desk._bar_places()]
+    return 0 < edges[0][0] and edges[-1][1] < 1280 and all(abs(end - begin) < 0.01 for (_, end), (begin, _) in zip(edges, edges[1:], strict=False))
+
+
 def test_the_bar_leads_to_the_home_screen_if_there_is_one(stage, player):
     assert player.desk.buttons[-1].caption == "Help"
     stage.studio.home = True
     desk = Desk(stage.studio, stage.gfx, stage.show.lights)
     desk._show("bar")
-    assert desk.buttons[-1].caption == "Pi Home" and 0 < desk._bar_x(0) - desk.place / 2 and desk._bar_x(len(desk.buttons) - 1) + desk.place / 2 < 1280
+    assert desk.buttons[-1].caption == "Pi Home" and fits(desk)
     stage.gfx.ren.clear()
     desk.draw(1)
     last = len(desk.buttons) - 1
-    assert desk._under(desk._bar_x(last), 652) == last
+    assert desk._under(desk._bar_places()[last][0], 652) == last
     desk.focus = last
     desk._in_bar("ok")
     assert not stage.studio.running
@@ -648,7 +682,7 @@ def test_the_bar_and_the_keys_tap_and_move_the_beat(stage, player):
     try:
         button = desk.buttons[8]
         assert (button.caption(), button.value()) == ("Tempo", "Tap")
-        assert 0 < desk._bar_x(0) - desk.place / 2 and desk._bar_x(len(desk.buttons) - 1) + desk.place / 2 < 1280
+        assert fits(desk)
         for beat in range(4):
             studio.clock.tick(100 + beat / 2)
             studio.clock.tap(100 + beat / 2)
@@ -929,15 +963,23 @@ def test_a_controller_adds_a_star_and_a_letter(stage, player):
     player.press(*["DPAD_DOWN"] * (star // 9), *["DPAD_RIGHT"] * (star % 9), "A")
     assert desk.open == "map" and [zone.name for zone in plans.mapping.zones] == ["Star"] and desk.map.zone.figure == "star"
     desk.map.add()
-    player.press("RIGHTSHOULDER", "DPAD_RIGHT", "A")
+    player.press("RIGHTSHOULDER", "RIGHTSHOULDER", "DPAD_RIGHT", "A")
     assert [zone.name for zone in plans.mapping.zones] == ["Star", "B"] and desk.map.zone.text == "B"
     desk.map.focus = [button.caption for button in desk.map.buttons].index("Shape")
     player.press("DPAD_UP")
     assert desk.map.zone.text == "C"
     player.press("A")
-    assert desk.open == "shapes" and desk.shapes.page == 1
+    assert desk.open == "shapes" and desk.shapes.page == shapepicker.LETTER_PAGE
     player.press("B")
     assert desk.open == "map"
+
+
+def test_a_controller_finds_the_shapes_for_a_party(stage, player):
+    player.type("m")
+    player.desk.map.add()
+    player.press("RIGHTSHOULDER", "DPAD_DOWN", "A")
+    assert player.desk.open == "map" and player.desk.map.zone.figure == shapepicker.PARTY[10]["figure"]
+    assert {facts["figure"] for facts in shapepicker.SHAPES[3:] + shapepicker.PARTY} == set(shapepicker.forms.FIGURES), "every figure is on the wall"
 
 
 def test_a_word_is_typed(stage, player):
@@ -949,7 +991,7 @@ def test_a_word_is_typed(stage, player):
     player.type("i", "RETURN")
     assert desk.open == "map" and plans.mapping.zones[-1].text == "hi"
     desk.map.add()
-    player.press("LEFTSHOULDER", "LEFTSHOULDER")
+    player.press(*["LEFTSHOULDER"] * shapepicker.WORD_PAGE)
     assert desk.open == "keys"
     player.press("B")
     assert desk.open == "shapes"

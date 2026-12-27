@@ -11,13 +11,13 @@ import threading
 import time
 from urllib.parse import parse_qs, urlparse
 
-from ..auth import SESSION_COOKIE, SESSION_TTL_SEC, load_wifi_info
+from ..auth import SESSION_COOKIE, SESSION_TTL_SEC, load_wifi_info, portal_address
 from ..lightshow.library import POOLS
 from ..lightshow.touchosc import kept
-from ..overlays import other_way, portal_address
+from ..overlays import other_way
 from ..qr_util import build_wifi_qr_payload, make_qr_png
 from ..studio import SETTINGS
-from . import mapping
+from . import mapping, shows
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +36,8 @@ PAGES = {
     "/setlist.js": (WEB_DIR / "setlist.js", "text/javascript; charset=utf-8"),
     "/sync.js": (WEB_DIR / "sync.js", "text/javascript; charset=utf-8"),
     "/sync.css": (WEB_DIR / "sync.css", "text/css; charset=utf-8"),
+    "/shows.js": (WEB_DIR / "shows.js", "text/javascript; charset=utf-8"),
+    "/shows.css": (WEB_DIR / "shows.css", "text/css; charset=utf-8"),
     "/medium.ttf": (ASSETS_DIR / "fonts" / "BarlowSemiCondensed-Medium.ttf", "font/ttf"),
     "/semibold.ttf": (ASSETS_DIR / "fonts" / "BarlowSemiCondensed-SemiBold.ttf", "font/ttf"),
     "/icon.svg": (WEB_DIR / "icon.svg", "image/svg+xml"),
@@ -106,6 +108,8 @@ class Handler(BaseHTTPRequestHandler):
         elif change and not self.auth.verify_csrf(session, self.headers.get("X-CSRF-Token", "")):
             self.refuse(403, "This page is out of date. Please reload it.")
         else:
+            if self.studio.sync is not None:
+                self.studio.sync.vouch(self.client)
             return True
         return False
 
@@ -133,6 +137,7 @@ class Handler(BaseHTTPRequestHandler):
             # The controls are open. An iPhone then offers "Done" and stays on this Wi-Fi.
             self.send(APPLE_SUCCESS, "text/html")
             return True
+        self.studio.joined = time.monotonic()
         target = portal_address(load_wifi_info(), self.connection.getsockname()[0]).rstrip("/") + "/?captive=1"
         self.send(f'<a href="{target}">Open Motion Studio</a>'.encode(), "text/html; charset=utf-8", 302, headers=[("Location", target)])
         return True
@@ -160,6 +165,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(picture, "image/jpeg", cache="max-age=3600")
         elif url.path.startswith("/media/") and self.session():
             mapping.get_media(self, url.path[7:])
+        elif url.path.startswith("/ready/") and self.session():
+            shows.get_picture(self, url.path)
         elif url.path in self.GET:
             answer, open_to_all = self.GET[url.path]
             if open_to_all or self.allowed():
@@ -256,6 +263,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.studio.first_password:
             self.studio.first_password, self.studio.show_qr_overlay = "", False
+        self._signed_in()
+
+    def post_link(self, data):
+        """Somebody has read the code on the projection. That is as good as the password."""
+        good, message = self.auth.accept(str(data.get("word", "")), self.client)
+        if not good:
+            self.refuse(429 if "wait" in message else 401, message)
+            return
+        self.studio.first_password, self.studio.show_qr_overlay = "", False
+        self.studio.set_toast("Connected. The device can control the show now.", "good", 4.0)
         self._signed_in()
 
     def post_logout(self, _data):
@@ -366,12 +383,12 @@ class Handler(BaseHTTPRequestHandler):
         "/api/qr/wifi.png": (get_wifi_code, False), "/api/qr/address.png": (get_address_code, False), "/api/qr/other.png": (get_other_code, False),
         "/api/mapping": (mapping.get_mapping, False), "/api/found.jpg": (mapping.get_found, False),
         "/api/effects": (mapping.get_effects, False), "/api/forms": (mapping.get_forms, False), "/api/word": (mapping.get_word, False),
-        "/api/touchosc": (get_touchosc, False),
+        "/api/touchosc": (get_touchosc, False), "/api/ready": (shows.get_ready, False),
     }
     POST = {
-        "/api/login": (post_login, True), "/api/logout": (post_logout, True), "/api/password": (post_password, False),
+        "/api/login": (post_login, True), "/api/link": (post_link, True), "/api/logout": (post_logout, True), "/api/password": (post_password, False),
         "/api/config": (post_config, False), "/api/reset": (post_reset, False), "/api/lights": (post_lights, False), "/api/audio": (post_audio, False), "/api/home": (post_home, False),
-        "/api/mapping": (mapping.post_mapping, False),
+        "/api/mapping": (mapping.post_mapping, False), "/api/ready": (shows.post_ready, False),
         "/api/sync": (post_sync, False),
     }
 

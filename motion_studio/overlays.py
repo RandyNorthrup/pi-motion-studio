@@ -1,6 +1,6 @@
 """What the studio writes on the projection: notes, the start, and how to connect a phone."""
 
-from collections import deque
+from collections import deque, namedtuple
 import logging
 import threading
 import time
@@ -13,15 +13,6 @@ from .gfx import AMBER, BLACK, PANEL, SOFT, WHITE
 from .qr_util import build_wifi_qr_payload, make_qr_matrix
 
 log = logging.getLogger(__name__)
-
-
-def portal_address(wifi, own=""):
-    """Of the controls. ``own``: the address that a phone has used to get here. It can only use one in the same network."""
-    if own:
-        for address in wifi.get("addresses") or ():
-            if address.split("//")[-1].split(":")[0] == own:
-                return address
-    return wifi["portal_url"] if wifi.get("ap_enabled") else wifi["eth_url"]
 
 
 def other_way(wifi):
@@ -38,17 +29,38 @@ def code_texture(ren, modules):
     return Texture.from_array(ren, np.repeat(gray[:, :, None], 3, axis=2), smooth=False)
 
 
+Way = namedtuple("Way", "title code line detail hint joins", defaults=("", False))       # one code: what it is for, what is in it, and what stands below it
+
+
+def ways(wifi, word=""):
+    """How a device gets to the controls, one code after the other. The one that needs nothing else comes first.
+
+    ``word`` signs in the device that reads it.
+    """
+    into, other, found = f"/?in={word}" if word else "", other_way(wifi), []
+    own = other[1] if other else "" if wifi.get("ap_enabled") else wifi["eth_url"].removeprefix("http://").rstrip("/")
+    if own:
+        network = wifi.get("wifi")
+        found.append(Way("Scan this with the camera", f"http://{own}{into}", own, f"In the Wi-Fi {network}" if network else "In the same network as the studio",
+                         "Not in this Wi-Fi? Press right" if other else ""))
+    if wifi.get("ap_enabled"):
+        password, address = wifi.get("password", ""), wifi["portal_url"].rstrip("/")
+        found.append(Way("1 of 2: Join the Wi-Fi", build_wifi_qr_payload(wifi["ssid"], password), wifi["ssid"], f"Password  {password}" if password else "", "Then press right", True))
+        found.append(Way("2 of 2: Open the controls", address + into, address.removeprefix("http://"), "", ""))
+    return found
+
+
 class ConnectCard:
-    """The codes that bring a phone to the controls. The address depends on the network of the phone: with a hotspot beside
-    another network there are three, one for phones in that network and two for all others. Without a hotspot there is one."""
+    """The code that brings a phone or a tablet to the controls. It is always only one, so that nobody has to choose.
+    What is in it depends on the network. If there is another way, right leads to it."""
 
     LOOK = 2.0  # seconds between two looks at the network, while the card is shown. They take longer than a frame, so another thread does it
+    WIDE, HIGH, CODE = 620, 690, 420
 
-    def __init__(self, gfx):
-        self.gfx = gfx
-        self.wifi, self.address, self.codes = None, "", []
-        self._looked, self._drawn, self.current = -1e9, -1e9, False
-        self.wide = 940
+    def __init__(self, gfx, invite=None):
+        self.gfx, self.invite = gfx, invite     # ``invite`` gives the word that signs in the device that reads the code
+        self.ways, self.codes, self.page = [], [], 0
+        self._looked, self._drawn, self._turned, self.current = -1e9, -1e9, 0.0, False
         self.picture, self.shown = None, None
         self._asked, self._found = threading.Event(), deque(maxlen=1)
         self._asked.set()       # so that the codes are ready when somebody wants to see them
@@ -60,12 +72,8 @@ class ConnectCard:
             self._asked.wait()
             self._asked.clear()
             try:
-                wifi = load_wifi_info()
-                other = other_way(wifi)
-                texts = [f"http://{other[1]}"] if other else []
-                if wifi.get("ap_enabled"):
-                    texts.append(build_wifi_qr_payload(wifi["ssid"], wifi.get("password", "")))
-                self._found.append((wifi, [make_qr_matrix(text) for text in (*texts, portal_address(wifi))]))
+                there = ways(load_wifi_info(), self.invite() if self.invite else "")
+                self._found.append((there, [make_qr_matrix(way.code) for way in there]))
             except Exception:  # the card stays as it is, and the next look tries again
                 log.exception("cannot look at the network")
 
@@ -73,7 +81,7 @@ class ConnectCard:
         """Take over what the other thread has found."""
         now = time.monotonic()
         if now - self._drawn > 5:       # the card has just come. What the network was like the last time does not count
-            self.current, self._looked = False, -1e9
+            self.current, self._looked, self.page = False, -1e9, 0
             self._found.clear()
         self._drawn = now
         if now - self._looked >= self.LOOK:
@@ -81,61 +89,45 @@ class ConnectCard:
             self._asked.set()
         if not self._found:
             return
-        self.current, (wifi, codes) = True, self._found.pop()
-        if wifi != self.wifi:
-            self.wifi = wifi
-            self.address, self.shown, self.wide = portal_address(self.wifi), None, 1180 if other_way(self.wifi) else 940
+        self.current, (there, codes) = True, self._found.pop()
+        if there != self.ways:
+            if [way.title for way in there] != [way.title for way in self.ways]:
+                self.page = 0
+            self.ways, self.shown = there, None
             self.codes = [code_texture(self.gfx.ren, modules) for modules in codes]
 
-    def draw(self, first_password=""):
+    def turn(self, step):
+        """To the next code, or back."""
+        self.page, self._turned = (self.page + step) % max(1, len(self.ways)), time.monotonic()
+
+    def draw(self, first_password="", joined=0.0):
+        """``joined`` is when a device has come into the hotspot for the last time."""
         self._look()
         if not self.current:
             return              # it takes a moment
-        ren = self.gfx.ren
-        if self.shown != first_password:
+        if self.ways[self.page].joins and joined > self._turned:
+            self.turn(1)
+        ren, wanted = self.gfx.ren, (self.page, first_password)
+        if self.shown != wanted:
             # The card may stay for hours. As one finished picture it hardly costs the show behind it anything.
-            self.picture, self.shown = self.picture or ren.target(W, H), first_password
+            self.picture, self.shown = self.picture or ren.target(W, H), wanted
             ren.draw_to(self.picture, (0, 0, 0, 0))
-            self._paint(first_password)
+            self._paint(self.ways[self.page], self.codes[self.page], first_password)
             ren.draw_to(None)
-        w, h = self.wide / W / 2, 600 / H / 2  # only the part with the card
-        ren.quad(Region(self.picture.tex, (0.5 - w, 0.5 - h, 0.5 + w, 0.5 + h), self.wide, 600), W / 2, H / 2, self.wide, 600)
+        w, h = self.WIDE / W / 2, self.HIGH / H / 2  # only the part with the card
+        ren.quad(Region(self.picture.tex, (0.5 - w, 0.5 - h, 0.5 + w, 0.5 + h), self.WIDE, self.HIGH), W / 2, H / 2, self.WIDE, self.HIGH)
 
-    def _paint(self, first_password):
-        gfx, left = self.gfx, W / 2 - self.wide / 2 + 40
-        gfx.plate(W / 2, H / 2, self.wide, 600, PANEL, 1.0, 10)
-        gfx.text("Connect a phone or a laptop", left, 104, 40, align=0.0)
-        hotspot = self.wifi.get("ap_enabled")
-        password, other = self.wifi.get("password", ""), other_way(self.wifi)
-        steps = [("1  Join the Wi-Fi", self.wifi["ssid"], f"Password  {password}" if password else "")] if hotspot else []
-        steps.append(("2  Open the controls", self.address.replace("http://", ""), ""))
-        places = (left, W / 2 + 20) if hotspot else (W / 2 + 20,)
-        if other:
-            steps.insert(0, (f"In {other[0]}", other[1], "Nothing else is needed there"))
-            places = left, left + 390, left + 770
-            gfx.rect(left + 355, 150, 1, 386, SOFT, 0.35)
-        for x, code, (title, line, detail) in zip(places, self.codes, steps, strict=True):
-            gfx.text(title, x, 162, 26, SOFT, align=0.0, fit=330)
-            gfx.plate(x + 135, 322, 270, 270, (255, 255, 255), 1.0, 6)
-            if code is not None:
-                gfx.picture(code, x + 135, 322, 246, 246)
-            gfx.text(line, x, 488, 30, align=0.0, fit=330 if other else 400)
-            if detail:
-                gfx.text(detail, x, 524, 24, SOFT, align=0.0, fit=330 if other else 400)
-        if not hotspot:
-            gfx.text("1  Use the same network", left, 162, 26, SOFT, align=0.0)
-            network = self.wifi.get("wifi")
-            lines = ("Your phone has to be in the", "same Wi-Fi as the studio:") if network else ("Bring it into the network of", "the studio, or put a cable", "between the two.")
-            for number, line in enumerate(lines):
-                gfx.text(line, left, 206 + number * 36, 28, align=0.0)
-            if network:
-                gfx.text(network, left, 296, 34, align=0.0, fit=410)
-        gfx.rect(left, 556, self.wide - 80, 1, SOFT, 0.35)
-        if first_password:
-            gfx.text("Password for the controls", left, 602, 26, SOFT, align=0.0)
-            gfx.text(first_password, W / 2 + 20, 602, 40, AMBER, align=0.0)
-        else:
-            gfx.text("The controls open by themselves after joining." if hotspot else "Any device in the same network can open them.", left, 602, 26, SOFT, align=0.0)
+    def _paint(self, way, code, first_password):
+        gfx, room = self.gfx, self.WIDE - 60
+        gfx.plate(W / 2, H / 2, self.WIDE, self.HIGH, PANEL, 1.0, 10)
+        gfx.text(way.title, W / 2, 56, 40, fit=room)
+        gfx.plate(W / 2, 304, self.CODE, self.CODE, (255, 255, 255), 1.0, 8)
+        if code is not None:
+            gfx.picture(code, W / 2, 304, self.CODE - 24, self.CODE - 24)
+        lines = [(way.line, 32, WHITE), (way.detail, 24, SOFT), (f"Without a camera, the password is  {first_password}" if first_password and not way.joins else "", 24, AMBER), (way.hint, 24, SOFT)]
+        lines = [line for line in lines if line[0]]
+        for number, (line, size, color) in enumerate(lines):
+            gfx.text(line, W / 2, 548 + number * 38, size, color, fit=room)
 
 
 class Messages:

@@ -5,9 +5,10 @@ The first part packs and unpacks messages as in the specification 1.0
 server for the table of parameters. It also tells everybody who takes part when
 something changes, so that their faders follow.
 
-OSC has no passwords. So it is off until somebody switches it on, and then
-either only devices that have been let in may change something, or everybody in
-the network.
+OSC has no passwords. So only devices that have been let in may change something,
+unless somebody opens it for the whole network or switches it off. A device at a
+cable, one that is paired by Bluetooth, and one whose browser is signed in to the
+controls need no other permission.
 """
 
 from functools import lru_cache
@@ -199,6 +200,7 @@ OFTEN, SLOWLY = 0.1, 1.0        # seconds between two looks for changed values, 
 AGAIN = 6                       # values that are sent once more each time, because messages get lost
 AT_ONCE = 8000                  # bytes for one device in one go. A phone drops what does not fit into its line.
 MOST_CLIENTS, MOST_ASKING, ASKING = 16, 8, 60.0
+TRUST = 3600.0                  # seconds after its last look at the controls in which a device may begin with OSC
 PER_SECOND, BURST = 400, 800    # messages of one device
 # A layout that says hello every two seconds knows whether the studio is there. With 1 it is new and wants to know everything.
 HELLO, ALIVE, ASK = "/hello", "/studio/alive", "/studio/ask"
@@ -243,6 +245,8 @@ class Osc:
         self.loop, self.registry, self.announcer, self.news = loop, registry, announcer, [[look, every, 0.0, None] for look, every in news]
         self.mode, self.paired, self.port, self.tablets = mode, set(paired), port, tablets
         self.clients, self.asking, self.wired = {}, {}, {}      # wired: {name: how to tell it something} of what is at a cable
+        self.streams = {}                                       # {address: how to tell it something} of devices that have called, see door.py
+        self.welcome, self.vouched, self.near = lambda _address: None, {}, ""      # welcome: called with a new device that needs no question. vouched: {address: until when}. near: how addresses over Bluetooth begin
         self._socket, self._usual_port, self._tried, self._problem = None, port, -60.0, ""
         self._stamp, self._due, self._names_due = 0, 0.0, 0.0
         self._values, self._names, self._told, self._answered = {}, {}, {}, {}
@@ -293,6 +297,25 @@ class Osc:
     def _allowed(self, address):
         return self.mode == "open" or self.mode == "paired" and (address in self.paired or address in self.wired)
 
+    def vouch(self, address, now):
+        """Somebody uses the controls from there, with the password."""
+        self.vouched[address] = now + TRUST
+
+    def _is_known(self, address, now):
+        return self.vouched.get(address, 0.0) > now or bool(self.near) and address.startswith(self.near)
+
+    # -- over TCP ------------------------------------------------------------------------------
+    def join(self, address, tell):
+        """A device in the network has called, and is told everything that way. It has to be let in like any other."""
+        self.streams[address] = tell
+        if address in self.clients:
+            self.clients[address].tell = tell
+
+    def part(self, address, tell):
+        if self.streams.get(address) == tell:
+            del self.streams[address]
+            self.clients.pop(address, None)
+
     # -- at a cable ----------------------------------------------------------------------------
     def plug(self, name, tell):
         """A device at a cable. Whoever plugs it in is in the room, so nobody has to let it in."""
@@ -309,6 +332,10 @@ class Osc:
 
     def read(self, packet, sender, port, now):
         """A packet from somewhere."""
+        if not self._allowed(sender) and self.mode == "paired" and self._is_known(sender, now):
+            log.info("OSC: %s may take part", sender)
+            self.paired.add(sender)
+            self.welcome(sender)
         if not self._allowed(sender):
             if self.mode == "paired" and (sender in self.asking or len(self.asking) < MOST_ASKING):
                 self.asking[sender] = now
@@ -319,7 +346,7 @@ class Osc:
             if len(self.clients) >= MOST_CLIENTS:
                 return
             client = self.clients[sender] = _Client(sender, now)
-            client.tell = self.wired.get(sender)
+            client.tell = self.wired.get(sender) or self.streams.get(sender)
             self._everything(client)
         client.seen = now
         try:
@@ -340,7 +367,10 @@ class Osc:
         self._answered = {address: when for address, when in self._answered.items() if now - when < BEAT}
         if packet.startswith(_text(HELLO)) and sender not in self._answered:
             self._answered[sender] = now
-            self._send(message(ASK, 1), sender, {port, BACK_PORT})
+            if sender in self.streams:
+                self.streams[sender](message(ASK, 1))
+            else:
+                self._send(message(ASK, 1), sender, {port, BACK_PORT})
 
     def _send(self, packet, address, ports):
         for port in ports:
