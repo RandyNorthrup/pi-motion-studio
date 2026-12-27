@@ -11,7 +11,7 @@ from PIL import Image
 import pytest
 
 from motion_studio.auth import AuthManager
-from motion_studio.lightshow import finder, media
+from motion_studio.lightshow import ears, finder, media
 from motion_studio.lightshow.library import Library
 from motion_studio.lightshow.drive import Drive
 from motion_studio.lightshow.mapping import Content, Layer, Mapping, Zone
@@ -20,6 +20,7 @@ from motion_studio.lightshow.shows import CATALOG
 from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.sync.hub import Sync
 from motion_studio.web import server as web
+from band import LINE, PHONE, WEBCAM, Band
 from standin import table
 
 APPLE = "/hotspot-detect.html"
@@ -301,16 +302,54 @@ def test_fetching_the_large_collection(artist, studio, monkeypatch):
 
 
 # -- audio inputs ------------------------------------------------------------------------------------
-def test_choosing_an_input_and_a_speaker(artist, studio):
-    studio.ears.found = [Input("line", "TASCAM", "line"), Input("computer:1", "Laptop", "computer")]
-    studio.ears.speakers = [("jack", "Headphone jack")]
-    for number, code, after in (("line", 200, "line"), ("gone", 400, "line"), (None, 400, "line"), (["line"], 400, "line"), ("", 200, "")):
-        assert artist.post("/api/audio", {"action": "input", "id": number}).code == code and studio.input == after
-    listed = {sound["id"]: sound["known"] for sound in artist.get("/api/status").json["audio"]["inputs"]}
-    assert listed == {"line": True, "computer:1": False}
-    assert artist.post("/api/audio", {"action": "input", "id": "computer:1"}).code == 200 and studio.computers == {"computer:1": "Laptop"}
-    for number, code, after in (("jack", 200, "jack"), ("off", 200, "off"), ("moon", 400, "off"), ("", 200, "")):
-        assert artist.post("/api/audio", {"action": "speaker", "id": number}).code == code and studio.speaker == after
+@pytest.fixture
+def mixing(studio, monkeypatch):
+    """A studio with a recorder, a webcam, a phone, a computer that nobody knows yet, and two outputs."""
+    for name in "record", "player":
+        monkeypatch.setattr(ears, name, getattr(ears, name))
+    band = Band(studio.ears, (LINE, WEBCAM, PHONE))
+    studio.ears.found.append(Input("computer:9", "Laptop", "computer"))        # somebody in the network
+    band.play(0.3)
+    return studio
+
+
+def test_mixing_from_the_page(artist, mixing):
+    def do(action, **facts):
+        return artist.post("/api/audio", {"action": action, **facts}).code
+
+    sounds = mixing.sounds
+    status = artist.get("/api/status").json["audio"]
+    assert [one["name"] for one in status["channels"]] == [LINE.name, WEBCAM.name, PHONE.name] and status["auto"] and status["usual"] and status["strangers"] == [{"id": "computer:9", "name": "Laptop"}]
+    assert do("set", id="line", set={"level": -6, "bass": 3, "mute": True}) == 200 and sounds.channel("line")["level"] == -6 and sounds.channel("line")["mute"]
+    assert do("picture", id="webcam", on=True) == 200 and set(sounds.chosen) == {"webcam", PHONE.id}
+    assert do("only", id="line") == 200 and sounds.chosen == ["line"] and do("auto") == 200 and sounds.auto
+    assert do("default", id="line") == 200 and sounds.channel("line")["level"] == 0
+    assert do("output", id="jack", on=True) == 200 and sounds.out == ["hdmi", "jack"] and do("usual") == 200 and sounds.out is None
+    assert do("way", id="jack", set={"late": 30}) == 200 and sounds.way("jack")["late"] == 30 and do("master", level=-3) == 200 and sounds.master == -3
+    assert do("use", id="computer:9") == 200 and mixing.computers["computer:9"] == "Laptop"
+    assert do("remove", id="line") == 409, "it is plugged in"
+    mixing.ears.found = [WEBCAM]
+    assert do("remove", id="line") == 200 and "line" not in sounds.places
+
+
+@pytest.mark.parametrize("wrong", [
+    {"action": "set", "id": "line", "set": {"nothing": 1}}, {"action": "set", "id": "line", "set": {"level": "loud"}}, {"action": "set", "id": "line", "set": 5}, {"action": "set", "id": "gone", "set": {"level": 1}},
+    {"action": "picture", "id": "line", "on": "yes"}, {"action": "output", "id": "moon", "on": True}, {"action": "way", "id": "jack", "set": {"late": None}}, {"action": "master"}, {"action": "master", "level": "x"},
+    {"action": "only", "id": ["line"]}, {"action": "input"}, {}, {"action": "test", "id": "moon"}, {"action": "click", "on": 1},
+])
+def test_what_makes_no_sense_changes_nothing_at_the_mixer(artist, mixing, wrong):
+    before = mixing.sounds.saved()
+    answer = artist.post("/api/audio", wrong)
+    assert answer.code == 400 and answer.json["error"] and mixing.sounds.saved() == before
+
+
+def test_the_meters_come_as_a_stream(artist, mixing):
+    connection = http.client.HTTPConnection("127.0.0.1", artist.port, timeout=5)
+    connection.request("GET", "/api/meters", headers={"Cookie": artist.cookie, "Host": "127.0.0.1"})
+    answer = connection.getresponse()
+    lines = [json.loads(answer.readline()) for _ in range(3)]
+    connection.close()
+    assert set(lines[-1]) == {"in", "out", "sum", "picture"} and lines[-1]["in"]["line"][0] > 0.01
 
 
 def test_searching_for_inputs_and_playing_a_test_sound(artist, studio, monkeypatch):
@@ -319,7 +358,7 @@ def test_searching_for_inputs_and_playing_a_test_sound(artist, studio, monkeypat
     assert artist.post("/api/audio", {"action": "scan"}).code == 200 and asked == [True]
     answer = artist.post("/api/audio", {"action": "test"})
     assert answer.code == 409 and "output" in answer.json["error"], "there is none"
-    monkeypatch.setattr(studio.ears, "test", lambda: True)
+    monkeypatch.setattr(studio.ears, "test", lambda _device: True)
     assert artist.post("/api/audio", {"action": "test"}).code == 200
 
 

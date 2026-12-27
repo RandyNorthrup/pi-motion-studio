@@ -10,7 +10,11 @@ KEPT = 4096             # bytes that the system may hold back for a slow device.
 
 
 class Refused(ValueError):
-    """What somebody wants is not possible, and why."""
+    """What somebody wants is not possible, and why. ``code`` is for the browser: 409 if it would be right at another time."""
+
+    def __init__(self, why, code=400):
+        super().__init__(why)
+        self.code = code
 
 
 def _known(things, number):
@@ -52,7 +56,7 @@ def _act(studio, data):  # noqa: C901, PLR0912 (a table of what there is)
         sounds.restore(_known(channels, number))
     elif action == "remove":
         if channels[_known(channels, number)]["there"]:
-            raise Refused("Unplug it first")
+            raise Refused("Unplug it first", 409)
         sounds.forget(number)
     elif action == "output":
         sounds.switch(_known(devices, number), _switch(data), ears.speakers)
@@ -64,14 +68,14 @@ def _act(studio, data):  # noqa: C901, PLR0912 (a table of what there is)
         sounds.set_master(data.get("level"))
     elif action == "test":
         if not ears.test(number and _known(devices, number)):
-            raise Refused("This output is busy, or nothing is connected to it")
+            raise Refused("This output is busy, or nothing is connected to it", 409)
     elif action == "click":
         ears.click(_switch(data))
     elif action == "scan":
         ears.look(again=True)
     elif action == "visible":
         if not (ears.bluetooth and ears.bluetooth.show(_switch(data))):
-            raise Refused("Bluetooth is not available")
+            raise Refused("Bluetooth is not available", 409)
     elif action == "forget":
         if not (ears.bluetooth and ears.bluetooth.forget(number)):
             raise Refused("This is not there any more")
@@ -85,7 +89,7 @@ def post_audio(handler, data):
     try:
         _act(handler.studio, data)
     except (ValueError, TypeError, OverflowError) as error:
-        handler.refuse(400, str(error) or "That is not possible")
+        handler.refuse(getattr(error, "code", 400), str(error) or "That is not possible")
         return
     handler.json({"ok": True})
 
