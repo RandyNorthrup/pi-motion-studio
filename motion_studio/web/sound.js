@@ -332,7 +332,13 @@ function showAudio({ strangers = [], bluetooth, visible, phones = [], clicks }) 
 $("mixer-auto").onclick = () => audio({ action: "auto", on: !status.audio.auto });
 $("mixer-trouble").lastElementChild.onclick = () => audio({ action: "mend" });
 $("out-usual").onclick = () => audio({ action: "usual" });
-$("clicks").onclick = () => audio({ action: "click", on: !status.audio.clicks });
+/* Whoever goes to another page does not want to hear the clicks any more that this one has begun. */
+let clicking = false;
+function endClicks() {
+  if (clicking) audio({ action: "click", on: false });
+  clicking = false;
+}
+$("clicks").onclick = () => { clicking = !status.audio.clicks; audio({ action: "click", on: clicking }); };
 $("scan").onclick = async () => {
   const before = new Set((status.audio.channels || []).filter((each) => each.there).map((each) => each.id));
   toast("Searching…");

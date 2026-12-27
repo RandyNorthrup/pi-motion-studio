@@ -85,6 +85,7 @@ class Ears:
         self._idle, self._ours, self.lag = True, False, 0.0             # for ``listen``, which must not wait for that lock: nobody can be heard, it comes out of our own speakers, and how late those are in seconds
         self.bluetooth = self.link = None
         self.beat = None                # somebody who finds the beat in the sound, with ``hear`` and ``forget``
+        self._seen_trouble = None, None         # the answer of ``trouble``, and for what it was
         self._asked, self._look, self._over, self._cards, self._worker = threading.Event(), True, False, None, None
         self.sounds.changed = self._changed
         if not invent:
@@ -351,6 +352,12 @@ class Ears:
     # -- why nothing can be heard ------------------------------------------------------------------
     def trouble(self):
         """What somebody has set that keeps the picture or the speakers silent, as a ``Trouble``. None if it is nothing like that."""
+        seal = self.seal()
+        if seal != self._seen_trouble[0]:       # the menus ask in every frame
+            self._seen_trouble = seal, self._find_trouble()
+        return self._seen_trouble[1]
+
+    def _find_trouble(self):
         with self._lock:
             sounds, moving = self.sounds, [number for number in self.heard if number in self._lines]
             if not self._sounding(moving) and not set(moving) & set(sounds.chosen):         # another one takes its place at once, if there is one that sounds

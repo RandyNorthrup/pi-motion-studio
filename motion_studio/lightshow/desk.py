@@ -130,7 +130,7 @@ class Desk:
             Button("Sensitivity", lambda: f"{studio.show_sensitivity} %", lambda: self._set("show_sensitivity", REACTIONS, 1, around=True),
                    lambda by: self._set("show_sensitivity", REACTIONS, by), "How strongly the visuals react to the music. More for quiet music, less for loud music.", "show_sensitivity"),
             Button("Sound", self._input, lambda: self.do("sound"), self._listen,
-                   lambda: f"What the show listens to{f', now {source.input.name}' if (source := self.lights.ears.source) else ''}. Press for all inputs, phones and outputs. Up and down: another input.", lambda: studio.choose_input("") or "Automatic"),
+                   self._about_sound, lambda: studio.choose_input("") or "The best input"),
             Button("Library", lambda: "Browse", lambda: self.do("list"), None, "All visuals as pictures. Search by name or number, and choose one."),
             Button("Shows", lambda: CATALOG[on].title if (on := studio.shows.on()) else "Choose", lambda: self.do("ready"), None,
                    lambda: "Complete light shows for parties, weddings and concerts. Choose one, type a name, and make it yours." if not studio.shows.on() else "The show that is on: go to its next part, change its words, or end it. And all other shows."),
@@ -193,7 +193,7 @@ class Desk:
     def _input(self):
         """The input in as many words as its button has room for."""
         source = self.lights.ears.source
-        name = source.input.name if source else "None"
+        name = "Silent" if self.lights.ears.trouble() else source.input.name if source else "None"
         if self._called[0] != name:
             room = next(wide for button, (_, wide) in zip(self.buttons, self._bar_places(), strict=True) if button.caption == "Sound") - 12
             words = name.split()
@@ -201,6 +201,12 @@ class Desk:
                 words.pop()
             self._called = name, " ".join(words)
         return self._called[1]
+
+    def _about_sound(self):
+        source, trouble = self.lights.ears.source, self.lights.ears.trouble()
+        if trouble:
+            return f"{trouble.text}. Nothing can be heard because of that. Press for the mixer, where one more press ends it."
+        return f"What the show listens to{f', now {source.input.name}' if source else ''}. Press for all inputs, phones and outputs. Up and down: another input."
 
     def _listen(self, by):
         """Go to another audio input."""
@@ -710,6 +716,7 @@ class Desk:
         inputs.update(dt)
         pressed, typed, drags, wheel = inputs.take()
         self.idle = 0.0 if pressed or typed or wheel or moved else self.idle + dt
+        self.sound.rest()
         if self.open in ("map", "effects", "sound") and (drags or inputs.touches or any(inputs.stick(axis) for axis in range(4))):
             self.idle = 0.0
         under, mapping = self._behind[0] if self.open == "help" else self.open, self._sets_up

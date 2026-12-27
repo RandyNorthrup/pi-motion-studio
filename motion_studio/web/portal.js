@@ -454,6 +454,7 @@ async function judge(action, on) {
 
 /* ---------- events ---------- */
 function openTab(name) {
+  if (name !== "sound" && csrf) endClicks();
   document.body.dataset.tab = name;
   all("#tabs button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.tab === (name === "ready" ? "show" : name))));      // the ready shows belong to the show
   scrollTo(0, 0);

@@ -57,7 +57,7 @@ ABOUT = {
     "defaults": "Everything on this page as in the beginning.", "remove": "It is not connected. This takes it from the mixer, with everything that was set for it.",
     "on": "The speakers get their sound here.", "volume": "How loud this output is.", "late": "Later than the others, for speakers that are heard too early.", "test": "Two short notes at this output.",
     "pair": "Then open the Bluetooth settings of the phone and choose Motion Studio.", "phone": "Press twice to forget this phone. It has to be connected anew after that.",
-    "clicks": "One click a second at all outputs. The picture should jump exactly when you hear one.", "offset": "If the picture comes too late, move this to the right.",
+    "clicks": "One click a second at all outputs. The picture below should jump exactly when you hear one.", "offset": "If the picture comes too late, move this to the right.",
 }
 LABELS = {
     "level": "Level", "gain": "Gain", "low_cut": "Low cut", "bass": "Bass", "middle": "Middle", "middle_at": "Middle frequency", "treble": "Treble", "side": "Sides", "pan": "Balance",
@@ -99,7 +99,7 @@ class SoundDesk(Rows):
         self._trouble, self._quiet = None, {}               # why nothing can be heard, and why one of them cannot, by its id
         self._scan, self._before, self._heard, self._sure = 0.0, set(), 0.0, ("", 0.0)
         self._lights, self._clips = {}, {}                  # where each meter is, and [how often it was too loud, until when that is shown]
-        self._drawn = 0.0
+        self._drawn, self._clicks = 0.0, False              # ``_clicks``: this page has begun them
 
     @property
     def ears(self):
@@ -219,7 +219,7 @@ class SoundDesk(Rows):
 
     def _together(self):
         studio, ears = self.studio, self.ears
-        yield Row("clicks", "One click a second", "On" if ears.clicking else "Off", ABOUT["clicks"], lambda: ears.click(not ears.clicking), lit=ears.clicking)
+        yield Row("clicks", "One click a second", "On" if ears.clicking else "Off", ABOUT["clicks"], lambda: self._click(not ears.clicking), lit=ears.clicking)
         yield self._number("offset", "Picture ahead of the sound", studio.sync_offset, range(-500, 501, 10), f"{studio.sync_offset:+} ms" if studio.sync_offset else "0 ms", lambda value: studio.apply({"sync_offset": value}), 0)
 
     # -- kinds of rows ----------------------------------------------------------------------------------
@@ -301,7 +301,18 @@ class SoundDesk(Rows):
             self.ears.look()
         self.desk.later(lambda: self.ears.bluetooth.forget(address), told)
 
+    def _click(self, on):
+        self._clicks = on
+        self.ears.click(on)
+
+    def rest(self):
+        """In each frame: nobody needs the clicks any more who has left the page about them."""
+        if self._clicks and (self.desk.open != "sound" or self.open != "together"):
+            self._click(False)
+
     def _test(self, device):
+        name = next((speaker.name for speaker in self.ears.speakers if speaker.id == device), "")
+        self.studio.set_toast(f"Two notes play at {name}")
         self.desk.later(lambda: self.ears.test(device), lambda worked: None if worked else self.studio.set_toast("This output is busy, or nothing is connected to it", "bad", 4.0))
 
     def press(self, what):
@@ -421,7 +432,7 @@ class SoundDesk(Rows):
         trouble = self.trouble and (self.trouble.text, f"{inputs.say('Press left stick', 'E', 'Tap here')}: {self.trouble.end}")
         text, color, until = self.studio.toast
         note = (text, color) if text and until > now else (inputs.told(row.about), None)
-        page = 1.0, self._title(), *self._head(source, bool(source) and now - self._heard > QUIET), trouble, shown, row.key, note, self._part(seen), self._hints(), inputs.touched
+        page = 1.0, self._title(), *self._head(source, bool(source) and now - self._heard > QUIET), trouble, shown, row.key, note, self._part(seen), self._hints(), inputs.touched, self.open == "together"
         self.gfx.keep("sound", page, lambda: self._paint(*page), alpha)
         self._draw_meters(seen, level, now, alpha)
 
@@ -445,9 +456,14 @@ class SoundDesk(Rows):
                     color = RED if known[1] > now else SOFT if key in self._quiet else AMBER if at > 0.8 else GREEN
                     gfx.rect(begin, y + 8 + side * 6, self.track * at, 4, color, alpha)
 
-    def _paint(self, alpha, title, says, warns, trouble, rows, chosen, note, place, hints, finger):
+    def _paint(self, alpha, title, says, warns, trouble, rows, chosen, note, place, hints, finger, free):
         gfx, begin, edge = self.gfx, self.left, self.left + self.wide
-        gfx.screen(BLACK, 0.92 * alpha)
+        if free:        # the picture is what somebody has to look at here
+            high = self.first + len(rows) * self.step - self.step / 2 + 12
+            gfx.rect(0, 0, W, high, BLACK, 0.92 * alpha)
+            gfx.rect(0, H - 80, W, 80, BLACK, 0.92 * alpha)
+        else:
+            gfx.screen(BLACK, 0.92 * alpha)
         gfx.text(title, begin, 54, 38, WHITE, align=0.0, alpha=alpha, fit=self.fader - 20)
         if trouble:
             self._paint_trouble(*trouble, alpha)

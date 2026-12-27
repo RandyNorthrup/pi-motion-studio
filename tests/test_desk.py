@@ -2,6 +2,7 @@
 
 from dataclasses import asdict
 import math
+import threading
 import time
 from types import SimpleNamespace
 
@@ -990,6 +991,11 @@ def test_what_silences_everything_is_named_and_ends_in_one_press(sound, monkeypa
     player.press("B")
     player.pull("TRIGGERLEFT")
     assert {f"Solo is on: {WEBCAM.name}", "Press left stick: End Solo", "Silent: Solo is on elsewhere"} <= words() and "Now: " not in " ".join(words())
+    player.press("B")
+    player.desk.do("bar")
+    button = player.desk.buttons[player.desk.focus]
+    assert button.caption == "Sound" and button.value() == "Silent" and button.about().startswith(f"Solo is on: {WEBCAM.name}. ")
+    player.press("A")
     player.press("LEFTSTICK")
     assert not own.channel("webcam")["solo"] and not sound.desk.trouble and f"Now: {LINE.name}" in words()
     go(sound, LINE.name, "Y")
@@ -1166,14 +1172,17 @@ def test_a_device_that_is_gone_can_be_removed(sound):
     assert not sound.desk.open, "there is nothing left to show"
 
 
-def test_a_controller_sets_the_outputs(sound):
-    own, studio = sound.own, sound.stage.studio
+def test_a_controller_sets_the_outputs(sound, monkeypatch):
+    own, studio, over = sound.own, sound.stage.studio, threading.Event()
+    monkeypatch.setattr(sound.ears, "test", lambda device: over.wait(5) and sound.done.append(("test", device)))
     go(sound, "Audio jack", "X")
     assert own.outputs(sound.ears.speakers) == ["hdmi", "jack"]
     go(sound, "Audio jack")
     go(sound, "Later", "DPAD_RIGHT", "DPAD_RIGHT")
     assert own.way("jack")["late"] == 10
     go(sound, "Play a test sound")
+    assert studio.toast[0] == "Two notes play at Audio jack", "whoever hears nothing knows where to listen"
+    over.set()
     assert sound.stage.run(3, until=lambda: "busy" in studio.toast[0]) and ("test", "jack") in sound.done
     go(sound, "On")
     assert own.outputs(sound.ears.speakers) == ["hdmi"]
@@ -1189,6 +1198,13 @@ def test_a_controller_sets_the_outputs(sound):
     go(sound, "Picture ahead of the sound", "DPAD_RIGHT")
     assert studio.sync_offset == 10 and not sound.ears.clicking
     studio.reset("sync_offset")
+    for leave in "B", "START":
+        go(sound, "One click a second")
+        assert sound.ears.clicking and sound.desk.open == "together"
+        sound.player.press(leave)
+        assert not sound.ears.clicking, "they end with the page about them"
+        if leave == "B":
+            go(sound, "Picture and sound together")
 
 
 def test_the_shoulders_set_how_much_the_picture_reacts(sound):

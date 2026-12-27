@@ -524,6 +524,15 @@ def test_sliders_like_the_places_that_matter(guest, mixing):
     assert "40 Hz" in words and "Middle frequency" in words and "Center" in words
 
 
+def test_the_clicks_end_when_somebody_goes_to_another_page(guest, mixing):
+    page = guest(tab="sound")
+    page.until("$('mixer-out').childElementCount")
+    page.tap("Play one click a second")
+    page.arrives(lambda: page.studio.ears.clicking)
+    page.tap("Show", "#tabs")
+    page.arrives(lambda: not page.studio.ears.clicking)
+
+
 def test_what_can_be_heard_but_is_silent_is_said(guest, mixing):
     page = guest(tab="sound")
     page.until("$('mixer-now').textContent.includes('Now: ')")
