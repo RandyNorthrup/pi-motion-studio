@@ -58,22 +58,28 @@ def get_eye(handler, _query):
         return
     with line:
         try:
-            codecs, piece = _facts(line)
+            facts = _facts(line)
         except (OSError, ValueError, KeyError) as error:
             log.info("no video of the projection: %s", error)
-            handler.refuse(503, "There is no video at the moment")
-            return
-        handler.close_connection = True
-        handler.send_response(200)
-        for name, value in ("Content-Type", f'video/mp4; codecs="{codecs}"'), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("Connection", "close"):
-            handler.send_header(name, value)
-        handler.end_headers()
-        out = handler.connection
-        out.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        out.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, KEPT)
-        try:
-            out.sendall(piece)          # maybe nothing yet
-            while handler.studio.running and (piece := line.recv(CHUNK)):
-                out.sendall(piece)
-        except OSError as error:        # the page is closed, or the network is gone
-            log.debug("the video has ended: %s", error)
+            facts = None
+        if facts:
+            _hand_on(handler, line, *facts)
+    if not facts:       # only now, because the page may ask again at once, and by then the line has to be free
+        handler.refuse(503, "There is no video at the moment")
+
+
+def _hand_on(handler, line, codecs, piece):
+    handler.close_connection = True
+    handler.send_response(200)
+    for name, value in ("Content-Type", f'video/mp4; codecs="{codecs}"'), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("Connection", "close"):
+        handler.send_header(name, value)
+    handler.end_headers()
+    out = handler.connection
+    out.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    out.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, KEPT)
+    try:
+        out.sendall(piece)          # maybe nothing yet
+        while handler.studio.running and (piece := line.recv(CHUNK)):
+            out.sendall(piece)
+    except OSError as error:        # the page is closed, or the network is gone
+        log.debug("the video has ended: %s", error)

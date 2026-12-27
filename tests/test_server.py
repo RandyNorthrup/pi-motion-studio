@@ -783,8 +783,8 @@ def test_the_pictures_of_the_ready_shows(artist, phone):
 class Line:
     """What Pi Home sends: a line about the video, and then the video in pieces."""
 
-    def __init__(self, *pieces):
-        self.pieces, self.closed = list(pieces), 0
+    def __init__(self, *pieces, slow=0.0):
+        self.pieces, self.closed, self.slow = list(pieces), 0, slow
 
     def recv(self, _most):
         if not self.pieces:
@@ -798,6 +798,7 @@ class Line:
         return self
 
     def __exit__(self, *_):
+        time.sleep(self.slow)
         self.closed += 1
 
 
@@ -812,7 +813,7 @@ def test_the_video_of_the_projection_is_handed_on(artist, monkeypatch, pieces):
     assert answer.headers["Connection"] == "close" and line.closed == 1
 
 
-@pytest.mark.parametrize("line", [Line(), Line(b"no facts\n"), Line(b"{}\n"), Line(TimeoutError("too late"))], ids=["nothing", "nonsense", "no format", "too late"])
+@pytest.mark.parametrize("line", [Line(slow=0.2), Line(b"no facts\n"), Line(b"{}\n"), Line(TimeoutError("too late"))], ids=["nothing", "nonsense", "no format", "too late"])
 def test_without_a_video_the_page_is_told_so(artist, monkeypatch, line):
     monkeypatch.setattr(web.eye, "look", lambda: line)
     answer = artist.get("/live.mp4")
