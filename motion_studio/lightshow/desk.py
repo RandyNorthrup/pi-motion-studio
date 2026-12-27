@@ -154,7 +154,8 @@ class Desk:
         return picture is not None and picture.id in self.lights.library.liked
 
     def _number(self):
-        return "Its own" if self.away() else f"#{self.lights.picture.id}" if self.lights.picture else ""
+        ahead = self.lights.ahead if self.lights.loading else None
+        return "Its own" if self.away() else f"#{ahead[0] if ahead else self.lights.picture.id}" if self.lights.picture else ""
 
     def _whose(self):
         """Who has the projection while the visual of the show cannot be seen."""
@@ -829,6 +830,9 @@ class Desk:
         if self.lights.library is not None and self.open:
             {"bar": self._draw_bar, "list": self._draw_list, "help": self._draw_help, "map": self.map.draw, "keys": self._draw_keys,
              "sound": self.sound.draw, "shapes": self.shapes.draw, "effects": self.effects.draw, "ready": self.ready.draw}[self.open](self.shown)
+        if self.lights.loading and not self.open and not self.studio.live:
+            said = f"Loading {self.lights.loading}"
+            self.gfx.keep("loading", (said,), lambda: self._paint_loading(said))
         pointing = self.studio.pointing
         if pointing and self.studio.outlines and not self.open and not self.studio.live and self.studio.plans.on:
             left = pointing[2] - monotonic()
@@ -842,13 +846,21 @@ class Desk:
             self.gfx.draw(self.gfx.disc, x, y, 18, color=BLACK, alpha=0.8 * alpha)
             self.gfx.draw(self.gfx.disc, x, y, 10, color=WHITE, alpha=alpha)
 
+    def _paint_loading(self, said):
+        """Somebody has pressed something, and the picture takes a moment. So it says at once what comes."""
+        gfx = self.gfx
+        wide = min(620.0, gfx.width(said, 24)) + 36
+        gfx.plate(22 + wide / 2, H - 40, wide, 44, PANEL, 0.9, 4)
+        gfx.text(said, 40, H - 40, 24, WHITE, align=0.0, fit=584)
+
     def _draw_bar(self, alpha):
         studio, picture = self.studio, self.lights.picture
         buttons = [(button.caption() if callable(button.caption) else button.caption, button.value(), button.caption == self._beat_from, bool(button.change), bool(button.idle and button.idle())) for button in self.buttons]
         beat = int(studio.clock.bar_position) if studio.clock and studio.clock.tempo else None
         button = self.buttons[self.focus]
         about = button.idle and button.idle() or (button.about() if callable(button.about) else button.about)
-        shown = 1.0, self._whose() if self.away() else f"#{picture.id}  {picture.name}" if picture else "", about, self.hint(), studio.live, studio.blackout, self.focus, beat, self.inputs.touched, buttons
+        name = self._whose() if self.away() else f"Loading {self.lights.loading}" if self.lights.loading else f"#{picture.id}  {picture.name}" if picture else ""
+        shown = 1.0, name, about, self.hint(), studio.live, studio.blackout, self.focus, beat, self.inputs.touched, buttons
         self.gfx.keep("bar", shown, lambda: self._paint_bar(*shown), alpha, (1 - alpha) * 24)
 
     def hint(self):
@@ -860,7 +872,7 @@ class Desk:
     def _paint_bar(self, alpha, name, about, hint, live, blackout, focus, now, finger, buttons):
         gfx, y, places = self.gfx, BAR_Y, self._bar_places()
         gfx.rect(0, y - 110, W, H, PANEL, 0.95 * alpha)
-        gfx.text(name, 22, y - 86, 24, SOFT, align=0.0, alpha=alpha, fit=W - 520)
+        gfx.text(name, 22, y - 86, 24, AMBER if name.startswith("Loading ") else SOFT, align=0.0, alpha=alpha, fit=W - 520)
         gfx.text(hint, W - (104 if live else 22), y - 86, 20, SOFT, align=1.0, alpha=alpha, fit=420)
         gfx.text(gfx.told(about, buttons[focus][1], 25, places[focus][1] - 12), 22, y - 53, 25, WHITE, align=0.0, alpha=alpha, fit=W - 44)
         if live:

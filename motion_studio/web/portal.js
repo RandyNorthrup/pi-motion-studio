@@ -238,7 +238,7 @@ function show() {
   const now = status.show || {};
   picture($("now-picture"), now.id);
   const coming = now.coming || asked.id === now.id && asked.until > Date.now();
-  text("now-name", !now.name ? "Loading visuals…" : coming ? "The visual that you want is loading…" : `#${now.id}  ${now.name}`);
+  text("now-name", !now.name ? "Loading visuals…" : coming ? `${now.loading || "The visual that you want"} is loading…` : `#${now.id}  ${now.name}`);
   const away = status.mapping?.show === false;        // the mapping or a ready show has visuals of its own, so nobody sees this one
   for (const id of ["back", "next", "like", "hide"]) $(id).disabled = !now.id || id === "back" && now.first && !coming && !away || away && (id === "like" || id === "hide");
   $("like").setAttribute("aria-pressed", String(Boolean(now.liked)));

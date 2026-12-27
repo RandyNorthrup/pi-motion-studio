@@ -186,6 +186,11 @@ class Library:
         rows = self._rows("id", "key = ?", (key,))
         return rows[0][0] if rows else None
 
+    def name(self, number):
+        """The name of a picture, without the rest of it. "" if there is none."""
+        rows = self._rows("name", "id = ?", (number,))
+        return rows[0][0] if rows else ""
+
     def search(self, text="", pool="all", page=0, size=PAGE):
         """One page of a list for the controls, and how many pictures the whole list has. Without a text, the best come first.
 

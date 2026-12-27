@@ -430,3 +430,66 @@ def test_what_needs_a_layer_below_is_only_offered_to_layers(stage, player):
         desk.effects.group = GROUPS.index("Cut out")
         assert ("dark" in [row.key for row in desk.effects.rows]) is there
         desk.effects.forget()
+
+
+# -- one visual after the other --------------------------------------------------------------------
+def slowly(lights, monkeypatch):
+    """A Raspberry Pi takes a moment for a visual: none begins before the list that comes back is emptied."""
+    held = [True]
+    monkeypatch.setattr(lights, "_may_begin", lambda: not held)
+    return held
+
+
+def test_quick_presses_count_and_each_says_at_once_what_comes(stage, player, monkeypatch):
+    lights, studio = stage.show.lights, stage.studio
+    studio.apply({"show_order": "loop"})
+    stage.run(0.1)
+    order, held = lights.library.ids("all"), slowly(lights, monkeypatch)
+    at = order.index(lights.picture.id)
+    for step in 1, 2, 3:
+        studio.show_wish = "next"
+        coming = order[(at + step) % len(order)]
+        assert stage.run(5, until=lambda coming=coming: lights.ahead and lights.ahead[0] == coming)
+        assert lights.loading == f"#{coming}  {lights.library.name(coming)}" and lights.picture.id == order[at]
+    assert f"Loading #{coming}" in words(stage)
+    time.sleep(0.25)
+    stage.run(0.05)
+    assert studio.show["loading"] == lights.loading, "phones show it too"
+    player.press("START")
+    stage.run(0.5)
+    assert f"Loading #{coming}" in words(stage) and player.desk._number() == f"#{coming}"
+    player.press("B")
+    studio.apply({"live": True})
+    assert "Loading" not in words(stage), "the audience does not see it"
+    held.clear()
+    assert stage.run(5, until=lambda: lights.picture.id == coming) and not lights.loading
+    studio.show_wish = "back"
+    assert stage.run(5, until=lambda: lights.picture.id == order[at]), "only what was on is in the history"
+
+
+def test_back_takes_back_what_is_still_loading(stage, player, monkeypatch):
+    lights, studio = stage.show.lights, stage.studio
+    studio.apply({"show_order": "shuffle"})
+    on, held = lights.picture.id, slowly(lights, monkeypatch)
+    studio.show_wish = "next"
+    assert stage.run(5, until=lambda: lights._getting_ready and lights.loading)
+    studio.show_wish = "back"
+    stage.run(0.2)
+    held.clear()
+    stage.run(1)
+    assert lights.picture.id == on and not lights.loading and not lights.ahead
+
+
+def test_a_number_that_does_not_exist_does_not_change_what_follows(stage, player):
+    lights, studio = stage.show.lights, stage.studio
+    studio.apply({"show_order": "loop"})
+    order = lights.library.ids("all")
+    studio.show_wish = order[2]
+    assert stage.run(5, until=lambda: lights.picture.id == order[2])
+    studio.apply({"show_order": "loop"})
+    studio.show_wish = 999999
+    stage.run(0.5)
+    studio.apply({"show_order": "loop"})
+    assert not lights.loading and not lights.ahead
+    studio.show_wish = "next"
+    assert stage.run(5, until=lambda: lights.picture.id != order[2]) and lights.picture.id == order[3 % len(order)]

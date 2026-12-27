@@ -30,6 +30,7 @@ class LightShow(Player):
         self._watched, self._took = 0.0, 0.0
         self._probes, self._display = [], ([], [])      # milliseconds for a frame of a new visual, and to put a picture on the display in both ways
         self._asked, self._nothing = False, ""          # whether somebody waits for the next one, and why there is none
+        self._onward = False                            # and whether that is one that has not been on before
         self._bar = None                                # the bar in which the next one has begun to wait
         self._told = self._last = 0.0
         self.rig = Rig()                                # time, beat and music for all effects
@@ -60,6 +61,16 @@ class LightShow(Player):
     def seconds(self):
         return self.studio.show_seconds
 
+    @property
+    def _on_its_way(self):
+        return self._coming is not None or self._getting_ready is not None
+
+    @property
+    def loading(self):
+        """What somebody waits for: "#number  name", or only "Another visual" until it has been chosen. Nothing if nobody waits."""
+        ahead = self.ahead
+        return "" if not (self._asked and self._on_its_way) else f"#{ahead[0]}  {ahead[1]}" if ahead else "Another visual"
+
     # -- choosing ------------------------------------------------------------------------------
     def _next(self, choice=None):
         """The number of the visual that follows. None if there is nothing to show."""
@@ -68,9 +79,10 @@ class LightShow(Player):
         return number
 
     def _choice(self):
-        """The next one of the list in a loop, otherwise a random one."""
+        """The next one of the list in a loop, otherwise a random one. Whoever asks again before one has come goes on from that one."""
         self._look()
-        on = self.picture.id if self.picture else None
+        ahead = self.ahead
+        on = ahead[0] if ahead else self.picture.id if self.picture else None
         if self.studio.show_order == "loop":
             start = self.list.index(on) + 1 if on in self.list else 0
             return next((number for number in self.list[start:] + self.list[:start] if number not in self._broken), None)
@@ -109,26 +121,34 @@ class LightShow(Player):
         # If nobody asked for just this one, the next one follows.
         if self._chosen and not self._nothing:
             self._ask(self._next)
+        else:
+            self.ahead = None
 
     def recall(self, number):
         """Bring back a visual that was on, without holding it. If it still is, it stays."""
         self._asked = self.picture is None or self.picture.id != number
         self._coming = self._getting_ready = None
+        self.house.worker.submit(setattr, self, "ahead", None)      # after the one that is being chosen just now
         if self._asked:
             self._ask(number)
 
     def _choose(self):
         studio, wish = self.studio, self.studio.show_wish
         studio.show_wish = None
-        self._asked |= wish is not None
-        if wish == "back":
+        waited, self._asked = self._asked, self._asked or wish is not None
+        if wish is not None:
+            onward, self._onward, self._told = self._onward and waited and self._on_its_way, wish in ("next", "random"), 0.0
+        if wish == "back" and onward and self.past:     # not that one, then
+            self.recall(self.past[-1])
+        elif wish == "back":
             # The one that comes is the last of the past at once, so that somebody can go back several steps without waiting for each.
             self.past = [number for number in self.past if number not in self._broken]
             if len(self.past) > 1:
                 self.past.pop()
                 self._ask(self.past[-1])
         elif wish == "next":
-            self._ask(self._next)
+            if waited or not self._on_its_way:      # the one that comes by itself comes at once now
+                self._ask(self._next)
         elif wish == "random":
             self._ask(lambda: self._next(self._random))
         elif wish is not None:
@@ -152,7 +172,7 @@ class LightShow(Player):
     def _begin(self, picture, effects, _seconds=0.0, _way="melt"):
         seconds = min(SHORT if self._asked or self.now is None else MELT, self.studio.show_seconds * PART)
         super()._begin(picture, effects, seconds, self.studio.show_change)
-        self._asked, self._bar = False, None
+        self._asked, self._bar = self._asked and self._coming is not None, None     # somebody may wait for one more already
         self.studio.remember_visual(picture.key)
         if self.past[-1:] != [picture.id]:
             self.past = [*self.past[-PAST:], picture.id]
@@ -285,7 +305,7 @@ class LightShow(Player):
             "id": picture.id if picture else None, "name": picture.name if picture else "", "liked": bool(picture and picture.id in self.library.liked),
             "left": None if self.now is None or self.studio.show_order == "one" else max(0, round(self.studio.show_seconds - self.now.age)),
             "level": round(self.ears.loudness.level, 2), "own": self.library.own,
-            "coming": self._asked and (self._coming is not None or self._getting_ready is not None), "first": len(self.past) < 2,
+            "coming": bool(self.loading), "loading": self.loading, "first": len(self.past) < 2,
         }
 
     def close(self):
