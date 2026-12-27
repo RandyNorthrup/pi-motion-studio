@@ -535,17 +535,16 @@ def test_the_clicks_end_when_somebody_goes_to_another_page(guest, mixing):
 
 
 def test_what_can_be_heard_but_is_silent_is_said(guest, mixing):
+    """In the words of the projection, and with its name, because another one may be loud at the same moment."""
     page = guest(tab="sound")
     page.until("$('mixer-now').textContent.includes('Now: ')")
-    page.js("() => { heardAt -= QUIET; }")
-    page.until("$('mixer-now').textContent.includes('is connected, but ')")
-    page.js("() => { followMeters = () => {}; meterLine?.abort(); }")
-    for peak, says in (0.006, "very quiet"), (0.0009, "silent"):       # the noise of a room, and what no meter shows
-        page.js("""(peak) => {
-            loudest = { in: { "phone:AA": [0, peak, 1, 0], line: [0.5, 0.5, 1, 0] }, picture: 0 };
-            shownAt = 0; heardAt = Date.now() - 2 * QUIET; meterLine ||= new AbortController(); cancelAnimationFrame(meterFrame); moveMeters(); showMixer();
-        }""", peak)
-        assert page.page.inner_text("#mixer-now") == f"Alex's phone is connected, but {says}. Is the music on, and the level up?"
+    for says in "very quiet", "silent":
+        page.studio.ears.quiet = f"Alex's phone is {says}"
+        page.until(f"$('mixer-now').textContent === \"Alex's phone is {says}. Is the music on, and the level up?\"")
+    page.tap("Show", "#tabs")
+    page.until("$('ear').textContent === \"Alex's phone is silent\"")
+    page.studio.ears.quiet = ""
+    page.until("$('ear').textContent === \"Alex's phone\"")
 
 
 def dialog(page, label):

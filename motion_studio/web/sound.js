@@ -12,14 +12,13 @@ const SIDE_NAMES = { both: "Stereo", mixed: "Mono", left: "Only left", right: "O
 const FIRST_SOUND = { gain: 0, low_cut: 0, bass: 0, middle: 0, middle_at: 1000, treble: 0, pan: 0, even: 0, gate: -80, late: 0 };
 const decibels = (value) => (value <= LOWEST ? "Off" : `${value > 0 ? "+" : ""}${Math.round(value * 10) / 10} dB`);
 const ALREADY = "What other apps play comes out of the speakers already. Here it only moves the picture.";
-const QUIET = 4000;                     // milliseconds without sound until somebody should know
 const sideways = (value) => (value === 0 ? "Center" : `${Math.abs(value)} % ${value < 0 ? "left" : "right"}`);
 const hertz = (value) => (value >= 1000 ? `${value / 1000} kHz` : `${value} Hz`);
 
 const ownSound = new Map();             // what somebody is changing right now: the studio may lag behind. "id name": [value, until when]
 const unsent = new Map();               // how to tell the studio the newest of what it does not know yet, in this order
 const strips = new Map();               // the parts of each strip that move, by its id
-let loudest = {}, heardAt = Date.now(), shownAt = 0, meterLine = null, meterFrame = 0, sending = false, turn = 0, more = null;      // ``shownAt``: when a meter of what moves the picture has last shown anything
+let loudest = {}, meterLine = null, meterFrame = 0, sending = false, turn = 0, more = null;
 
 const between2 = (x, from, to) => { let i = 1; while (i < TAPER.length - 1 && x > TAPER[i][from]) i++; const a = TAPER[i - 1], b = TAPER[i]; return a[to] + (Math.min(Math.max(x, a[from]), b[from]) - a[from]) / (b[from] - a[from]) * (b[to] - a[to]); };
 const faderAt = (value) => between2(value, 1, 0), faderSays = (place) => between2(place, 0, 1);
@@ -161,9 +160,9 @@ function inputState(each) {
 }
 
 /* What moves the picture, in a sentence. */
-function whatMoves({ channels = [], auto, trouble, now, missing }) {
+function whatMoves({ channels = [], auto, trouble, quiet, now, missing }) {
   if (trouble && !now) return `${trouble.text}.`;
-  if (now && !trouble && Date.now() - heardAt > QUIET) return `${now.name} is connected, but ${Date.now() - shownAt < QUIET ? "very quiet" : "silent"}. Is the music on, and the level up?`;
+  if (quiet && !trouble) return `${quiet}. Is the music on, and the level up?`;
   if (missing) return now ? `Until ${missing} is back, ${now.name} moves the picture.` : `Until ${missing} is back, the visuals move to music of their own.`;
   if (auto) return now ? `The best input that has music moves the picture. Now: ${now.name}` : "Nothing is connected, so the visuals move to music of their own.";
   const chosen = channels.filter((each) => each.picture).map((each) => each.name).join(" + ");
@@ -227,7 +226,6 @@ function showMixer() {
 function followMeters() {
   const wanted = Boolean(csrf) && document.body.dataset.tab === "sound" && !document.hidden;
   if (wanted === Boolean(meterLine)) return;
-  heardAt = Date.now();
   if (!wanted) { meterLine.abort(); meterLine = null; loudest = {}; return; }
   const own = meterLine = new AbortController();
   readMeters(own).catch(() => { /* the page is closed, or the studio has gone */ }).finally(() => { if (meterLine === own) { meterLine = null; setTimeout(followMeters, 1000); } });
@@ -263,8 +261,6 @@ function moveMeters() {
     else if (parts.clipped && Date.now() - parts.clipped > 3000) { parts.meter.box.classList.remove("clip"); parts.clipped = 0; }
     parts.clips = clips;
   }
-  if (loudest.picture > 0) heardAt = Date.now();
-  if (status.audio?.channels.some((each) => (each.picture || each.instead) && meterAt(Math.max(...(loudest.in?.[each.id] || [0]).slice(0, 2))) > 0)) shownAt = Date.now();
   $("mixer-level").style.setProperty("--level", `${Math.round((loudest.picture || 0) * 40) * 2.5}%`);
   meterFrame = requestAnimationFrame(moveMeters);
 }

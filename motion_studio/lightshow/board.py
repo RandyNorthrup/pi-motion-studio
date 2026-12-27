@@ -213,8 +213,8 @@ class Board:
         studio, plans = self.studio, self.studio.plans
         mapping, setlists = plans.mapping, plans.setlists
         ears = studio.ears
-        source, trouble = (ears.source, ears.trouble()) if ears is not None else (None, None)
-        seen = {"/sound/input": trouble.text if trouble else source.input.name if source else "No input: made-up music" if ears is not None else "", "/mapping/hint": f"Scene: {plans.name}" if plans.on and plans.name else "" if plans.on else MAPPING_OFF}
+        source, trouble, quiet = (ears.source, ears.trouble(), ears.quiet) if ears is not None else (None, None, "")
+        seen = {"/sound/input": trouble.text if trouble else quiet or source.input.name if source else "No input: made-up music" if ears is not None else "", "/mapping/hint": f"Scene: {plans.name}" if plans.on and plans.name else "" if plans.on else MAPPING_OFF}
         with_setlist = 0
         for number in range(LAYERS):
             path, layer = f"/layer/{number + 1}", self.layer(number)

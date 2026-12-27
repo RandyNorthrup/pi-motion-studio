@@ -28,7 +28,7 @@ from .mapdesk import KEYS as MAP, PATIENCE as MAP_PATIENCE, MapDesk
 from .shapepicker import ShapePicker
 from .showdesk import ReadyDesk
 from .shows import CATALOG
-from .sounddesk import KEYS as SOUND, SoundDesk
+from .sounddesk import KEYS as SOUND, MUSIC_ON, SoundDesk
 from .sync.clock import KINDS
 from .sync.hub import STEP
 
@@ -87,10 +87,10 @@ def _seconds(value):
     return f"{value} s" if value < 60 else f"{value / 60:g} min"
 
 
-def step(values, now, by, *, around=False):
-    """The value ``by`` places further on, beginning at the one closest to ``now``."""
-    at = min(range(len(values)), key=lambda i: abs(values[i] - now)) if isinstance(now, (int, float)) else values.index(now)
-    return values[(at + by) % len(values) if around else min(len(values) - 1, max(0, at + by))]
+def _less(name):
+    """A name, and then the same with one word less each time, for a narrow button."""
+    words = name.split()
+    return tuple(" ".join(words[:count]) for count in range(len(words), 0, -1)) or ("",)
 
 
 class Desk:
@@ -112,7 +112,7 @@ class Desk:
         self._listed, self._anew = None, False      # what the show played from when the list was opened last, and whether the next letter begins a new search
         self.entries, self.count = [], 0
         self._pictures, self._wanted, self._coming = {}, None, None
-        self._called = None, ""         # the name of the input, and what stands on its button
+        self._called = None, ""         # what could stand on the button of the sound, and what has room there
         self._worker, self._jobs = ThreadPoolExecutor(1, "desk"), []
         self._peek = None               # (what has been typed, the visual with this number, its picture)
         away = self.away
@@ -193,21 +193,21 @@ class Desk:
         return len(mapping.chain()) + sum(effect.works for layer in mapping.layers if on and layer.on for effect in layer.effects)
 
     def _input(self):
-        """The input in as many words as its button has room for."""
-        source = self.lights.ears.source
-        name = "Silent" if self.lights.ears.trouble() else source.input.name if source else "None"
-        if self._called[0] != name:
+        """The input in as many words as its button has room for. If nothing can be heard of it, why, in the words of the page about the sound."""
+        ears = self.lights.ears
+        source, trouble = ears.source, ears.trouble()
+        ways = trouble.short if trouble else ("Very quiet", "Quiet") if ears.quiet.endswith("very quiet") else ("Silent",) if ears.quiet else _less(source.input.name) if source else ("None",)
+        if self._called[0] != ways:
             room = next(wide for button, (_, wide) in zip(self.buttons, self._bar_places(), strict=True) if button.caption == "Sound") - 12
-            words = name.split()
-            while len(words) > 1 and self.gfx.fitted(" ".join(words), 25, room)[0] != " ".join(words):
-                words.pop()
-            self._called = name, " ".join(words)
+            self._called = ways, next((words for words in ways if self.gfx.fitted(words, 25, room)[0] == words), ways[-1])
         return self._called[1]
 
     def _about_sound(self):
-        source, trouble = self.lights.ears.source, self.lights.ears.trouble()
+        source, trouble, quiet = self.lights.ears.source, self.lights.ears.trouble(), self.lights.ears.quiet
         if trouble:
             return f"{trouble.text}. Nothing can be heard because of that. Press for the mixer, where one more press ends it."
+        if quiet:
+            return f"{quiet}. {MUSIC_ON} Press for the mixer. Up and down: another input."
         return f"What the show listens to{f', now {source.input.name}' if source else ''}. Press for all inputs, phones and outputs. Up and down: another input."
 
     def _listen(self, by):

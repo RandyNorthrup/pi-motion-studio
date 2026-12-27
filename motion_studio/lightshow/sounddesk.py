@@ -34,12 +34,11 @@ SWITCH_AT, SWITCH_WIDE = 330, 92        # where the switches of a row begin, and
 CHOSEN = 4                  # width of the line around the chosen row
 VIEWS = "", "phones", "together"        # the pages that are not about one input or output
 SCAN = 3.0                  # seconds that a search is given
-QUIET = 4.0                 # seconds without sound until somebody should know
 SURE = 3.0                  # seconds to press again
 CLIP = 3.0                  # seconds that a meter stays red after something was too loud
 FALL = 1.6                  # how fast a meter falls, as a part of its width in a second
 NOTHING = "Nothing that gives sound is connected. Plug in a recorder, an audio interface or a webcam."
-SILENT, FAINT = (f"It is connected, but {how}. Is the music on, and the level up?" for how in ("silent", "very quiet"))
+MUSIC_ON = "Is the music on, and the level up?"
 ABOUT = {
     "auto": "The best input that has music moves the picture. To choose others, press Picture at them.",
     "usual": "The sound comes out where that of all other apps does.", "usual idle": "The sound already comes out where that of all other apps does.",
@@ -101,7 +100,6 @@ class SoundDesk(Rows):
         self._trouble, self._quiet = None, {}               # why nothing can be heard, and why one of them cannot, by its id
         self._missing = ""                                  # what somebody has chosen for the picture while it is not there
         self._scan, self._before, self._sure = 0.0, set(), ("", 0.0)
-        self._heard, self._faint = 0.0, 0.0                 # when the picture has last got something that moves it, and something that a meter shows
         self._lights, self._clips = {}, {}                  # where each meter is, and [how often it was too loud, until when that is shown]
         self._drawn, self._clicks = 0.0, False              # ``_clicks``: this page has begun them
 
@@ -118,7 +116,7 @@ class SoundDesk(Rows):
 
     def begin(self):
         """Somebody has opened the page."""
-        self.open, self._first, self._heard = "", 0, monotonic()
+        self.open, self._first = "", 0
         self.chosen = {"": next((one["id"] for one in self.ears.channels() if one["there"]), "")}       # not the first row: a press there gives the picture to another input
         self.ears.look()
 
@@ -276,7 +274,6 @@ class SoundDesk(Rows):
     def _flip(self, one, name):
         if name == "picture":
             said = self.ears.show(one["id"], not one["picture"])
-            self._heard = monotonic()
             if said:
                 self.studio.set_toast(said, seconds=4.0)
         else:
@@ -287,7 +284,6 @@ class SoundDesk(Rows):
 
     def _lead(self, on):
         """Let the best input move the picture, or not. Whoever has chosen others hears what happens to that."""
-        self._heard = monotonic()
         self.studio.set_toast(self.ears.lead(on) or "That is on already", seconds=6.0)
 
     def scan(self):
@@ -419,15 +415,15 @@ class SoundDesk(Rows):
         ways.append((names["b"] if inputs.by_pad else "Esc", leave))
         return "     ".join(f"{key}: {what}" for key, what in ways)
 
-    def _head(self, source, now):
-        """What stands above the meter, and whether that is a warning."""
+    def _head(self, source):
+        """The lines above the meter, and whether they are a warning."""
         if self.open not in VIEWS:
-            return self._quiet.get(self.open, "Its level now"), self.open in self._quiet
-        if source and now - self._heard > QUIET:
-            return FAINT if now - self._faint < QUIET else SILENT, True
+            return (self._quiet.get(self.open, "Its level now"),), self.open in self._quiet
+        if self.ears.quiet:
+            return (f"{self.ears.quiet}.", MUSIC_ON), True
         if not (source or self.sounds.auto or self._missing):
-            return "Nothing moves the picture", False
-        return f"Now: {source.input.name if source else 'music of its own'}{f', until {self._missing} is back' if self._missing else ''}", False
+            return ("Nothing moves the picture",), False
+        return (f"Now: {source.input.name if source else 'music of its own'}{f', until {self._missing} is back' if self._missing else ''}",), False
 
     def _look(self, row):
         """A row without what it does, in the words for what somebody works with."""
@@ -441,16 +437,12 @@ class SoundDesk(Rows):
             self._scan = 0.0
             self.studio.set_toast(f"Found: {', '.join(fresh)}" if fresh else f"{len(ears.found)} found, nothing new" if ears.found else "Nothing found", "good" if fresh else "info", 3.0)
         source, level, loud = ears.source, ears.loudness.level if ears.source else 0.0, ears.loud()
-        if level > 0:
-            self._heard = now
-        if any(on_meter(max(loud[number][:2])) > 0 for number in ears.heard if number in loud):
-            self._faint = now
         seen, row = self._seen(), self.row
         shown = tuple((self._look(one), bool(one.value) and one.value == self._quiet.get(one.key), y) for one, y in seen)
         trouble = self.trouble and (self.trouble.text, f"{inputs.say('Press left stick', 'E, or a click here', 'Tap here')}: {self.trouble.end}")
         text, color, until = self.studio.toast
         note = (text, color) if text and until > now else (inputs.told(row.about), None)
-        page = 1.0, self._title(), *self._head(source, now), trouble, shown, row.key, note, self._part(seen), self._hints(), inputs.touched, self.open == "together"
+        page = 1.0, self._title(), *self._head(source), trouble, shown, row.key, note, self._part(seen), self._hints(), inputs.touched, self.open == "together"
         self.gfx.keep("sound", page, lambda: self._paint(*page), alpha)
         self._draw_meters(seen, level, loud, now, alpha)
 
@@ -485,7 +477,8 @@ class SoundDesk(Rows):
         if trouble:
             self._paint_trouble(*trouble, alpha)
         else:
-            gfx.text(says, begin + self.fader, 46, 22, AMBER if warns else SOFT, align=0.0, alpha=alpha, fit=self.wide - self.fader)
+            for number, line in enumerate(says):
+                gfx.text(line, begin + self.fader, (46 if len(says) == 1 else 32) + number * 25, 22, AMBER if warns else SOFT, align=0.0, alpha=alpha, fit=self.wide - self.fader)
             gfx.rect(begin + self.fader, 75, self.track, 10, KEY, alpha)
         for row, warns, y in rows:
             if row.key:

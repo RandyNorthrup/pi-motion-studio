@@ -146,6 +146,14 @@ def test_the_sound(screen, monkeypatch):
             desk.sound.focus(ears.heard[0])
             assert ears.missing() == CARD
             screen.check(f"{len(inputs)} inputs, and what somebody has chosen is gone")
+            for says in "very quiet", "silent":
+                ears.quiet = f"{CARD} is {says}"
+                desk.do("sound")
+                screen.check(f"{len(inputs)} inputs, {says}")
+                desk.do("bar")
+                desk.focus = [button.caption for button in desk.buttons].index("Sound")
+                screen.check(f"the bar, {says}")
+            ears.quiet = ""
     ears.bluetooth, ears.found, ears.speakers = None, [], []
     sounds.reset()
 

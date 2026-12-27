@@ -255,7 +255,7 @@ function show() {
   $("left").style.width = away || now.left === null || now.left === undefined ? "0" : `${now.left / status.show_seconds * 100}%`;
   $("level").style.setProperty("--level", `${Math.round((now.level || 0) * 40) * 2.5}%`);
   const sound = status.audio || {};
-  text("ear", sound.trouble ? sound.trouble.text : sound.now ? sound.now.name : !now.id ? "" : sound.auto === false && !sound.wanted ? "Nothing, as you have chosen" : "No input: made-up music");
+  text("ear", sound.trouble ? sound.trouble.text : sound.quiet ? sound.quiet : sound.now ? sound.now.name : !now.id ? "" : sound.auto === false && !sound.wanted ? "Nothing, as you have chosen" : "No input: made-up music");
   text("order-help", ORDER_HELP[status.show_order] || "");
   text("pool-help", POOL_HELP[status.show_pool] || "");
   const staying = status.show_order === "one";

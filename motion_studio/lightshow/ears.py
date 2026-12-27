@@ -18,7 +18,7 @@ import time
 from .bluetooth import Bluetooth
 from .link import Link
 from .soundmix import OUTPUTS, RATE, Mixer
-from .sounds import OFF, SIDES, times
+from .sounds import OFF, SIDES, on_meter, times
 from .sources import DEAF, PATIENT, PIECE, STOCK, Input, Music, ahead, clicks, play_test, player, record, sound_inputs, speakers
 
 log = logging.getLogger(__name__)
@@ -31,13 +31,14 @@ LOOK, TEND = 2.0, 0.2           # seconds between two searches, and between two 
 REST = 5.0                      # seconds until something that has worked before is tried again
 SLOW, LONG_REST = 1.0, 60.0     # the same for one that has not given any sound yet. It may only be slow to start, so this begins short, and each time it is twice as long, up to the second number
 QUIET, LIVELY = 8.0, 0.5        # seconds without music until another input may take over, and how much of the last seconds has to be music before a better one is back
+WORRY = 4.0                     # seconds without anything that moves the picture until somebody should know
 LINGER, BRIEF = 30.0, 4.0       # seconds that an output stays open while nothing comes that it could play, and while nobody wants to hear anything there. A player needs a tenth of a processor even then
 LEAVE = 2.0                     # seconds that the end waits for the search, which may be asking a program
 KINDS = "computer", "phone", "line", "camera"
 NONE_FOUND = "No audio input. The visuals move to music of their own."
 
 Heard = namedtuple("Heard", "input")            # what moves the picture. Several of them have their names together
-Trouble = namedtuple("Trouble", "text end act") # why nothing can be heard although everything is there: the reason, what a button that ends it is called, and what that does
+Trouble = namedtuple("Trouble", "text short end act")       # why nothing can be heard although everything is there: the reason, the same in few words and in fewer, what a button that ends it is called, and what that does
 
 
 class Line:
@@ -93,6 +94,7 @@ class Ears:
         self._used, self._clicking, self._lock = 0.0, False, self.sounds.lock       # one lock for both, or each could wait for the other. It is never held for long: the menu at the projection needs it too
         self._tending = threading.Lock()
         self._idle, self._ours, self.lag = True, False, 0.0             # for ``listen``, which must not wait for that lock: nobody can be heard, it comes out of our own speakers, and how late those are in seconds
+        self.quiet, self._watched, self._moved, self._shown = "", (), 0.0, 0.0      # what to tell somebody, see ``_watch``: whom that is about, when it has last moved the picture, and when a meter has last shown anything of it
         self.bluetooth = self.link = None
         self.beat = None                # somebody who finds the beat in the sound, with ``hear`` and ``forget``
         self._seen_trouble = None, None         # the answer of ``trouble``, and for what it was
@@ -182,6 +184,7 @@ class Ears:
                 if not self._over:
                     self._choose()
                     self._settle()
+                    self._watch(now)
 
     def _sort(self, now):
         """Which inputs are over, as their programs, and which have to be opened, with their places."""
@@ -392,6 +395,16 @@ class Ears:
         return " + ".join(name for number, name in names.items() if number in numbers)
 
     # -- why nothing can be heard ------------------------------------------------------------------
+    def _watch(self, now):
+        """See whether what moves the picture has been too quiet for that for a while. Silent is only what no meter shows. What somebody has set is another reason, see ``trouble``."""
+        heard = self.mixer.meters()[0]
+        if self.heard != self._watched or self.loudness.level > 0 or self.trouble():
+            self._watched, self._moved = self.heard, now
+        if any(on_meter(max(heard[self._lines[number].place].peak)) > 0 for number in self.heard if number in self._lines):
+            self._shown = now
+        worries = self.source is not None and now - self._moved > WORRY
+        self.quiet = f"{self.source.input.name} {'is' if len(self.heard) == 1 else 'are'} {'very quiet' if now - self._shown < WORRY else 'silent'}" if worries else ""
+
     def trouble(self):
         """What somebody has set that keeps the picture or the speakers silent, as a ``Trouble``. None if it is nothing like that."""
         seal = self.seal()
@@ -416,11 +429,11 @@ class Ears:
         if not numbers or any(sounds.channel(number)["level"] > OFF for number in sounding):
             return None
         if sounding:
-            return Trouble(f"Level is off: {self._names(sounding)}", "Set it to 0 dB", every(sounding, level=0))
+            return Trouble(f"Level is off: {self._names(sounding)}", ("Level is off", "No level"), "Set it to 0 dB", every(sounding, level=0))
         if alone and not set(alone) & set(numbers):
-            return Trouble(f"Solo is on: {self._names(alone)}", "End Solo", every(alone, solo=False))
+            return Trouble(f"Solo is on: {self._names(alone)}", ("Solo is on", "Solo on"), "End Solo", every(alone, solo=False))
         muted = [number for number in alone or numbers if number in numbers and sounds.channel(number)["mute"]]
-        return Trouble(f"Muted: {self._names(muted)}", "Unmute", every(muted, mute=False))
+        return Trouble(f"Muted: {self._names(muted)}", ("Muted",), "Unmute", every(muted, mute=False))
 
     def _closed(self):
         """Why nothing comes out, although an input should be heard at the speakers."""
@@ -428,12 +441,12 @@ class Ears:
         if not self.speakers:
             return None
         if not on:
-            return Trouble("All outputs are off", "Switch one on", lambda: sounds.play_to(None))
+            return Trouble("All outputs are off", ("Outputs off", "All off"), "Switch one on", lambda: sounds.play_to(None))
         ways, names = {device: sounds.way(device) for device in on}, {speaker.id: speaker.name for speaker in self.speakers}
         if all(way["mute"] for way in ways.values()):
-            return Trouble(f"Muted: {' + '.join(names[device] for device in on)}", "Unmute", lambda: [sounds.set_way(device, mute=False) for device in on])
+            return Trouble(f"Muted: {' + '.join(names[device] for device in on)}", ("Muted",), "Unmute", lambda: [sounds.set_way(device, mute=False) for device in on])
         if sounds.master <= OFF:
-            return Trouble("Level is off: All outputs", "Set it to 0 dB", lambda: sounds.set_master(0))
+            return Trouble("Level is off: All outputs", ("Level is off", "No level"), "Set it to 0 dB", lambda: sounds.set_master(0))
         return None
 
     def mend(self):
@@ -484,7 +497,7 @@ class Ears:
     def seal(self):
         """Different whenever ``channels``, ``outputs`` or ``status`` are. Asking for this needs no time and no lock."""
         bluetooth = self.bluetooth
-        return (self.sounds.changes, tuple(self.found), tuple(self.speakers), self.heard, tuple(self._lines), tuple(self._players), tuple(number for number in list(self._failed) if self.failed(number)),
+        return (self.sounds.changes, self.quiet, tuple(self.found), tuple(self.speakers), self.heard, tuple(self._lines), tuple(self._players), tuple(number for number in list(self._failed) if self.failed(number)),
                 self._clicking, bool(bluetooth and bluetooth.ready), bluetooth.visible if bluetooth else 0, tuple(bluetooth.paired) if bluetooth else (), len(self.studio.computers))
 
     def channels(self):
@@ -553,7 +566,7 @@ class Ears:
             "channels": self.channels(), "outputs": self.outputs(), "usual": self.sounds.out is None, "master": self.sounds.master, "clicks": self._clicking,
             "missing": self.missing(), "no_phones": self.no_phones, "visible": bluetooth.visible if bluetooth else 0,
             "phones": [{"id": address, "name": name, "on": on, "plays": plays} for address, name, on, plays in self.phones()],
-            "trouble": {"text": trouble.text, "end": trouble.end} if trouble else None,
+            "quiet": self.quiet, "trouble": {"text": trouble.text, "end": trouble.end} if trouble else None,
         }
 
     def forget(self, address):

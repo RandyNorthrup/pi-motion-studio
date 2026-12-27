@@ -1030,7 +1030,7 @@ def test_what_silences_everything_is_named_and_ends_in_one_press(sound, monkeypa
     player.press("B")
     player.desk.do("bar")
     button = player.desk.buttons[player.desk.focus]
-    assert button.caption == "Sound" and button.value() == "Silent" and button.about().startswith(f"Solo is on: {WEBCAM.name}. ")
+    assert button.caption == "Sound" and button.value() == "Solo on" and button.about().startswith(f"Solo is on: {WEBCAM.name}. ")
     player.press("A")
     player.press("LEFTSTICK")
     assert not own.channel("webcam")["solo"] and not sound.desk.trouble and f"Now: {LINE.name}" in words()
@@ -1289,14 +1289,37 @@ def test_phones_connect_and_are_forgotten(sound):
 
 def test_silent_is_only_what_shows_nothing_at_the_meter(sound, monkeypatch):
     """The noise of a room fills a quarter of the meter. Nobody understands why that should be silent."""
-    words, ears, chosen = spoken(sound, monkeypatch), sound.ears, sound.own.listen
-    chosen(WEBCAM.id)
-    ears.tend(time.monotonic())
+    words, ears, now, desk = spoken(sound, monkeypatch), sound.ears, time.monotonic(), sound.player.desk
+    button = next(button for button in desk.buttons if button.caption == "Sound")
+    sound.own.listen(WEBCAM.id)
+    ears.tend(now)
     monkeypatch.setattr(type(ears.loudness), "level", 0.0)
-    for peak, says in (0.006, "very quiet"), (0.0011, "very quiet"), (0.0009, "silent"), (0.0, "silent"):
-        monkeypatch.setattr(ears, "loud", lambda peak=peak: {"webcam": (peak, 0.0, 0), LINE.id: (0.5, 0.5, 0), "master": (0.5, 0.5, 0)})
-        sound.desk._heard = sound.desk._faint = time.monotonic() - 10
-        assert f"It is connected, but {says}. Is the music on, and the level up?" in words(), "what another one shows does not count"
+    for peak, says, short in (0.006, "very quiet", "Quiet"), (0.0011, "very quiet", "Quiet"), (0.0009, "silent", "Silent"), (0.0, "silent", "Silent"):
+        shown = {ears._lines["webcam"].place: peak, ears._lines[LINE.id].place: 0.5}
+        monkeypatch.setattr(ears.mixer, "meters", lambda shown=shown: ([SimpleNamespace(peak=(shown.get(place, 0.0), 0.0), held=1.0, clips=0, over=0, deaf=0.0, heard=1, stock=0, quiet=0.0, lively=1.0) for place in range(12)],
+                                                                      [SimpleNamespace(peak=(0.5, 0.5), clips=0, over=0, stock=0, heard=1) for _ in range(6)], (0.5, 0.5, 1.0, 1.0)))
+        for _ in range(30):
+            now += 0.2
+            ears.tend(now)
+        said = f"{WEBCAM.name} is {says}"
+        assert {f"{said}.", "Is the music on, and the level up?"} <= words(), "it says which one, and what another one shows does not count"
+        assert button.value() == short and button.about().startswith(f"{said}. Is the music on") and ears.status()["quiet"] == said, "everywhere in the same words"
+        assert sound.stage.studio.board.slow()["/sound/input"] == said
+    sound.own.listen(WEBCAM.id, LINE.id)
+    for _ in range(10):
+        now += 0.2
+        ears.tend(now)
+    assert not ears.quiet and f"Now: {LINE.name} + {WEBCAM.name}" in words(), "another choice has a few seconds"
+    for _ in range(20):
+        now += 0.2
+        ears.tend(now)
+    assert ears.quiet == f"{LINE.name} + {WEBCAM.name} are very quiet"
+    sound.own.set(PHONE.id, solo=True)
+    ears.tend(now + 0.2)
+    assert not ears.quiet and button.value() == "Solo on", "that is another reason, and it can be ended here"
+    sound.own.set(PHONE.id, solo=False)
+    ears.tend(now + 0.4)
+    assert not ears.quiet, "the music has just come back"
 
 
 def test_what_takes_the_place_of_a_chosen_one_is_not_chosen(sound, monkeypatch):
@@ -1372,10 +1395,10 @@ def test_the_same_once_more_is_no_change(sound):
 def test_the_page_says_when_nothing_can_be_heard(sound, monkeypatch):
     shown, text = [], sound.stage.gfx.text
     monkeypatch.setattr(sound.stage.gfx, "text", lambda words, *place, **more: (shown.append(words), text(words, *place, **more)))
-    monkeypatch.setattr(type(sound.ears.loudness), "level", 0.0)
-    sound.desk._heard = time.monotonic() - 10
+    sound.ears.quiet = f"{LINE.name} is very quiet"
     sound.desk.draw(1)
-    assert any("very quiet" in words for words in shown)
+    assert f"{LINE.name} is very quiet." in shown
+    sound.ears.quiet = ""
     sound.ears.found = []
     for number in LINE.id, WEBCAM.id, PHONE.id:
         sound.own.forget(number)
