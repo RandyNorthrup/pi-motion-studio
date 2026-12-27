@@ -71,20 +71,22 @@
 
       <div class="panel stack">
         <h3>Sequence</h3>
-        <div class="choice" data-setting="show_order">
-          <button data-value="one">Hold</button><button data-value="loop">Loop</button><button data-value="shuffle">Shuffle</button>
-        </div>
-        <p id="order-help"></p>
-        <div id="cycle" class="stack">
-          <label class="fader">Change every <output></output><input type="range" min="5" max="600" step="5" data-setting="show_seconds" data-unit=" s"></label>
-          <div class="line"><h3>Play from</h3></div>
+        <p id="order-away" hidden></p>
+        <div id="order" class="stack">
+          <div class="choice" data-setting="show_order">
+            <button data-value="one">Hold</button><button data-value="loop">Loop</button><button data-value="shuffle">Shuffle</button>
+          </div>
+          <p id="order-help"></p>
+          <label id="cycle" class="fader">Change every <output></output><input type="range" min="5" max="600" step="5" data-setting="show_seconds" data-unit=" s"></label>
+          <h3>Play from</h3>
           <div class="choice" data-setting="show_pool">
             <button data-value="all">All</button><button data-value="best">Best</button><button data-value="liked">Favorites</button>
           </div>
-        </div>
-        <h3>Transition</h3>
-        <div class="choice" data-setting="show_change">
-          <button data-value="melt">Melt</button><button data-value="fade">Fade</button><button data-value="cut">Cut</button><button data-value="black">Black</button>
+          <p id="pool-help"></p>
+          <h3>Transition</h3>
+          <div class="choice" data-setting="show_change">
+            <button data-value="melt">Melt</button><button data-value="fade">Fade</button><button data-value="cut">Cut</button><button data-value="black">Black</button>
+          </div>
         </div>
       </div>
     </section>

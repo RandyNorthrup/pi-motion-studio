@@ -253,5 +253,5 @@ class Studio:
                 **{name: getattr(self, name) for name in SETTINGS}, "defaults": DEFAULTS, "show": self.show, "audio": self.ears.status() if self.ears else {}, "download": self.download.report(),
                 "moving": self.moving, "problem": self.problem, "note": [self.notes, self.toast[0]], "fps": round(self.fps, 1), "temperature": self.temperature,
                 "power_ok": self.power_ok, "home": self.home, "sync": self.sync.status() if self.sync else None,
-                "mapping": {"revision": self.plans.revision, "on": self.plans.on, **self.stage_report}, "ready": ready,
+                "mapping": {"revision": self.plans.revision, "on": self.plans.on, "show": self.plans.show_is_on, **self.stage_report}, "ready": ready,
             }

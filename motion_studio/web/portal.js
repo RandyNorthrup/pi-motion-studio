@@ -8,6 +8,11 @@ const ORDER_HELP = {
   loop: "The visuals follow each other in the order of the library.",
   shuffle: "Random order. Each visual comes once before any comes twice.",
 };
+const POOL_HELP = {
+  all: "Next, Loop and Shuffle take any visual of the library.",
+  best: "Next, Loop and Shuffle only take the best visuals: those with the most color, detail and movement.",
+  liked: "Next, Loop and Shuffle only take your favorites. As long as you have none, they take all.",
+};
 const NOTHING = {
   all: "There are no visuals.",
   liked: "No favorites yet. Press Favorite while a visual is on.",
@@ -225,19 +230,24 @@ function show() {
   picture($("now-picture"), now.id);
   const coming = now.coming || asked.id === now.id && asked.until > Date.now();
   text("now-name", !now.name ? "Loading visuals…" : coming ? "The visual that you want is loading…" : `#${now.id}  ${now.name}`);
-  for (const id of ["back", "next", "like", "hide"]) $(id).disabled = !now.id || id === "back" && now.first && !coming;
+  const away = status.mapping?.show === false;        // the mapping or a ready show has visuals of its own, so nobody sees this one
+  for (const id of ["back", "next", "like", "hide"]) $(id).disabled = !now.id || id === "back" && now.first && !coming && !away || away && (id === "like" || id === "hide");
   $("like").setAttribute("aria-pressed", String(Boolean(now.liked)));
   $("blackout").setAttribute("aria-pressed", String(Boolean(status.blackout)));
   $("fade").setAttribute("aria-pressed", String(Boolean(status.fade)));
   $("black").hidden = !status.blackout && !status.fade;
   text("black", status.blackout ? "Blackout" : "Faded out");
-  $("left").style.width = now.left === null || now.left === undefined ? "0" : `${now.left / status.show_seconds * 100}%`;
+  $("left").style.width = away || now.left === null || now.left === undefined ? "0" : `${now.left / status.show_seconds * 100}%`;
   $("level").style.setProperty("--level", `${Math.round((now.level || 0) * 40) * 2.5}%`);
   const sound = status.audio || {};
   text("ear", sound.now ? sound.now.name : now.id ? "No input: made-up music" : "");
   text("order-help", ORDER_HELP[status.show_order] || "");
-  $("cycle").hidden = status.show_order === "one";
+  text("pool-help", POOL_HELP[status.show_pool] || "");
   const staying = status.show_order === "one";
+  $("cycle").hidden = staying;
+  $("order").hidden = $("stay").hidden = away;
+  $("order-away").hidden = !away;
+  if (away) text("order-away", status.ready?.on ? `${status.ready.title} has an order of its own. ${status.ready.parts.length > 1 ? "Next and Back go from one part to the other." : "Next brings another visual of it."}` : "The mapping has visuals of its own. Give a layer a setlist there, and Next and Back go through it.");
   $("stay").setAttribute("aria-pressed", String(staying));
   text("stay-name", staying ? "Staying on this one" : "Stay on this one");
   text("stay-help", staying ? "Tap to let the visuals change by themselves again" : now.left === null || now.left === undefined ? "" : `The next one comes in ${withUnit(now.left, " s")}`);
@@ -256,6 +266,7 @@ function show() {
 
   all(".visual[data-visual]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.visual) === now.id)));
   if (now.id && !list.asked) loadVisuals(true);
+  if (away) text("now-name", "The mapping is on");
   showAudio(sound);
   showSync(status.sync);
   showCollection(status.download || {}, now);

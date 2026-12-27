@@ -173,6 +173,34 @@ def test_two_quick_taps_do_not_close_what_the_first_one_has_opened(guest):
     assert page.asked == "Add an effect" and page.js("document.activeElement.textContent") == "Color", "keys count at once"
 
 
+def test_a_ready_show_has_no_buttons_that_do_nothing(guest):
+    page = guest()
+    page.studio.apply({"show_order": "loop"})
+    page.studio.show = {**page.studio.show, "left": 0}
+    page.until("$('stay-help').textContent === 'The next one comes in 0 s'")
+    assert page.page.locator("#order").is_visible()
+    page.studio.shows.start("wedding")
+    page.until("$('stay').hidden")
+    assert page.page.locator("#order").is_hidden() and page.js("$('left').style.width") == "0px"
+    assert "Wedding has an order of its own" in page.page.inner_text("#order-away") and page.button("Next").is_enabled() and page.button("Dinner").is_visible()
+    page.studio.shows.end()
+    page.until("!$('stay').hidden && !$('order').hidden && $('order-away').hidden")
+    page.studio.plans.change(OWN)
+    page.studio.plans.switch(True)
+    page.until("$('stay').hidden && $('now-name').textContent === 'The mapping is on'")
+    assert page.button("Favorite").is_disabled() and "setlist" in page.page.inner_text("#order-away")
+
+
+def test_what_next_takes_can_be_seen_and_changed_while_a_visual_stays(guest):
+    page = guest()
+    assert page.studio.show_order == "one" and page.page.locator("#cycle").is_hidden()
+    page.tap("Favorites", "#order")
+    page.until("$('pool-help').textContent.includes('only take your favorites')")
+    assert page.studio.show_pool == "liked"
+    page.tap("Best", "#order")
+    page.until("$('pool-help').textContent.includes('the best visuals')")
+
+
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
     page = guest()
     page.tap("Choose a show")
