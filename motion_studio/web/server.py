@@ -19,32 +19,14 @@ from ..overlays import ways
 from ..qr_util import make_qr_png
 from ..studio import SETTINGS
 from . import camera, eye, mapping, shows, sound
+from .pack import Pack
 
 log = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).resolve().parent
 ASSETS_DIR = WEB_DIR.parent / "assets"
+PACK = Pack(WEB_DIR)       # the page itself, its scripts and its styles
 PAGES = {
-    "/": (WEB_DIR / "index.html", "text/html; charset=utf-8"),
-    "/portal.css": (WEB_DIR / "portal.css", "text/css; charset=utf-8"),
-    "/portal.js": (WEB_DIR / "portal.js", "text/javascript; charset=utf-8"),
-    "/mapping.css": (WEB_DIR / "mapping.css", "text/css; charset=utf-8"),
-    "/gestures.js": (WEB_DIR / "gestures.js", "text/javascript; charset=utf-8"),
-    "/fingers.js": (WEB_DIR / "fingers.js", "text/javascript; charset=utf-8"),
-    "/mapping.js": (WEB_DIR / "mapping.js", "text/javascript; charset=utf-8"),
-    "/effects.css": (WEB_DIR / "effects.css", "text/css; charset=utf-8"),
-    "/effects.js": (WEB_DIR / "effects.js", "text/javascript; charset=utf-8"),
-    "/setlist.js": (WEB_DIR / "setlist.js", "text/javascript; charset=utf-8"),
-    "/camera.js": (WEB_DIR / "camera.js", "text/javascript; charset=utf-8"),
-    "/eye.js": (WEB_DIR / "eye.js", "text/javascript; charset=utf-8"),
-    "/sync.js": (WEB_DIR / "sync.js", "text/javascript; charset=utf-8"),
-    "/sync.css": (WEB_DIR / "sync.css", "text/css; charset=utf-8"),
-    "/help.js": (WEB_DIR / "help.js", "text/javascript; charset=utf-8"),
-    "/help.css": (WEB_DIR / "help.css", "text/css; charset=utf-8"),
-    "/sound.js": (WEB_DIR / "sound.js", "text/javascript; charset=utf-8"),
-    "/sound.css": (WEB_DIR / "sound.css", "text/css; charset=utf-8"),
-    "/shows.js": (WEB_DIR / "shows.js", "text/javascript; charset=utf-8"),
-    "/shows.css": (WEB_DIR / "shows.css", "text/css; charset=utf-8"),
     "/medium.ttf": (ASSETS_DIR / "fonts" / "BarlowSemiCondensed-Medium.ttf", "font/ttf"),
     "/semibold.ttf": (ASSETS_DIR / "fonts" / "BarlowSemiCondensed-SemiBold.ttf", "font/ttf"),
     "/icon.svg": (WEB_DIR / "icon.svg", "image/svg+xml"),
@@ -155,12 +137,17 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if self.captive(url.path):
             return
-        page = PAGES.get("/" if url.path in ("/index.html", "/login") else url.path)
+        page = PACK.get("/" if url.path in ("/index.html", "/login") else url.path)
         if page:
-            font = url.path.endswith(".ttf")
-            if not font:
-                self.seen[self.client] = time.monotonic()
-            self.send(page[0].read_bytes(), page[1], cache="max-age=604800" if font else "no-cache")
+            self.seen[self.client] = time.monotonic()
+            plain, packed, kind, cache = page
+            if "gzip" in self.headers.get("Accept-Encoding", ""):
+                self.send(packed, kind, cache=cache, headers=[("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding")])
+            else:
+                self.send(plain, kind, cache=cache, headers=[("Vary", "Accept-Encoding")])
+        elif url.path in PAGES:
+            file, kind = PAGES[url.path]
+            self.send(file.read_bytes(), kind, cache="max-age=604800")
         elif url.path.startswith("/light/") and self.session():
             library, number = self.studio.library, url.path[7:].removesuffix(".jpg")
             if library is not None and number.startswith("key/"):
@@ -400,6 +387,7 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
+    request_queue_size = 64         # who may wait at the door. Usually that is 5, less than one browser opens at once
 
     def __init__(self, *arguments):
         super().__init__(*arguments)

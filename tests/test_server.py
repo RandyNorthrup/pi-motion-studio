@@ -1,8 +1,10 @@
 """The controls over real HTTP: the captive portal, signing in, and what is served to whom."""
 
+import gzip
 import http.client
 from io import BytesIO
 import json
+import re
 import time
 from types import SimpleNamespace
 import zlib
@@ -155,15 +157,16 @@ def test_signing_out(artist):
 # -- content ----------------------------------------------------------------------------------------
 def test_pages_and_pictures(phone):
     device = phone()
-    for path, kind in (("/", "text/html"), ("/portal.css", "text/css"), ("/portal.js", "text/javascript"), ("/mapping.css", "text/css"),
-                       ("/mapping.js", "text/javascript"), ("/gestures.js", "text/javascript"), ("/fingers.js", "text/javascript"), ("/setlist.js", "text/javascript"), ("/effects.js", "text/javascript"), ("/effects.css", "text/css"), ("/sync.js", "text/javascript"), ("/sync.css", "text/css"), ("/medium.ttf", "font/ttf"),
-                       ("/semibold.ttf", "font/ttf"), ("/icon.svg", "image/svg+xml")):
+    style, script = re.findall(r'"(/all-[^"]+)"', device.get("/").content.decode())
+    for path, kind in ("/", "text/html"), (style, "text/css"), (script, "text/javascript"), ("/medium.ttf", "font/ttf"), ("/semibold.ttf", "font/ttf"), ("/icon.svg", "image/svg+xml"):
         answer = device.get(path)
         assert answer.code == 200 and answer.headers["Content-Type"].startswith(kind) and len(answer.content) > 200
         assert answer.headers["X-Content-Type-Options"] == "nosniff" and answer.headers["X-Frame-Options"] == "DENY"
         assert "default-src 'self'" in answer.headers["Content-Security-Policy"]
-    head = device.ask("HEAD", "/portal.js")
-    assert int(head.headers["Content-Length"]) > 1000 and not head.content
+    head, plain = device.ask("HEAD", script), device.get(script)
+    assert int(head.headers["Content-Length"]) == len(plain.content) and not head.content and "Content-Encoding" not in plain.headers
+    packed = device.get(script, **{"Accept-Encoding": "gzip, deflate"})
+    assert packed.headers["Content-Encoding"] == "gzip" and gzip.decompress(packed.content) == plain.content and len(packed.content) < len(plain.content) / 3
 
 
 def test_the_page_uses_nothing_from_outside(phone):

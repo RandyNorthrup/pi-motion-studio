@@ -145,6 +145,7 @@ function text(id, value) {
 function signedOut() {
   csrf = "";
   $("gate").hidden = false;
+  $("wait").hidden = true;
   $("studio").hidden = true;
   showEye();
   followMeters();
@@ -202,7 +203,7 @@ $("way-next").onclick = () => { way.now = (way.now + 1) % way.all.length; showWa
 
 async function enter(token) {
   csrf = token;
-  $("gate").hidden = true;
+  $("gate").hidden = $("wait").hidden = true;
   $("studio").hidden = false;
   list.asked = 0;
   await refresh();

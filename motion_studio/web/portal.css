@@ -134,6 +134,8 @@ dt { padding-right: 20px; }
 dd { margin: 0; text-align: right; }
 dt:first-of-type, dd:first-of-type { border-top: 0; }
 
+.wait { padding: 40px 20px; text-align: center; animation: late 1.5s step-end; }      /* only for those who really have to wait */
+@keyframes late { from { opacity: 0; } to { opacity: 1; } }
 .gate { min-height: 90vh; display: grid; place-content: center; }
 .gate form { width: min(360px, calc(100vw - 32px)); }
 .gate h1 { font-size: 2rem; margin-bottom: 8px; }
