@@ -317,6 +317,7 @@ def projection(scene):
     player.type("h")
     snap("help-keyboard")
     desk.open = ""
+    press("START", "B")   # the hints name the buttons of what was used last
 
     studio.ears.bluetooth = two_phones()
     desk.do("sound")
