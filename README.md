@@ -34,7 +34,7 @@ Motion Studio turns a Raspberry Pi and a projector into a light show for perform
 | **Mapping** | Put visuals on walls, screens, drums and boxes, with the right perspective. A camera or a photo finds the shapes in your room. Two fingers move, turn and size a shape, on a phone, on a tablet, in TouchOSC and at the projection itself. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Mapping) |
 | **Layers and setlists** | Up to twelve layers at once: visuals, films, pictures, colors. Each can follow a timeline. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Layers) |
 | **Effects** | 68 of them: blur, trails, mirrors, glitch and more, for one layer or for everything. Each knob can follow the beat or the bass. A crossfader leads from some layers to others. [More](#effects) |
-| **Every kind of sound** | USB audio interfaces, Bluetooth from a phone, a computer over the network, a webcam, or other apps on the Raspberry Pi. It finds them by itself. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Sound) |
+| **Every kind of sound** | USB sound cards, Bluetooth from a phone, a computer over the network, a webcam, or other apps on the Raspberry Pi. It finds them by itself. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Sound) |
 | **A sound mixer** | All inputs at once, each with fader, meter, mute, solo, tone and gate. Choose what moves the picture and what is heard, on HDMI, the audio jack and USB, each with its own volume and delay. [More](#sound-mixer) |
 | **In time with your set** | Follows the music by ear, or DJ players, Ableton Link, VirtualDJ, MIDI clock and your taps. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Beat-and-Tempo) |
 | **Made for the stage** | **Live** keeps every menu off the projection. **Blackout** and **Fade out** are always one press away. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Going-Live) |
@@ -109,15 +109,19 @@ A Raspberry Pi 3 Model B+ shows about three demanding visuals at once. The studi
 
 ![The sound mixer at the projection and on a phone](docs/screenshots/sound.jpg)
 
-Everything that gives sound has a strip of its own, and all of them play at once: a USB audio interface, a webcam, phones with Bluetooth, computers in the network, and other apps on the Raspberry Pi.
+You do not need to know anything about mixers. Plug something in and play music: the best input that has music moves the picture by itself. Open the mixer when you want to choose, to hear something from the speakers, or to find out why it is silent.
 
-- **Picture or speakers.** Choose for each input whether it moves the picture, comes out of the speakers, or both. With **Choose by itself**, the best input that has music moves the picture.
-- **A strip like on a real desk.** Fader, meter, mute and solo. Behind **More**: gain, low cut, three bands of tone, balance, mono and swapped sides, a gate against the noise of a room, and *Even out* for music that is loud and soft by turns. A microphone can make the music softer while somebody speaks.
-- **It says why it is silent.** A Solo, a Mute, a fader at its lower end, or outputs that are off: one line names what it is, and one press ends it.
-- **Several outputs.** HDMI, the round audio jack and USB, together or alone, each with its own volume and a delay of up to half a second, so that near and far speakers play in time. An output only runs while an input gives it something to play. A limiter keeps the sum from distorting.
+Everything that gives sound has a strip of its own, and all of them play at once: a USB sound card, a webcam, phones with Bluetooth, computers in the network, and other apps on the Raspberry Pi.
+
+- **Picture or speakers.** Tap **Picture** at an input, and it moves the picture. Tap **Speakers**, and you hear it. Each input can do one of them, or both. **Choose by itself** goes back to the best one.
+- **A strip like on a real desk.** Fader, meter, **Mute** and **Solo**. Behind **More**: gain, low cut, three bands of tone, balance, mono and swapped sides, a gate against the noise of a room, and **Even out** for music that is loud and soft by turns. A microphone can make the music softer while somebody speaks.
+- **It says why it is silent.** A Solo, a Mute, a fader at its lower end, or outputs that are off: one line names what it is, and one press ends it. It also tells you when an input is very quiet, when nothing arrives at all, and when a phone has turned its own volume down to 0.
+- **Several outputs.** HDMI, the round audio jack and USB, together or alone, each with its own volume and a delay of up to half a second, so that near and far speakers play in time. An output rests while there is nothing to play. It then says **Waiting for sound**, and starts by itself. A limiter keeps the sum from distorting.
 - **From wherever you are.** The page **Sound** on a phone or a tablet, with several fingers at once, **Sound** in the bar at the projection (<kbd>F3</kbd>), and the page **Sound** in TouchOSC.
 
-The round jack of a Raspberry Pi only plays sound. To bring music in with a cable, plug in a USB adapter with a line input.
+The round jack of a Raspberry Pi only plays sound. To bring music in with a cable, plug in a USB sound card with a line input.
+
+[Every control, step by step](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Sound) · [When something is silent](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Troubleshooting#sound)
 
 ## Effects
 
@@ -141,7 +145,7 @@ A finished layout for the app [TouchOSC](https://hexler.net/touchosc) turns a ta
 
 - A **Raspberry Pi 3 Model B+**, the model it is tuned and tested on, or a newer one, with Raspberry Pi OS Lite, a good power supply and a heatsink.
 - A **projector** or a screen.
-- Something that gives it **music**. For a mixer or a player that is a USB audio interface, because the round jack of a Raspberry Pi is an output only. [Hardware](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Hardware) has examples.
+- Something that gives it **music**. For a DJ mixer or a player that is a USB sound card with a line input, because the round jack of a Raspberry Pi is an output only. [Hardware](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Hardware) has examples.
 
 ## Installation
 
@@ -163,11 +167,13 @@ The script turns the Wi-Fi chip of the Pi into a hotspot, lets phones find it as
 
 With [Pi Home](https://github.com/RandyNorthrup/pi-home), the hotspot belongs to the home screen: it can be on together with a Wi-Fi or a cable, or be off. The script then leaves the network alone, and the codes on the picture show the way that works at the moment.
 
-At its first start the studio shows two codes to scan and the password of the controls:
+At its first start the studio shows a card with a code for your phone:
 
-1. Join the Wi-Fi **MotionStudio** with the first code.
-2. The controls open by themselves, as the login page of a hotel does. If they do not, scan the second code or open <http://192.168.4.1>.
-3. Sign in. The card with the codes disappears. The controls, or <kbd>i</kbd> on a keyboard at the Pi, bring it back, without the password.
+1. Point the camera of the phone at it. If the phone is in the network that the card names, the controls open, and it is signed in.
+2. If it is not, press right or tap the line below the code. The next code brings the phone into the hotspot **MotionStudio**, and the one after that opens the controls. Without another network, the card begins with these two.
+3. Without a camera, type the address on the card, and sign in with the password beside it. In the hotspot, that is <http://192.168.4.1>.
+
+The card disappears as soon as somebody is signed in. The controls, or <kbd>i</kbd> on a keyboard at the Pi, bring it back, without the password.
 
 To replace a lost password, delete `~/.motion_studio_auth.json` on the Pi and restart the studio with `sudo systemctl restart motion-studio`. The settings stay as they were.
 
