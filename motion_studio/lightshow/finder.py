@@ -37,8 +37,11 @@ PATIENCE = 600                  # seconds that the markers wait for a photo
 MOST = 16                       # zones that are proposed
 STANDS_OUT = 2.5                # points of the camera picture by which it sees something elsewhere than on the wall
 SMALLEST, LARGEST = 0.004, 0.85  # share of the projection that a proposal may cover
+FEW, MANY = 8, 12               # corners of an outline: as many as a person would draw, and the most
+RIM = 14                        # points beside the end of the light that belong to it
 MARKERS = 5, 4                  # across and down, only along the border: a marker hides what is under it
 MARKER = 96                     # points of the side of a marker
+FRAME, ROOM_LIGHT = 14, 153     # points of the bright border around the projection, and how bright it is while it only lights the room
 NO_OPENCV = "This needs OpenCV on the Raspberry Pi: sudo apt install python3-opencv"
 
 
@@ -135,7 +138,8 @@ def things(place, mask):
     """What stands in front of the wall or sticks out of it, as proposals.
 
     A flat wall is seen by the camera in a way that a few of its points tell for all.
-    Whatever is nearer than the wall appears somewhere else.
+    Whatever is nearer than the wall appears somewhere else. That begins suddenly at its
+    border. A lens that bends the picture moves the wall as well, but slowly.
     """
     there = cv2.resize(mask.astype(np.uint8), GRID, interpolation=cv2.INTER_NEAREST) > 0
     y, x = np.nonzero(there)
@@ -154,6 +158,9 @@ def things(place, mask):
     count, parts, facts, _ = cv2.connectedComponentsWithStats((there & (far > least) & ~sudden).astype(np.uint8), connectivity=4)
     if count < 2:
         return []
+    # The same without the places that nobody has seen, because it says nothing that one of them is next to a cell.
+    step = (cv2.dilate(np.where(there[:, :, None], off, -1e6), square) - cv2.erode(np.where(there[:, :, None], off, 1e6), square)).max(2) > least
+    step, inner = cv2.dilate(step.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0, cv2.erode(there.astype(np.uint8), np.ones((7, 7), np.uint8), borderValue=0) > 0
     # What lies between belongs to the nearest one.
     distance, nearest = cv2.distanceTransformWithLabels((parts == 0).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
     owner = np.zeros(nearest.max() + 1, np.int32)
@@ -165,6 +172,10 @@ def things(place, mask):
             continue
         own = there & (owner == part) & (far > np.median(far[parts == part]) / 2)
         if not SMALLEST * far.size < own.sum() < LARGEST * far.size:
+            continue
+        border = own & (cv2.erode(own.astype(np.uint8), np.ones((3, 3), np.uint8), borderValue=1) == 0)
+        known = border & inner
+        if known.sum() < 0.2 * border.sum() or step[known].mean() < 0.5:
             continue
         large = cv2.GaussianBlur(cv2.resize(own.astype(np.float32), (SCREEN_W, SCREEN_H), interpolation=cv2.INTER_LINEAR), (0, 0), 4)
         contour = max(cv2.findContours((large > 0.5).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=cv2.contourArea)
@@ -187,10 +198,33 @@ def _simplest(contour):
                 best, close = {"shape": shape, "points": np.float32(points)}, alike
     if best is not None:
         return best
-    length, exact = cv2.arcLength(contour, True), 0.008
-    while len(corners := cv2.approxPolyDP(contour, exact * length, True)) > 12:
-        exact *= 1.3
-    return {"shape": "polygon", "points": np.float32(corners.reshape(-1, 2))}
+    corners = _few_corners(contour)
+    if corners is None:
+        length, exact = cv2.arcLength(contour, True), 0.008
+        while len(corners := cv2.approxPolyDP(contour, exact * length, True).reshape(-1, 2)) > MANY:
+            exact *= 1.3
+    return {"shape": "polygon", "points": np.float32(corners)}
+
+
+def _few_corners(contour):
+    """The corners that a person would draw around an outline, or None if that needs too many."""
+    whole = np.zeros((SCREEN_H // 2, SCREEN_W // 2), np.uint8)
+    cv2.fillPoly(whole, [np.int32(contour.reshape(-1, 2) / 2)], 255)
+    smooth = cv2.findContours((cv2.GaussianBlur(whole, (0, 0), 5) > 127).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]
+    if not smooth:
+        return None
+    contour = max(smooth, key=cv2.contourArea) * 2
+    meant, length, exact, found = _covered({"shape": "polygon", "points": contour.reshape(-1, 2)}), cv2.arcLength(contour, True), 0.006, None
+    while True:
+        corners = cv2.approxPolyDP(contour, exact * length, True).reshape(-1, 2)
+        cover = _covered({"shape": "polygon", "points": corners})
+        if len(corners) < 3 or (cover & meant).sum() < 0.9 * (cover | meant).sum():
+            return found
+        if len(corners) <= MANY:
+            found = corners if found is None or len(corners) < len(found) else found
+        if len(corners) <= FEW:
+            return corners
+        exact *= 1.2
 
 
 def _four_corners(contour):
@@ -228,6 +262,7 @@ def outlines(picture, mask=None, known=()):
     if mask is not None:    # the end of what the camera sees is not the edge of a thing
         inside = cv2.erode(mask.astype(np.uint8), np.ones((9, 9), np.uint8), borderValue=1) > 0
         across, down = across * inside, down * inside
+    rest = _rest_of_the_wall(picture, mask)
     proposals = list(known)
     for low, high in ((60, 150), (30, 75), (15, 35)):
         edges = cv2.Canny(across, down, low, high, L2gradient=True)
@@ -241,7 +276,7 @@ def outlines(picture, mask=None, known=()):
     chosen, taken = [], np.zeros((SCREEN_H // 8, SCREEN_W // 8), bool)
     for proposal in sorted(proposals, key=lambda each: (-_quality(each), -each["border"])):
         cover, thing = _covered(proposal), proposal.get("thing", False)
-        if not cover.any() or (mask is not None and mask[4::8, 4::8][cover].mean() < 0.6):
+        if not cover.any() or (mask is not None and mask[4::8, 4::8][cover].mean() < 0.6) or not thing and rest(proposal, cover):
             continue
         if proposal["shape"] == "polygon" and not thing and taken[cover].mean() > 0.5:
             continue            # edges on a thing or around several of them
@@ -252,6 +287,22 @@ def outlines(picture, mask=None, known=()):
             break
     chosen.sort(key=lambda item: -item[0].sum())
     return [{"shape": proposal["shape"], "points": [[round(float(x) / SCREEN_W, 5), round(float(y) / SCREEN_H, 5)] for x, y in proposal["points"]]} for _, proposal in chosen]
+
+
+def _rest_of_the_wall(picture, mask):
+    """A function that tells whether a flat proposal is only a part of the wall that ends where the light ends, or where a shadow lies."""
+    lit = np.ones((SCREEN_H, SCREEN_W), np.uint8) if mask is None else mask.astype(np.uint8)
+    inner = cv2.erode(cv2.morphologyEx(lit, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)), np.ones((2 * RIM + 1, 2 * RIM + 1), np.uint8), borderValue=0) > 0
+    small, seen = cv2.resize(picture, (SCREEN_W // 8, SCREEN_H // 8), interpolation=cv2.INTER_AREA).astype(np.float32), lit[4::8, 4::8] > 0
+    wall = np.median(small[seen], 0) if seen.any() else np.zeros(3, np.float32)
+
+    def rest(proposal, cover):
+        color = np.median(small[cover & seen], 0) if (cover & seen).any() else wall
+        tint, bright = np.abs(color / max(1.0, color.sum()) - wall / max(1.0, wall.sum())).max() < 0.03, (color.sum() + 1) / (wall.sum() + 1)
+        if proposal["shape"] == "polygon" and tint and 0.2 < bright < 1:
+            return True         # a shadow
+        return (~_along(proposal, inner)).mean() > 0.2 and (proposal["shape"] == "polygon" or tint and 0.5 < bright < 1.8)
+    return rest
 
 
 def _slopes(picture):
@@ -288,19 +339,25 @@ def _shapes(contour, hull, near):
                 return [found]
     if abs(cv2.contourArea(contour)) < 0.55 * size:
         return []           # an open line
-    corners = cv2.approxPolyDP(contour, 0.008 * cv2.arcLength(contour, True), True).reshape(-1, 2)
-    return [_proposal("polygon", corners, near)] if 3 <= len(corners) <= 24 else []
+    corners = _few_corners(contour)
+    return [] if corners is None else [_proposal("polygon", corners, near)]
 
 
 def _proposal(shape, points, near):
     """A shape, and which part of its border lies on edges."""
     proposal = {"shape": shape, "points": np.asarray(points, np.float32)}
+    proposal["border"] = _along(proposal, near).mean()
+    return proposal
+
+
+def _along(proposal, picture):
+    """The values of a picture along the border of a shape."""
     line = _line(proposal)
     ends = np.roll(line, -1, 0)
-    steps = np.linspace(0, 1, 40 if shape != "ellipse" else 4, endpoint=False)[:, None, None]
-    along = (line + (ends - line) * steps).reshape(-1, 2).round().astype(int)
-    proposal["border"] = near[along[:, 1].clip(0, SCREEN_H - 1), along[:, 0].clip(0, SCREEN_W - 1)].mean()
-    return proposal
+    sides = np.hypot(*(ends - line).T)
+    steps = [np.linspace(0, 1, max(2, int(side / 8)), endpoint=False)[:, None] for side in sides]
+    along = np.concatenate([a + (b - a) * step for a, b, step in zip(line, ends, steps, strict=True)]).round().astype(int)
+    return picture[along[:, 1].clip(0, SCREEN_H - 1), along[:, 0].clip(0, SCREEN_W - 1)]
 
 
 def _line(proposal):
@@ -363,25 +420,58 @@ def markers():
     return picture
 
 
-def flatten(photo):
-    """(the photo as the projector sees the wall, the part of the projection it shows). Raises ValueError with what to do better."""
+def frame():
+    """A picture for the projector that shows how far its light reaches: a bright border, and enough light in it to see the room."""
+    picture = np.full((SCREEN_H, SCREEN_W), 255, np.uint8)
+    picture[FRAME:-FRAME, FRAME:-FRAME] = 48
+    return picture
+
+
+def light():
+    """White for the whole room, but not as bright as the projector can: somebody may be looking into it."""
+    return np.full((9, 16), ROOM_LIGHT, np.uint8)
+
+
+def edges_of_light(photo):
+    """Where a photo of the markers shows the corners of the projection, as parts of its width and height. Raises ValueError if it does not show enough."""
+    matrix, _ = _located(photo)
+    whole = np.float32([[0, 0], [SCREEN_W, 0], [SCREEN_W, SCREEN_H], [0, SCREEN_H]])[:, None]
+    corners = cv2.perspectiveTransform(whole, np.linalg.inv(matrix))[:, 0] / (photo.shape[1], photo.shape[0])
+    if not np.isfinite(corners).all() or np.abs(corners - 0.5).max() > 1.5 or cv2.contourArea(np.float32(corners)) < 0.01:
+        raise ValueError("The markers do not lie on one surface in this photo. Try again from another place.")
+    return [[round(float(x), 5), round(float(y), 5)] for x, y in corners]
+
+
+def _located(photo):
+    """(what brings a photo to the projection, the corners of each marker in it by its number)."""
     corners, numbers = _detect(photo)
-    places, half = _marker_places(), MARKER / 2
-    meant = {number: np.float32([(x + dx * half, y + dy * half) for dx, dy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]) for number, (x, y) in places.items()}
+    meant = _marker_corners()
     seen = {int(np.ravel(number)[0]): found.reshape(4, 2) for found, number in zip(corners, numbers if numbers is not None else (), strict=False)}
-    seen = {number: found for number, found in seen.items() if number in places}
+    seen = {number: found for number, found in seen.items() if number in meant}
     if len(seen) < 3:
         raise ValueError("The photo shows too few of the markers. Stand further back, so that the whole projection is in the picture, and hold the phone still.")
     matrix, good = cv2.findHomography(np.concatenate(list(seen.values())), np.concatenate([meant[number] for number in seen]), cv2.RANSAC, 6.0)
     if matrix is None or good.sum() < 12:
         raise ValueError("The markers do not lie on one surface in this photo. Try again from another place.")
+    return matrix, seen
+
+
+def _marker_corners():
+    """The corners of each marker on the projection, by its number."""
+    half = MARKER / 2
+    return {number: np.float32([(x + dx * half, y + dy * half) for dx, dy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]) for number, (x, y) in _marker_places().items()}
+
+
+def flatten(photo):
+    """(the photo as the projector sees the wall, the part of the projection it shows). Raises ValueError with what to do better."""
+    matrix, seen = _located(photo)
     flat = cv2.warpPerspective(photo, matrix, (SCREEN_W, SCREEN_H))
     mask = cv2.warpPerspective(np.ones(photo.shape[:2], np.uint8), matrix, (SCREEN_W, SCREEN_H)) > 0
     # Where a marker is black there is no light. Its white parts show the room. On something that
     # stands in front of the wall it lies elsewhere than on the wall.
     dark = np.zeros((SCREEN_H, SCREEN_W), np.uint8)
     corner = np.float32([[0, 0], [MARKER, 0], [MARKER, MARKER], [0, MARKER]])
-    for number, nominal in meant.items():
+    for number, nominal in _marker_corners().items():
         there = cv2.perspectiveTransform(seen[number][:, None], matrix)[:, 0] if number in seen else nominal
         black = (_marker(number) < 128).astype(np.uint8)
         dark |= cv2.warpPerspective(black, cv2.getPerspectiveTransform(corner, np.float32(there)), (SCREEN_W, SCREEN_H), flags=cv2.INTER_NEAREST)
@@ -479,7 +569,9 @@ class Finder:
         self.camera, self.settle = camera, settle
         self.state, self.progress, self.problem = "", 0.0, ""       # "", "camera", "photo" or "working"
         self.proposals, self.picture, self.revision = [], None, 0   # the last result: zones, and a JPEG of the projection
+        self.free = lambda: None        # makes everybody else leave the camera
         self._screen, self._number, self._texture, self._of = None, 0, None, None
+        self._put, self._until = None, 0.0      # a picture for the projection from somebody who looks at the room, see ``put``
         self._seen, self._over, self._since = threading.Condition(), False, 0.0
 
     # -- for the display loop -------------------------------------------------------------------------------
@@ -487,7 +579,9 @@ class Finder:
         """The picture for the projector as a texture, or None if the show goes on."""
         if self.state == "photo" and time.monotonic() - self._since > PATIENCE:
             self.stop()
-        pattern = self._screen
+        if self._put is not None and time.monotonic() > self._until:
+            self.put(None)
+        pattern = self._put if self._screen is None else self._screen
         if pattern is None:
             self._texture = self._of = None
             return None
@@ -510,6 +604,18 @@ class Finder:
                 raise OSError("The projection does not follow")
         if self._over:
             raise InterruptedError
+
+    def put(self, pattern, seconds=0.0):
+        """Keep a picture on the projection for some seconds, for somebody who looks at the room. The next one takes its place, None ends it, and patterns go first."""
+        with self._seen:
+            self._put, self._until = pattern, time.monotonic() + seconds
+            self._seen.notify_all()
+
+    def has(self, pattern):
+        """Wait until the projection shows what has just been ``put`` there. False: nobody draws, or somebody has ended it."""
+        with self._seen:
+            target = self._number + 3
+            return self._seen.wait_for(lambda: self._put is not pattern or self._number >= target, 5.0) and self._put is pattern
 
     # -- for the controls --------------------------------------------------------------------------------------
     def report(self):
@@ -542,7 +648,7 @@ class Finder:
 
     def stop(self):
         with self._seen:
-            self._over = True
+            self._over, self._put = True, None
             self._seen.notify_all()
         if self.state == "photo":
             self.state, self._screen = "", None
@@ -567,6 +673,7 @@ class Finder:
     def _look(self, number):
         load()
         steps, photos, color = patterns(), [], None
+        self.free()
         camera = self.camera(number)
         try:
             self._show(steps[1])

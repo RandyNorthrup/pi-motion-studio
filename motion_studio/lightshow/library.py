@@ -22,6 +22,7 @@ import numpy as np
 from PIL import Image
 
 from . import presets
+from .polite import polite
 from .shaders import BLURS, NOISE, VOLUMES, K, Shader
 
 log = logging.getLogger(__name__)
@@ -186,6 +187,11 @@ class Library:
         rows = self._rows("id", "key = ?", (key,))
         return rows[0][0] if rows else None
 
+    def name(self, number):
+        """The name of a picture, without the rest of it. "" if there is none."""
+        rows = self._rows("name", "id = ?", (number,))
+        return polite(rows[0][0]) if rows else ""
+
     def search(self, text="", pool="all", page=0, size=PAGE):
         """One page of a list for the controls, and how many pictures the whole list has. Without a text, the best come first.
 
@@ -202,19 +208,24 @@ class Library:
         count = self._rows("count(*)", where, values)[0][0]
         rows = self._rows(f"id, key, name, {_LIKED}, {_HIDDEN}, flashes", where, (*values, size, page * size),
                           order + " LIMIT ? OFFSET ?")
-        return [{"id": i, "key": own, "name": name, "liked": bool(liked), "hidden": bool(hidden), "strobe": flashes > STROBE}
+        return [{"id": i, "key": own, "name": polite(name), "liked": bool(liked), "hidden": bool(hidden), "strobe": flashes > STROBE}
                 for i, own, name, liked, hidden, flashes in rows], count
 
     def favorites(self, most):
         """The first liked pictures, in the order in which somebody has chosen them, so that a new one moves none: [(number, key, name, whether it strobes)]."""
         query = f"SELECT id, key, name, flashes FROM mine.opinions CROSS JOIN pictures USING (key) WHERE {_POOL['liked']} ORDER BY opinions.rowid LIMIT ?"  # noqa: S608  # nosec B608
         with self._lock, closing(self._base.execute(query, (most,))) as rows:
-            return [(number, key, name, flashes > STROBE) for number, key, name, flashes in rows]
+            return [(number, key, polite(name), flashes > STROBE) for number, key, name, flashes in rows]
 
     def opinion(self, number):
         """Whether a picture is liked, and whether it is hidden. None if there is no such picture."""
         rows = self._rows(f"{_LIKED}, {_HIDDEN}", "id = ?", (number,))
         return tuple(map(bool, rows[0])) if rows else None
+
+    def strobes(self, number):
+        """Whether a picture flashes so often that it can cause seizures."""
+        rows = self._rows("flashes", "id = ?", (number,))
+        return bool(rows) and rows[0][0] > STROBE
 
     def judge(self, number, *, liked=None, hidden=None):
         """Remember what somebody thinks of a picture. Returns False if there is no such picture."""
@@ -248,7 +259,7 @@ class Library:
                                        lambda wanted: self._image(chosen.get(wanted, "")))
             data, warp, comp = preset.data, preset.warp, preset.comp
         wanted = {texture for shader in (warp, comp) if shader for texture in shader.textures} - {"main", *BLURS, *NOISE, *VOLUMES}
-        return Picture(number, own, name, data, warp, comp, {texture: self._pixels(texture) for texture in wanted}, _opened(thumb))
+        return Picture(number, own, polite(name), data, warp, comp, {texture: self._pixels(texture) for texture in wanted}, _opened(thumb))
 
     def _image(self, name):
         """(name, width, height) of an image for shaders, or None."""

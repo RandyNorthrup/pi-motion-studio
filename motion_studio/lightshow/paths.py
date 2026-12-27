@@ -17,6 +17,7 @@ from .shapes import STAGE, pixels
 WAYS = "loop", "back", "again"          # around, there and back, or to the end and then from the start once more
 FACINGS = "still", "along", "spin"      # upright, the way it goes, or once around itself on each lap
 MOST_STOPS = 24
+LEAST = 0.4             # how small a ready path may get, so that it stays on the stage
 READY = {"line": "Line", "circle": "Circle", "square": "Square", "eight": "Figure 8", "wave": "Wave"}
 _FINE = 24              # straight pieces for each part of a curve
 _LOOK = 14.0            # points before and behind a place that tell which way the path goes there. So corners are no sudden turn.
@@ -36,14 +37,33 @@ Shift = namedtuple("Shift", "cos sin x y")
 RESTS = Shift(1.0, 0.0, 0.0, 0.0)
 
 
-def ready(kind, middle):
-    """(points, way, whether they are a curve) of a ready path that begins at a place. It leads to where there is more room."""
+def ready(kind, middle, half=(0.0, 0.0)):
+    """(points, way, whether they are a curve) of a ready path that begins at a place. It leads to where there is more room, and is
+    small enough that something with ``half`` this width and height stays on the stage all the way, as long as that leaves a path."""
     points, way, curved = _READY[kind]
     if kind != "eight":
         toward = [1 if place <= 0.5 else -1 for place in middle]
         points = [(x * toward[0], y * toward[1]) for x, y in points]
-    high = float(STAGE[1] / STAGE[0])
-    return tuple((round(middle[0] + x * high, 5), round(middle[1] + y, 5)) for x, y in points), way, curved
+    points = [(x * float(STAGE[1] / STAGE[0]), y) for x, y in points]
+    size = 1.0
+    for place, room, ways in zip(middle, half, zip(*points, strict=True), strict=True):
+        for edge, far in (room, min(ways)), (1 - room, max(ways)):
+            if far:
+                size = min(size, max(LEAST, (edge - place) / far))
+    return tuple((round(middle[0] + x * size, 5), round(middle[1] + y * size, 5)) for x, y in points), way, curved
+
+
+@lru_cache(maxsize=128)
+def name_of(path):
+    """What a path is called: a ready one by its name, wherever and however large it is, and another one by its number of points."""
+    if not path:
+        return "None"
+    ways = np.abs(np.subtract(path, path[0]))
+    for kind, name in READY.items():
+        plan = np.abs(np.subtract(_READY[kind][0], _READY[kind][0][0])) * (STAGE[1] / STAGE[0], 1)
+        if len(plan) == len(ways) and np.allclose(plan / plan.max(), ways / max(ways.max(), 1e-6), atol=0.01):
+            return name
+    return f"{len(path)} points"
 
 
 @lru_cache(maxsize=128)

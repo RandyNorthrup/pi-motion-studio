@@ -50,7 +50,9 @@ def gfx():
 def stage(gfx, studio, tmp_path, monkeypatch):
     """A studio with visuals of its own, and a function that lets time pass."""
     monkeypatch.setattr(library, "PATH", tmp_path / "lightshow.db")
+    gfx._kept.clear()       # what a test before this one has painted
     show, now = Show(studio, gfx, studio.ears), time.monotonic()
+    show.net = SimpleNamespace(part=lambda _name, act, *given, **_instead: act(*given))        # a test has to see each fault. How the show goes on after one is in test_net.py
 
     def run(seconds, until=None):
         nonlocal now
@@ -71,6 +73,7 @@ def stage(gfx, studio, tmp_path, monkeypatch):
 @pytest.fixture()
 def player(stage, monkeypatch):
     monkeypatch.setattr(inputs.controller, "Controller", Pad)
+    monkeypatch.setattr(inputs, "has_mouse", lambda: True)
     begin(stage)
     found = Player(stage)
     found.send(pygame.CONTROLLERDEVICEADDED, device_index=0)

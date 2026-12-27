@@ -3,9 +3,10 @@
 
 const OSC_HELP = {
   off: "Nobody can move the show over OSC.",
-  paired: "Only devices that you let in. Move something on a new device, and it shows up here.",
+  paired: "Devices that you let in, and those that are signed in to this page. Move something on another device, and it shows up here.",
   open: "OSC knows no passwords: everybody in this network can move the show.",
 };
+let tapping = 0;          // until when somebody taps along
 let pulse = null;         // where the music is: beats at the time 0 of this page, beats in a millisecond, and beats in a bar
 
 const within = (beats, bar) => ((beats % bar) + bar) % bar;
@@ -21,17 +22,19 @@ function showSync(state) {
   $("osc-box").hidden = !state?.osc;
   if (!state) return;
   text("tempo", state.tempo ? state.tempo.toFixed(1) : "");
-  text("beat-from", state.title || "Nobody gives a beat. Tap along.");
+  text("beat-from", Date.now() < tapping && !state.tempo ? "Go on: tap with each beat" : state.title || (state.tempo ? "Goes on with the last tempo" : "Nobody gives a beat. Tap along."));
+  $("downbeat").disabled = !state.tempo;
   $("track").hidden = !state.track;
   text("track", state.track ? [state.track.artist, state.track.title].filter(Boolean).join(" – ") : "");
-  text("offset", `${status.sync_offset > 0 ? "+" : ""}${status.sync_offset} ms`);
+  text("offset", status.sync_offset ? `${Math.abs(status.sync_offset)} ms ${status.sync_offset > 0 ? "earlier" : "later"}` : "On time");
   follow(state);
 
   const there = new Map(state.sources.map((source) => [source.name, source]));
-  const about = ({ tempo, detail, fits, playing }) => [`${tempo.toFixed(1)} BPM`, detail, !playing && "stopped", !fits && "not this music"].filter(Boolean).join(", ");
+  const instead = status.sync_source !== "auto" && state.source && state.source !== status.sync_source;       // the chosen one gives nothing, so the best of the others does
+  const about = ({ name, tempo, detail, fits, playing }) => [instead && name === state.source && "in use meanwhile", `${tempo.toFixed(1)} BPM`, detail, !playing && "stopped", !fits && "not this music"].filter(Boolean).join(", ");
   const kinds = [{ name: "auto", title: "Automatic" }, ...state.kinds];
   listOf("sync-sources", kinds.map(({ name, title }) => ({
-    id: name, name: title, hint: name === "auto" ? (state.title || "") : there.has(name) ? about(there.get(name)) : "",
+    id: name, name: title, hint: name === "auto" ? (state.title || "") : there.has(name) ? about(there.get(name)) : instead && name === status.sync_source ? "gives no beat now" : "",
   })), status.sync_source, (id) => change({ sync_source: id }));
   $("sync-hearing").hidden = state.source !== "audio";
   if (state.osc) showOsc(state.osc);
@@ -54,12 +57,13 @@ function listOf(id, options, chosen, act) {
   });
 }
 
-function showOsc({ mode, port, addresses, devices, asking, paired, problem }) {
+function showOsc({ mode, port, addresses, bluetooth, devices, wired, asking, paired, problem }) {
   text("osc-help", problem || OSC_HELP[mode]);
   const lines = [
+    ...wired.map((id) => ({ id, label: `${id}, connected` })),
     ...asking.map((id) => ({ id, label: `${id} wants to take part`, action: "Let in", on: true })),
     ...(mode === "paired" ? paired : []).map((id) => ({ id, label: devices.includes(id) ? `${id}, connected` : id, action: "Remove", on: false })),
-    ...(mode === "open" ? devices : []).map((id) => ({ id, label: `${id}, connected` })),
+    ...(mode === "open" ? devices.filter((id) => !wired.includes(id)) : []).map((id) => ({ id, label: `${id}, connected` })),
   ];
   const box = $("osc-devices"), known = JSON.stringify(lines);
   if (box.dataset.known !== known) {
@@ -70,7 +74,12 @@ function showOsc({ mode, port, addresses, devices, asking, paired, problem }) {
       return line;
     }));
   }
-  rows("osc-facts", mode === "off" ? [] : [["Host", addresses.join(" or ") || "No network"], ["Send port", String(port)], ["Receive port", "9000"]]);
+  rows("osc-facts", mode === "off" ? [] : [
+    ["Over the network", `UDP, host ${addresses.join(" or ") || "missing: no network"}`],
+    ...(bluetooth ? [["Over Bluetooth, once paired", `UDP, host ${bluetooth}`]] : []),
+    ["iPad or iPhone at the USB cable", "TCP Server"],
+    ["Send port", String(port)], ["Receive port", "9000"],
+  ]);
 }
 
 /* The lights count on by themselves between two looks at the state. */
@@ -94,8 +103,9 @@ function blink() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {  // portal.js is there by then
-  $("tap").onpointerdown = () => sync({ action: "tap" });
-  $("tap").onkeydown = (e) => { if (!e.repeat && (e.key === " " || e.key === "Enter")) sync({ action: "tap" }); };
+  const tap = () => { tapping = Date.now() + 2500; return sync({ action: "tap" }); };
+  $("tap").onpointerdown = tap;
+  $("tap").onkeydown = (e) => { if (!e.repeat && (e.key === " " || e.key === "Enter")) tap(); };
   $("downbeat").onclick = () => sync({ action: "downbeat" });
   all("[data-nudge]").forEach((b) => { b.onclick = () => sync({ action: "nudge", by: Number(b.dataset.nudge) }); });
   all("[data-sync]").forEach((b) => { b.onclick = () => sync({ action: b.dataset.sync }); });

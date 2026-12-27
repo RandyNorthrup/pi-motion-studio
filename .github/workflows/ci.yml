@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:        # a newer push makes the checks of the older one pointless
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   lint-and-security:
     name: Ruff Lint & Bandit Security
@@ -26,12 +30,15 @@ jobs:
       - name: Run Bandit static security analysis
         run: bandit -r motion_studio -c pyproject.toml -ll
 
-  test-suite:
-    name: Pytest Suite (Python ${{ matrix.python-version }})
+  test-part:
+    name: Tests, part ${{ matrix.part }} (Python ${{ matrix.python-version }})
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13"]  # Raspberry Pi OS 12 and 13 have the first and the last
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -49,4 +56,31 @@ jobs:
         env:
           MOTION_STUDIO_NEEDS_GL: "1"
           SDL_AUDIODRIVER: dummy
-        run: xvfb-run -a python -m pytest -v --tb=short
+          PART: ${{ matrix.part }}
+        # The slowest files, shared out so that all parts take about the same time. The last part has everything else,
+        # so a new file is never forgotten.
+        run: |
+          one="tests/test_gone.py tests/test_layout.py"
+          two="tests/test_wall.py tests/test_lightshow.py"
+          three="tests/test_bar.py tests/test_server.py tests/test_mapping.py"
+          case "$PART" in
+            1) what=$one ;;
+            2) what=$two ;;
+            3) what=$three ;;
+            4) what="tests $(printf -- '--ignore=%s ' $one $two $three)" ;;
+          esac
+          xvfb-run -a python -m pytest -v --tb=short $what
+
+  test-suite:  # the name that the rules of the branch ask for
+    name: Pytest Suite (Python ${{ matrix.python-version }})
+    needs: test-part
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - name: All parts have passed, with every version of Python
+        env:
+          RESULT: ${{ needs.test-part.result }}
+        run: test "$RESULT" = success

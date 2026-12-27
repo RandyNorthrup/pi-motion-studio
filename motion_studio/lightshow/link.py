@@ -35,13 +35,11 @@ SEARCH, HELLO, HERE, SOUND, CLOCK = range(1, 6)
 WAIT, LISTEN, OTHER = range(3)  # for HERE: nobody has chosen this computer yet, it is on, or something else is on
 GONE = 4.0                      # seconds without a message until a computer counts as gone
 MOST = 8                        # computers at the same time
-KEEP = 44100                    # bytes of sound of each, a quarter of a second
 
 
 class _Computer:
-    def __init__(self, name):
-        self.name, self.seen, self.heard = name, 0.0, 0.0
-        self.number, self.sound = -1, bytearray()
+    def __init__(self, number, name):
+        self.id, self.name, self.seen, self.heard, self.number = number, name, 0.0, 0.0, -1
 
 
 def _name(raw):
@@ -50,14 +48,15 @@ def _name(raw):
 
 
 class Link(threading.Thread):
-    """Listens for computers. ``chosen`` is the id of the one that is on."""
+    """Listens for computers. ``chosen`` are the ids of those that are on, and their sound goes to ``heard``."""
 
     def __init__(self, *, port=PORT, known=(), identity=None):
         super().__init__(daemon=True, name="link")
-        self.port, self.known, self.chosen = port, known, ""  # ``known`` are the ids that have been chosen before
+        self.port, self.known, self.chosen = port, known, frozenset()  # ``known`` are the ids that have been chosen before
         self.identity, self.title = identity or secrets.token_bytes(16), f"Motion Studio ({socket.gethostname()})"
         self._computers, self._lock, self._running = {}, threading.Lock(), True
         self.ticks = None               # called for each tick: (id, name, stamp, number, flags, now)
+        self.heard = None               # called with (id, sound) for each piece of it
         self._sockets, self._joined = [], set()
         self._open()
 
@@ -122,10 +121,10 @@ class Link(threading.Thread):
                 if number not in self._computers:
                     if len(self._computers) >= MOST:
                         return
-                    self._computers[number] = _Computer(_name(body[24:]))
+                    self._computers[number] = _Computer(number, _name(body[24:]))
                 computer = self._computers[number]
                 computer.seen, computer.name = now, _name(body[24:])
-            self._answer(ear, sender, LISTEN if number == self.chosen else OTHER if number in self.known else WAIT, stamp)
+            self._answer(ear, sender, LISTEN if number in self.chosen else OTHER if number in self.known else WAIT, stamp)
         elif kind == SOUND and len(body) > 20:
             computer = self._computers.get(f"computer:{body[:16].hex()}")
             if computer is None:
@@ -135,13 +134,12 @@ class Link(threading.Thread):
                 if -1000 < number - computer.number <= 0:
                     return                      # has been overtaken, and is too late now
                 computer.number, computer.heard = number, now
-                computer.sound += body[20:20 + (len(body) - 20) // 4 * 4]
-                del computer.sound[:-KEEP]
-
+            if self.heard is not None and computer.id in self.chosen:
+                self.heard(computer.id, body[20:20 + (len(body) - 20) // 4 * 4])
         elif kind == CLOCK and len(body) >= 29:
             number = f"computer:{body[:16].hex()}"
             computer = self._computers.get(number)
-            if computer is not None and self.ticks is not None and (number == self.chosen or number in self.known):
+            if computer is not None and self.ticks is not None and (number in self.chosen or number in self.known):
                 self.ticks(number, computer.name, int.from_bytes(body[16:24], "big"), int.from_bytes(body[24:28], "big"), body[28], now)
 
     def _answer(self, ear, sender, state, stamp):
@@ -152,14 +150,6 @@ class Link(threading.Thread):
         now = time.monotonic()
         with self._lock:
             return [Input(number, computer.name, "computer") for number, computer in self._computers.items() if now - computer.seen < GONE]
-
-    def newest(self, number, much, pause):
-        """The last ``much`` bytes of sound of a computer, or None if it is silent."""
-        computer = self._computers.get(number)
-        if computer is None or time.monotonic() - computer.heard > pause:
-            return None
-        with self._lock:
-            return bytes(computer.sound[-much:]) if len(computer.sound) >= much else None
 
     def close(self):
         self._running = False

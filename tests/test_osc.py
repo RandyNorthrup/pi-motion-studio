@@ -4,11 +4,13 @@ import math
 import random
 import struct
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from motion_studio.lightshow import osc
 from motion_studio.lightshow.osc import Osc, bundles, message, pattern, unpack
+from motion_studio.lightshow.sync.network import Network
 from standin import Parameter, table
 
 
@@ -207,6 +209,51 @@ def test_strangers_have_to_be_let_in():
     assert stage.server.status()["asking"] == [] and stage.server.status()["devices"] == ["10.0.0.5"]
 
 
+def test_known_devices_need_no_question():
+    """Paired by Bluetooth, or signed in to the controls a moment ago."""
+    stage, welcomed = Stage(mode="paired"), []
+    stage.server.welcome, stage.server.near = welcomed.append, "10.42.7."
+    stage.server.vouch("10.0.0.5", stage.now)
+    stage.send(message("/show/blackout", 1.0))
+    stage.send(message("/show/live", 1.0), sender="10.42.7.20")
+    stage.send(message("/show/live", 0.0), sender="10.42.70.20")
+    assert stage.values["/show/blackout"] is True and stage.values["/show/live"] is True
+    assert welcomed == ["10.0.0.5", "10.42.7.20"] and stage.server.status()["asking"] == ["10.42.70.20"]
+
+
+def test_a_visit_of_yesterday_does_not_count():
+    stage = Stage(mode="paired")
+    stage.server.vouch("10.0.0.5", stage.now - osc.TRUST - 1)
+    stage.send(message("/show/blackout", 1.0))
+    assert stage.values["/show/blackout"] is False and stage.server.status()["asking"] == ["10.0.0.5"]
+
+
+def test_the_address_over_bluetooth_is_told_apart(monkeypatch):
+    """A tablet that is not paired would try it in vain."""
+    stage, clock, looks = Stage(mode="open"), [100.0], []
+    monkeypatch.setattr(osc, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(osc, "networks", lambda: looks.append(1) or [Network(1, "192.168.4.1", ""), Network(1, "192.168.5.1", "")])
+    monkeypatch.setattr(osc, "load_wifi_info", lambda: {"bluetooth": "http://192.168.5.1"})
+    status = stage.server.status()
+    assert status["addresses"] == ["192.168.4.1"] and status["bluetooth"] == "192.168.5.1"
+    assert stage.server.status() == status and len(looks) == 1, "every page asks several times a second"
+    monkeypatch.setattr(osc, "networks", lambda: [Network(1, "192.168.4.1", "")])
+    clock[0] += osc.PLACES
+    assert stage.server.status()["bluetooth"] == "", "the network over Bluetooth is not up"
+
+
+def test_what_is_sent_once_more_is_not_put_together_again(monkeypatch):
+    stage, made, real = Stage(), [], osc.message
+    stage.settle()
+    monkeypatch.setattr(osc, "message", lambda path, *values: made.append(path) or real(path, *values))
+    stage.wait(3.0)
+    told = stage.socket.take(("10.0.0.5", 9000))
+    assert len(told) > 40 and set(made) <= {osc.ALIVE}, "messages get lost, so all of them come again and again"
+    stage.values["/layer/1/opacity"] = 0.5
+    stage.wait(0.2)
+    assert stage.socket.take(("10.0.0.5", 9000))["/layer/1/opacity"] == 0.5 and "/layer/1/opacity" in made
+
+
 def test_a_layout_learns_that_somebody_has_to_let_it_in():
     stage = Stage(mode="paired")
     for _ in range(5):
@@ -255,6 +302,29 @@ def test_news_come_as_often_as_they_change():
     for step in range(100):
         server.tick(step * 0.05)
     assert 45 <= calls.count("quick") <= 51 and calls.count("slow") == 5
+
+
+def test_the_same_thing_again_is_no_news():
+    stage = Stage()
+    seen = {"/effect/1/name": "Hue"}
+    stage.server.news.append([lambda: seen, 0.0, 0.0, None])
+    stage.settle()
+    assert stage.server._told["/effect/1/name"] == "Hue"
+    seen["/effect/1/name"] = "Blur"     # nobody does this: whoever gives the same thing again promises that it is still the same
+    stage.wait()
+    assert stage.server._told["/effect/1/name"] == "Hue"
+    seen = {"/effect/1/name": "Blur"}
+    stage.wait()
+    assert stage.socket.take()["/effect/1/name"] == "Blur"
+
+
+def test_a_text_that_the_board_tells_is_not_told_twice():
+    stage = Stage()
+    stage.registry.add(type(stage.registry.get("/show/brightness"))("/effect/1/amount", "float", "", lambda: 0.5, None, text=False))
+    stage.send(message("/hello"))
+    stage.wait(1.5)
+    told = stage.socket.take()
+    assert told["/effect/1/amount"] == 0.5 and "/effect/1/amount/text" not in told and told["/show/brightness/text"] == "100%"
 
 
 def test_many_strangers_do_not_fill_the_list():

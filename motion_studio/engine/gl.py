@@ -18,7 +18,7 @@ MAG_FILTER, MIN_FILTER, WRAP_S, WRAP_T = 0x2800, 0x2801, 0x2802, 0x2803
 NEAREST, LINEAR, LINEAR_MIPMAP_NEAREST, CLAMP, REPEAT = 0x2600, 0x2601, 0x2701, 0x812F, 0x2901
 FRAMEBUFFER, COLOR_ATTACHMENT0, FRAMEBUFFER_COMPLETE = 0x8D40, 0x8CE0, 0x8CD5
 BLEND, ZERO, ONE, SRC_COLOR, ONE_MINUS_SRC_COLOR, ONE_MINUS_SRC_ALPHA, DST_COLOR, ONE_MINUS_DST_COLOR = 0x0BE2, 0, 1, 0x0300, 0x0301, 0x0303, 0x0306, 0x0307
-FUNC_ADD, MIN, SCISSOR_TEST, COLOR_BUFFER_BIT = 0x8006, 0x8007, 0x0C11, 0x4000
+FUNC_ADD, MIN, MAX, FUNC_REVERSE_SUBTRACT, SCISSOR_TEST, COLOR_BUFFER_BIT = 0x8006, 0x8007, 0x8008, 0x800B, 0x0C11, 0x4000
 VERTEX_SHADER, FRAGMENT_SHADER, COMPILE_STATUS, LINK_STATUS = 0x8B31, 0x8B30, 0x8B81, 0x8B82
 FRAMEBUFFER_SRGB = 0x8DB9
 UNPACK_ALIGNMENT, PACK_ALIGNMENT, RENDERER, EXTENSIONS = 0x0CF5, 0x0D05, 0x1F01, 0x1F03
@@ -53,7 +53,7 @@ _SIGNATURES = {
     "glUniform3f": (None, _i, _f, _f, _f), "glUniform4f": (None, _i, _f, _f, _f, _f),
     "glUniform4fv": (None, _i, _i, _p), "glUniformMatrix4fv": (None, _i, _i, _b, _p), "glDeleteProgram": (None, _u),
     "glEnableVertexAttribArray": (None, _u), "glDisableVertexAttribArray": (None, _u),
-    "glVertexAttribPointer": (None, _u, _i, _e, _b, _i, _p),
+    "glVertexAttribPointer": (None, _u, _i, _e, _b, _i, _p), "glVertexAttrib2f": (None, _u, _f, _f),
 }
 
 

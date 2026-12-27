@@ -1,7 +1,6 @@
 /* The Mapping page. Colors and keys come from portal.css. */
 [data-tab=mapping] [data-page=mapping] { display: grid; }
 .mapping { gap: 12px; align-items: start; grid-template-columns: minmax(0, 1fr); }
-.mapping > .problem { margin: 0; }
 .map-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 #map-on, .map-load { grid-column: 1 / -1; }
 #map-saved { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -10,39 +9,79 @@
 .map-load span { color: var(--soft); }
 .map-load .meter { background: var(--key); }
 
+/* the live picture of the projection, behind the shapes */
+.map-stage > :is(#map-canvas, .map-tools) { position: relative; }
+.map-stage > #eye { position: absolute; top: 0; aspect-ratio: 16 / 9; width: calc(100% * 1280 / 1368 * var(--view-k)); left: calc(100% * var(--view-k) * (44 / 1368 - var(--view-x))); margin-top: calc(100% * var(--view-k) * (44 - 808 * var(--view-y)) / 1368); }
+.map-stage > .map-tools { background: var(--panel); }
+.map-stage:not(.behind-projection) > #eye { display: none; }
+.seeing .behind-projection .map-scene :is(.ground, .grid), .map-scene.on-room :is(.ground, .grid) { fill: transparent; stroke-opacity: .4; }
+.seeing .behind-projection .map-scene .zone image, .map-scene.on-room .zone image { display: none; }
+
+/* the room, bent so that the projection in it fits the canvas (see camera.js) */
+#map-room, .map-loupe canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+.map-scene.on-room .grid { stroke-opacity: .25; }
+.map-scene.on-room .zone .shape { fill-opacity: .15; }
+#map-room-tools { padding-top: 0; }
+#map-room-tools .choice button { padding: 4px 8px; }
+.room-corners { position: relative; width: fit-content; margin: 14px auto; touch-action: none; cursor: move; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.room-corners canvas { display: block; min-width: 200px; min-height: 120px; max-width: 100%; max-height: max(180px, calc(100dvh - 280px)); background: #000; }
+.room-by-hand { display: grid; gap: 12px; }
+.room-by-hand > div:first-child { display: grid; gap: 10px; align-content: start; }
+@media (max-height: 500px) and (min-width: 600px) {
+  .room-by-hand { grid-template-columns: auto minmax(0, 1fr); gap: 0 16px; }
+  .room-by-hand .room-corners { grid-column: 1; grid-row: 1 / 3; margin: 24px; }
+  .room-by-hand .room-corners canvas { max-width: 50vw; max-height: max(180px, calc(100dvh - 170px)); }
+  .room-by-hand > .main { align-self: end; }
+}
+.room-corners svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.room-corners polygon { fill: rgb(255 255 255 / .08); stroke: var(--amber); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.room-corners button { position: absolute; width: 48px; height: 48px; min-height: 0; margin: -24px 0 0 -24px; padding: 0; border-radius: 50%; border: 3px solid var(--amber); background: rgb(0 0 0 / .25); touch-action: none; }
+.room-corners button::after { content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: var(--amber); }
+
 /* the canvas */
-.map-stage { background: var(--panel); border-radius: 8px; overflow: hidden; }
+.map-stage { position: relative; background: var(--panel); border-radius: 8px; overflow: hidden; -webkit-touch-callout: none; }
+.map-loupe { position: absolute; left: 0; top: 0; box-sizing: border-box; width: 116px; height: 116px; background: #000; border: 3px solid var(--bone); border-radius: 50%; overflow: hidden; pointer-events: none; }
+.map-loupe svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.map-loupe .cross { stroke: var(--amber); stroke-width: 2; vector-effect: non-scaling-stroke; }
 #map-canvas { display: block; width: 100%; aspect-ratio: 1368 / 808; touch-action: none; user-select: none; -webkit-user-select: none; }
 #map-canvas:focus-visible { outline-offset: -2px; }
-#map-canvas .ground { fill: #000; stroke: var(--line); stroke-width: 2; }
-#map-canvas .grid { stroke: #211f1c; stroke-width: 2; fill: none; }
-#map-canvas .grid.middle { stroke: #383430; }
-#map-canvas .zone { cursor: move; }
-#map-canvas .zone .shape { stroke-width: 3; }
-#map-canvas .zone.chosen > .shape { stroke-width: 6; }
-#map-canvas .zone .box { fill: transparent; stroke-width: 0; }
-#map-canvas .zone.chosen > .box { stroke-width: 2; stroke-dasharray: 8 8; }
-#map-canvas .zone.off { opacity: .35; }
-#map-canvas text { font-weight: 600; fill: var(--bone); paint-order: stroke; stroke: #000; stroke-width: .24em; stroke-linejoin: round; pointer-events: none; }
+.map-scene .ground { fill: #000; stroke: var(--line); stroke-width: calc(2 * var(--thin, 1px)); }
+.map-scene .grid { stroke: #211f1c; stroke-width: calc(2 * var(--thin, 1px)); fill: none; }
+.map-scene .grid.middle { stroke: #383430; }
+.map-scene .zone { cursor: move; }
+.map-scene .zone .shape { stroke-width: calc(3 * var(--thin, 1px)); }
+.map-scene .zone.chosen > .shape { stroke-width: calc(6 * var(--thin, 1px)); }
+.map-scene .zone .box { fill: transparent; stroke-width: 0; }
+.map-scene .zone.chosen > .box { stroke-width: calc(2 * var(--thin, 1px)); stroke-dasharray: calc(8 * var(--thin, 1px)) calc(8 * var(--thin, 1px)); }
+.map-scene .zone.off { opacity: .35; }
+.map-scene text, #map-canvas text { font-weight: 600; fill: var(--bone); paint-order: stroke; stroke: #000; stroke-width: .24em; stroke-linejoin: round; pointer-events: none; }
 #map-canvas .reach { fill: transparent; cursor: grab; }
-#map-canvas .corner { fill: var(--bone); stroke: #000; stroke-width: 4; pointer-events: none; }
+#map-canvas .corner { fill: var(--bone); stroke: #000; stroke-width: calc(4 * var(--thin, 1px)); pointer-events: none; }
 #map-canvas .corner.chosen { fill: var(--amber); }
-#map-canvas .add { fill: #000; stroke: var(--bone); stroke-width: 3; cursor: copy; }
-#map-canvas .path { fill: none; stroke: var(--amber); stroke-width: 4; stroke-dasharray: 14 9; pointer-events: none; }
-#map-canvas .path.under { stroke: #000; stroke-width: 9; stroke-dasharray: none; opacity: .6; }
-#map-canvas .stop { fill: #000; stroke: var(--amber); stroke-width: 4; pointer-events: none; }
+#map-canvas .add { fill: #000; stroke: var(--bone); stroke-width: calc(3 * var(--thin, 1px)); cursor: copy; }
+.map-scene .path { fill: none; stroke: var(--amber); stroke-width: calc(4 * var(--thin, 1px)); stroke-dasharray: calc(14 * var(--thin, 1px)) calc(9 * var(--thin, 1px)); pointer-events: none; }
+.map-scene .path.under { stroke: #000; stroke-width: calc(9 * var(--thin, 1px)); stroke-dasharray: none; opacity: .6; }
+#map-canvas .stop { fill: #000; stroke: var(--amber); stroke-width: calc(4 * var(--thin, 1px)); pointer-events: none; }
 #map-canvas .stop.chosen { fill: var(--amber); }
 #map-canvas .stop-name { fill: var(--bone); stroke-width: 0; }
-#map-canvas .runner { fill: var(--bone); pointer-events: none; }
-#map-canvas .guide { stroke: var(--amber); stroke-width: 2; stroke-dasharray: 10 8; fill: none; pointer-events: none; }
-#map-canvas .offer { fill: rgb(255 255 255 / .06); stroke: var(--bone); stroke-width: 4; stroke-dasharray: 16 10; cursor: pointer; }
-#map-canvas .offer[aria-pressed=true] { fill: rgb(255 171 46 / .3); stroke: var(--amber); stroke-dasharray: none; }
+.map-scene .runner { fill: var(--bone); pointer-events: none; }
+.map-scene .guide { stroke: var(--amber); stroke-width: calc(2 * var(--thin, 1px)); stroke-dasharray: calc(10 * var(--thin, 1px)) calc(8 * var(--thin, 1px)); fill: none; pointer-events: none; }
+.map-scene .offer { cursor: pointer; }
+.map-scene .offer polygon:not(.under) { fill: rgb(255 171 46 / .08); stroke: var(--amber); stroke-width: calc(4 * var(--thin, 1px)); stroke-dasharray: calc(16 * var(--thin, 1px)) calc(10 * var(--thin, 1px)); }
+.map-scene .offer .under { fill: none; stroke: #000; stroke-width: calc(9 * var(--thin, 1px)); stroke-dasharray: none; opacity: .6; }
+.map-scene .offer circle { fill: #000; stroke: var(--amber); stroke-width: calc(3 * var(--thin, 1px)); }
+.map-scene .offer text { fill: var(--amber); stroke-width: 0; }
+.map-scene .offer[aria-pressed=true] polygon:not(.under) { fill: rgb(255 171 46 / .3); stroke-dasharray: none; }
+.map-scene .offer[aria-pressed=true] circle { fill: var(--amber); }
+.map-scene .offer[aria-pressed=true] text { fill: #000; }
+.map-notes { position: absolute; top: 0; left: 0; right: 0; display: grid; gap: 4px; justify-items: center; padding: 6px; pointer-events: none; }      /* on the canvas, because nothing above it may come and go */
+.map-notes p { margin: 0; padding: 4px 12px; border-radius: 6px; background: rgb(0 0 0 / .8); color: var(--amber); font-weight: 600; font-size: .95rem; line-height: 1.3; text-align: center; }
 .map-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; }
 .map-tools button { min-height: 46px; padding: 4px 12px; flex: 1 1 auto; }
 
 /* the panel next to it */
 .map-side, #map-zones, #map-layers, #map-setlists { min-width: 0; }
-.map-side { display: grid; gap: 12px; }
+.map-side { display: grid; gap: 12px; align-content: start; }
 .map-side .line > input { flex: 1; width: auto; min-width: 0; }
 .map-side .line button { min-height: 46px; }
 .map-side .line span > button + button, dialog .line span > button + button { margin-left: 6px; }
@@ -59,6 +98,10 @@
 .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 6px; }
 .steps button { min-height: 46px; padding: 4px 8px; touch-action: manipulation; }
 .steps.pairs { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+.shows { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; align-items: center; }
+.shows > :is(img, i) { display: block; width: 96px; height: 54px; object-fit: cover; background: #000; border-radius: 6px; }
+.shows b { overflow-wrap: anywhere; }
+.offers { border: 2px solid var(--amber); }
 .hint { color: var(--soft); }
 .hint.bad { color: var(--amber); }
 
@@ -117,9 +160,10 @@ input[type=color] { width: 120px !important; padding: 4px !important; }
 /* A phone that lies on its side has no height to spare, so it gets the two columns of a large screen. */
 @media (min-width: 1000px), (min-width: 660px) and (max-height: 500px) {
   .mapping { grid-template-columns: minmax(0, 1fr) 420px; }
-  .map-bar, .mapping > .problem { grid-column: 1 / -1; }
-  .map-bar { grid-template-columns: 190px auto auto auto auto minmax(200px, 1fr); }
+  .map-bar { grid-column: 1 / -1; }
+  .map-bar { grid-template-columns: auto auto auto auto auto minmax(200px, 1fr); }
   #map-on, .map-load { grid-column: auto; }
+  #map-on button { white-space: nowrap; }
   .map-load { max-width: 380px; justify-self: end; width: 100%; }
   .map-stage { position: sticky; top: 12px; }
   .map-tools button { flex: 0 1 auto; }
@@ -128,7 +172,7 @@ input[type=color] { width: 120px !important; padding: 4px !important; }
 }
 @media (min-width: 660px) and (max-width: 999px) and (max-height: 500px) {
   .mapping { grid-template-columns: minmax(0, 1fr) 320px; }
-  .map-bar { grid-template-columns: 150px auto auto minmax(90px, auto) auto minmax(90px, 1fr); }
+  .map-bar { grid-template-columns: auto auto auto minmax(90px, auto) auto minmax(70px, 1fr); }
   .map-bar button { padding: 4px 10px; min-height: 44px; }
   .map-load { grid-template-columns: 1fr 3em; }
   .map-load span { display: none; }
@@ -138,6 +182,7 @@ input[type=color] { width: 120px !important; padding: 4px !important; }
 }
 @media (max-width: 999px) and (min-height: 501px), (max-width: 659px) {
   .map-stage { position: sticky; top: 0; z-index: 1; }
+  .map-side { min-height: calc(100dvh - 260px); }     /* a short panel does not let the page scroll back while a finger is on the canvas */
   .map-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .map-tools button { flex: none; }
 }

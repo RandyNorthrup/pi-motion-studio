@@ -43,16 +43,17 @@ class GfxEngine:
         self._nine_spots = np.array(rows, np.float32).transpose(2, 0, 1)
         self._plates, self._kept = {}, {}
 
-    def keep(self, name, key, paint):
+    def keep(self, name, key, paint, alpha=1.0, down=0.0):
         """Draw a menu. ``paint`` does it, but only if ``key`` is new: until then the last one is repeated, which takes a tenth of the time.
 
-        ``key`` holds everything that the menu shows. That also keeps its images alive.
+        ``key`` holds everything that the menu shows. That also keeps its images alive. While the menu comes, it has less opacity
+        (``alpha``) or is further ``down``. ``paint`` leaves that out, so that it does not have to begin again for each step.
         """
         kept = self._kept.get(name)
         if kept is None or kept[0] != key:
-            self._kept[name] = key, self.ren.record(paint)
+            self._kept[name] = key, self.ren.record(paint, alpha, down)
         else:
-            self.ren.repeat(kept[1])
+            self.ren.repeat(kept[1], alpha, down)
 
     def draw(self, tex, x, y, w, h=None, *, color=WHITE, alpha=1.0):
         """Draw one image around its center."""
@@ -103,8 +104,8 @@ class GfxEngine:
         return text, min(1.0, fit / self.width(text, size))
 
     def told(self, about, value, size, fit):
-        """An explanation, or the whole value in its place if that has no room on its button."""
-        return about if self.fitted(value, size, fit)[0] == value else value
+        """An explanation, or the whole value in its place if that has no room on its button and the explanation does not say it."""
+        return about if value in about or self.fitted(value, size, fit)[0] == value else value
 
     def text(self, text, x, y, size=40, color=WHITE, *, align=0.5, alpha=1.0, fit=None):
         """Draw text around (x, y). ``align`` 0 puts its left edge there, 1 its right edge. ``fit`` is the most it may be wide."""

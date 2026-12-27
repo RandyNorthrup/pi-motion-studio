@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pi-motion-studio"
-version = "4.2.0"
+version = "5.0.0"
 description = "Turns a Raspberry Pi and a projector into a light show: visuals that move to music, on shapes, letters and walls, led by phone, game controller, keyboard, mouse or tablet"
 readme = "README.md"
 license = { text = "MIT" }
@@ -24,6 +24,7 @@ dev = [
     "pytest>=8.0",
     "ruff>=0.8",
     "bandit>=1.7",
+    "lupa>=2.1",  # runs the scripts of the layout for TouchOSC in the tests
 ]
 
 [tool.setuptools.packages.find]
@@ -31,7 +32,7 @@ include = ["motion_studio*"]
 
 [tool.setuptools.package-data]
 motion_studio = [
-    "assets/forms.json", "assets/fonts/*", "assets/lightshow/*", "lightshow/engine.c", "web/index.html", "web/*.css", "web/*.js", "web/icon.svg",
+    "assets/forms.json", "assets/fonts/*", "assets/lightshow/*", "assets/shows/*", "lightshow/engine.c", "lightshow/sound.c", "web/index.html", "web/*.css", "web/*.js", "web/icon.svg",
 ]
 
 [tool.ruff]

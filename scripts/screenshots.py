@@ -39,13 +39,13 @@ from motion_studio import config, overlays
 from motion_studio.app import Show
 from motion_studio.auth import AuthManager
 from motion_studio.gfx import GfxEngine
-from motion_studio.lightshow import finder, inputs, library, media
-from motion_studio.lightshow.ears import Ears, Music
+from motion_studio.lightshow import finder, inputs, library, media, shows
+from motion_studio.lightshow.ears import Ears
 from motion_studio.lightshow.mapdesk import LAYERS, MAPPING, MOVEMENT, ZONES
-from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.sync.hub import Sync
 from motion_studio.studio import Studio
 from motion_studio.web import mapping as actions, server as web
+import band
 from stagehand import Pad, Player
 from test_finder import Room
 
@@ -57,18 +57,6 @@ SHAPES = ("figure", "star", WAVES), ("text", "D", SCALES), ("text", "J", GOLD), 
 EDITOR = (0.4, 0.14, 0.2, 0.36), (0.05, 0.12, 0.12, 0.4), (0.19, 0.12, 0.1, 0.4), (0.76, 0.14, 0.18, 0.32)     # where they stand: above the strip of the editor,
 PARADE = (0.24, 0.1, 0.16, 0.28), (0.06, 0.44, 0.2, 0.48), (0.29, 0.44, 0.16, 0.48), (0.71, 0.1, 0.16, 0.28)    # and all over the projection
 PASSWORD = "blue-lamp-7"        # noqa: S105  # an invented one, for the picture of the first start
-SOUNDS = [Input("line", "USB Audio Interface", "line"), Input("webcam", "HD Webcam", "camera"), Input("pc", "DJ-LAPTOP", "computer")]
-
-
-class Cable:
-    """An audio input that made-up music comes out of."""
-
-    works = heard = True
-
-    def __init__(self, sound):
-        self.input, self.listen, self.close = sound, Music().listen, lambda: None
-
-
 class Scene:
     """A running studio with invented things around it."""
 
@@ -84,12 +72,10 @@ class Scene:
         web.load_wifi_info = overlays.load_wifi_info = lambda: dict(WIFI)
         self.gfx = GfxEngine(hidden=True, vsync=False)
         self.studio = Studio()
-        self.studio.computers["pc"] = "DJ-LAPTOP"
         self.studio.home, self.studio.temperature, self.studio.power_ok = True, "52.1 °C", True
         self.studio.ears = Ears(self.studio, invent=True)
-        self.studio.ears.found, self.studio.ears.source = list(SOUNDS), Cable(SOUNDS[0])
-        self.studio.ears.link = SimpleNamespace(chosen="", close=lambda: None)
-        self.studio.ears.speakers = [("jack", "Headphones"), ("hdmi", "HDMI")]
+        self.studio.choose_input(band.LINE.id)
+        self.band = band.Band(self.studio.ears)
         self.studio.sync = Sync(self.studio, network=False)
         self.studio.clock = self.studio.sync.clock
         self.show, self.now = Show(self.studio, self.gfx, self.studio.ears), time.monotonic()
@@ -103,6 +89,7 @@ class Scene:
     def run(self, seconds, until=None):
         for _ in range(round(seconds * 60)):
             self.now += 1 / 60
+            self.band.play(1 / 60)
             self.show.frame(1 / 60, self.now)
             self.gfx.ren.present()
             if until and until():
@@ -141,6 +128,7 @@ class Scene:
         frames = []
         for number in range(round(seconds * 60)):
             self.now += 1 / 60
+            self.band.play(1 / 60)
             self.show.frame(1 / 60, self.now)
             if number % every == 0:
                 whole = self.picture()
@@ -151,6 +139,19 @@ class Scene:
 
     def act(self, action, **data):
         return actions.ACTIONS[action](self.studio, {"action": action, **data})
+
+    def turn_down(self, phone):
+        """Let this phone move the picture, and turn it down to nothing."""
+        ears = self.studio.ears
+        self.studio.choose_input(phone.id)
+        self.band.soft[phone.id] = 0
+        self.wait(lambda: "silent" in ears.quiet, "nobody has noticed that it is silent")
+        ears.bluetooth.turned_down = frozenset({phone.id})
+
+    def turn_up(self, phone):
+        self.band.soft.pop(phone.id)
+        self.studio.ears.bluetooth.turned_down = frozenset()
+        self.studio.choose_input(band.LINE.id)
 
     def look_at_the_room(self):
         """Let the finder look at an invented room, as it does with a camera."""
@@ -189,6 +190,17 @@ class Scene:
         for name in "Warehouse", "Blue Room":
             self.act("save", name=name)
 
+    def dress(self):
+        """Effects for a layer and for everything, some knobs that move by themselves, and two sides of the crossfader."""
+        for layer, kind, value in (
+            ("l1", "kaleido", {"knobs": [0.3, 0.2, 0.45], "moves": [None, None, None, {"source": "time", "shape": "wander", "length": 16, "low": 0.3, "high": 0.7}]}), ("l1", "trails", {"amount": 0.8}),
+            ("", "hue", {"moves": [None, {"source": "beat", "shape": "sine", "length": 8, "low": 0.0, "high": 0.5}]}), ("", "bulge", {"knobs": [0.35, 0.4, 0.8, 0.7], "moves": [None, None, None, {"source": "bass", "low": 0.5, "high": 0.9}]}),
+            ("", "vignette", {}),
+        ):
+            self.act("effect", layer=layer, do="add", kind=kind, value=value)
+        self.act("edit", edits=[{"part": "layers", "id": number, "value": {"side": side}} for number, side in (("l1", "a"), ("l2", "b"))])
+        self.studio.apply({"mix": 35})
+
     def visual(self, number):
         picture = self.show.lights.library.picture(number) or self.show.lights.library.picture(self.show.lights.library.ids()[number % 6])
         return {"kind": "visual", "key": picture.key, "name": picture.name}
@@ -221,6 +233,85 @@ def pads(scene, *names):
     desk.inputs.pads.clear()
     for number in range(len(names)):
         desk.inputs.handle(SimpleNamespace(type=pygame.CONTROLLERDEVICEADDED, device_index=number))
+
+
+def sound_at_the_projection(scene):
+    """The mixer, the pages behind it, and what it says when nothing can be heard."""
+    ears, own, desk, snap = scene.studio.ears, scene.studio.sounds, scene.show.desk, scene.snap
+    press = Player(scene).press
+    ears.bluetooth = band.two_phones()
+    desk.do("sound")
+    snap("sound", 2)
+    press("GUIDE")
+    snap("help-sound")
+    press("GUIDE", "A")
+    snap("sound-input")
+    press("B")
+    for key, name in (band.SPEAKERS[0].id, "output"), ("phones", "phones"), ("together", "together"):
+        desk.sound.focus(key)
+        press("A")
+        snap(f"sound-{name}")
+        press("B")
+    snap("sound-more")
+    desk.open = ""
+    desk.do("sound")
+    own.set(band.WEBCAM.id, solo=True)
+    snap("sound-solo", 12)       # until what was heard before has gone from the meters
+    own.set(band.WEBCAM.id, solo=False)
+    desk.sound.focus(band.PHONE.id)
+    scene.turn_down(band.PHONE)
+    snap("sound-own-volume")
+    scene.turn_up(band.PHONE)
+    desk.open = ""
+
+
+def effects_at_the_projection(scene):
+    """The column of the effects: those of a layer, one of them, what moves a knob, the list of all, and the help for it."""
+    desk, press, snap = scene.show.desk, Player(scene).press, scene.snap
+    before = scene.studio.plans.mapping
+    scene.act("start over")
+    scene.act("edit", edits=[{"part": "layers", "do": "add", "id": "l2", "value": {"name": "Logo", "content": scene.visual(GOLD)}}])
+    scene.dress()
+    scene.studio.apply({"mix": 0})
+    desk.do("effects")
+    snap("effects-everything", 2)
+    press("DPAD_DOWN", "A", "DPAD_DOWN", "DPAD_DOWN", "DPAD_DOWN")
+    snap("effects-knobs")
+    press("DPAD_DOWN", "A", "DPAD_DOWN")
+    snap("effects-moves")
+    press("B", "B", "RIGHTSHOULDER")
+    snap("effects-layer")
+    desk.effects.add()
+    desk.effects.group = 3
+    press("DPAD_DOWN", "DPAD_DOWN", "DPAD_DOWN")
+    snap("effects-choose", 2)
+    press("GUIDE")
+    snap("help-effects")
+    press("GUIDE", "B", "START")
+    scene.studio.plans.change(before)
+
+
+def ready_at_the_projection(scene):
+    """The ready shows: both walls of pictures, the words of one show, typing a name, and the strip below a show that runs."""
+    desk, player = scene.show.desk, Player(scene)
+    press, snap, before = player.press, scene.snap, scene.studio.plans.mapping
+    desk.do("ready")
+    snap("ready-wall", 1.5)
+    press("RIGHTSHOULDER")
+    snap("ready-wall-stages")
+    desk.ready._open("wedding")
+    snap("ready-card", 1)
+    press("DPAD_DOWN", "A")
+    snap("ready-keys")
+    desk.close_menu()
+    desk.ready.row = 0
+    press("A")
+    snap("ready-strip", 3)
+    press("GUIDE")
+    snap("help-ready")
+    press("GUIDE")
+    desk.open = ""
+    scene.studio.plans.change(before)
 
 
 def projection(scene):
@@ -269,15 +360,9 @@ def projection(scene):
     player.type("h")
     snap("help-keyboard")
     desk.open = ""
+    press("START", "B")   # the hints name the buttons of what was used last
 
-    studio.ears.bluetooth = SimpleNamespace(ready=True, visible=0, paired=[("AA", "Alex's phone", True), ("BB", "Tablet", False)], close=lambda: None, show=lambda _on: True, forget=lambda _a: True)
-    studio.input = "line"
-    desk.do("sound")
-    snap("sound")
-    press("GUIDE")
-    snap("help-sound")
-    press("GUIDE")
-    desk.open = ""
+    sound_at_the_projection(scene)
 
     desk.do("map")
     scene.run(0.3)
@@ -300,11 +385,13 @@ def projection(scene):
     press("GUIDE")
     desk.map.add()
     snap("pick-shape")
-    press("RIGHTSHOULDER")
-    snap("pick-letter")
-    press("RIGHTSHOULDER")
-    snap("pick-word")
+    for name in "party", "letter", "word":
+        press("RIGHTSHOULDER")
+        snap(f"pick-{name}")
     desk.open = ""
+
+    effects_at_the_projection(scene)
+    ready_at_the_projection(scene)
 
     star, *_, heart = scene.shapes()
     desk.do("map")
@@ -328,7 +415,7 @@ def projection(scene):
 
 # -- the page ----------------------------------------------------------------------------------------------------------------
 README = ROOT / "docs" / "screenshots"
-PHONE, DESKTOP = {"width": 390, "height": 844}, {"width": 1440, "height": 900}
+PHONE, TABLET, DESKTOP = {"width": 390, "height": 844}, {"width": 1180, "height": 820}, {"width": 1440, "height": 900}
 TALL = 3200          # a window for whole panels
 
 
@@ -339,7 +426,7 @@ def facts(answer):
             "sources": [{"name": "prodj", "tempo": 126.0, "detail": "CDJ-3000, deck 2", "fits": True, "playing": True, "title": "Pro DJ Link"},
                         {"name": "audio", "tempo": 125.9, "detail": "sure", "fits": True, "playing": True, "title": "The music"}],
             "kinds": [{"name": name, "title": title} for name, title in kinds],
-            "osc": {"mode": "paired", "port": 8000, "addresses": ["192.168.4.1"], "devices": ["192.168.4.23"], "asking": ["192.168.4.31"], "paired": ["192.168.4.23"], "problem": ""}}
+            "osc": {"mode": "paired", "port": 8000, "addresses": ["192.168.4.1"], "bluetooth": "192.168.5.1", "devices": ["192.168.4.23", "iPad on the cable"], "wired": ["iPad on the cable"], "asking": ["192.168.4.31"], "paired": ["192.168.4.23"], "problem": ""}}
     return {**answer, "sync": {**(answer.get("sync") or {}), **beat}, "problem": "", "osc": "paired", "fps": 60.0, "download": {**answer["download"], "state": "", "newer": False}}
 
 
@@ -403,6 +490,13 @@ class Page:
         self.page.evaluate(script)
         self.page.wait_for_timeout(700)
 
+    def effects(self, layer, more=""):
+        """The effects of a layer, or of everything."""
+        self.tab("effects")
+        self.page.wait_for_function("() => plan && catalog")
+        self.page.evaluate(f"() => {{ whose = '{layer}'; openEffect = openKnob = ''; {more}; drawMapping(); }}")
+        self.page.wait_for_timeout(300)
+
     def panel(self, title):
         """The panel with this heading."""
         return f'.panel:visible:has(h3:text-is("{title}"))'
@@ -415,9 +509,6 @@ def zone(number):
 def on_a_phone(page, scene):
     page.open(PHONE)
     page.snap("page-show")
-    page.page.click('[data-live="true"]')
-    page.snap("page-live")
-    page.page.click('[data-live="false"]')
     page.tab("library")
     page.page.wait_for_function("() => [...document.querySelectorAll('.visual img')].slice(0, 6).every((e) => e.complete && e.naturalWidth)")
     page.snap("page-library")
@@ -431,11 +522,11 @@ def on_a_phone(page, scene):
     page.snap("page-map-phone")
     page.map("() => $('map-figure').click()")
     page.snap("page-shapes-phone")
-    computer = scene.studio.computers.pop("pc")
+    computer = scene.studio.computers.pop(band.LAPTOP.id)
     page.tab("show")
     page.page.wait_for_selector("#stranger:not([hidden])")
     page.snap("page-computer", "#stranger", 10)
-    scene.studio.computers["pc"] = computer
+    scene.studio.computers[band.LAPTOP.id] = computer
 
 
 def panels_on_a_phone(page):
@@ -447,9 +538,12 @@ def panels_on_a_phone(page):
     page.page.wait_for_timeout(700)
     page.snap("page-sequence", page.panel("Sequence"), 10)
     page.tab("system")
-    for name, title in (("audio", "Audio input"), ("bluetooth", "Music from a phone"), ("beat-from", "Beat from"), ("osc", "TouchOSC and other OSC"), ("strobe", "Strobe filter"),
+    for name, title in (("live", "In front of people"), ("beat-from", "Beat from"), ("osc", "TouchOSC and other OSC"), ("strobe", "Strobe filter"),
                         ("hand", "Playing by hand"), ("connect", "Connect another device"), ("defaults", "Defaults"), ("pi", "Raspberry Pi")):
         page.snap(f"page-{name}", page.panel(title), 10)
+    page.tab("sound")
+    page.snap("page-bluetooth", page.panel("Phones, with Bluetooth"), 10)
+    page.snap("page-together", page.panel("Picture and sound together"), 10)
     page.map(zone("z5"))
     page.snap("panel-zone", "#map-zones", 10)
     page.map("() => { part = 'layers'; openLayer = 'l2'; drawMapping(); }")
@@ -458,10 +552,27 @@ def panels_on_a_phone(page):
     page.snap("panel-setlist", "#map-setlists", 10)
 
 
+def sound_in_the_browser(page):
+    """The mixer on a phone, what is behind its buttons, and on a tablet with everything in view."""
+    page.open(PHONE)
+    page.tab("sound")
+    page.page.wait_for_timeout(1500)        # until the meters are up
+    page.page.evaluate("() => $('mixer-in').scrollIntoView()")
+    page.snap("page-sound")
+    page.page.evaluate("() => moreOf('line')")
+    page.snap("page-sound-more")
+    page.page.evaluate("() => { closeDialog(); moreOf('hdmi'); }")
+    page.snap("page-sound-output", "#map-dialog")
+    page.open(TABLET)
+    page.tab("sound")
+    page.page.wait_for_timeout(1500)
+    page.snap("page-sound-tablet")
+
+
 def on_a_computer(page):
     page.open(DESKTOP, 1.0)
     page.snap("page-desktop")
-    page.map("() => { offers.zones = plan.finder.proposals; part = 'zones'; drawMapping(); }")
+    page.map("() => { offers.zones = plan.finder.proposals; part = 'zones'; foundRoom(); }")
     page.snap("map-page-found")
     page.page.evaluate("() => { offers.zones = []; }")
     page.map(zone(""))
@@ -482,10 +593,40 @@ def on_a_computer(page):
         page.page.evaluate("() => closeDialog()")
 
 
+def effects_in_the_browser(page):
+    page.open(PHONE)
+    page.effects("")
+    page.snap("page-effects")
+    page.page.click("#fx-head .main")
+    page.snap("page-effects-choose")
+    page.open({**PHONE, "height": TALL})
+    page.effects("", "openKnob = 'all e1 1'; openEffect = 'e1'")
+    page.snap("panel-effect", ".effect", 10)
+    page.effects("l1")
+    page.snap("panel-effects-layer", "#fx-layer", 10)
+    page.snap("panel-crossfader", ".fx-setup", 10)
+    page.open(DESKTOP, 1.0)
+    page.effects("")
+    page.snap("page-effects-desktop")
+    page.page.click("#fx-head .main")
+    page.snap("dialog-effects", "#map-dialog")
+
+
+def ready_in_the_browser(page):
+    page.open(PHONE)
+    page.tab("ready")
+    page.page.wait_for_function("() => [...document.querySelectorAll('.ready-card img')].slice(0, 8).every((e) => e.complete && e.naturalWidth)")
+    page.snap("page-ready")
+    page.page.evaluate("() => openReady('wedding')")
+    page.page.wait_for_selector(".ready-words")
+    page.snap("page-ready-words")
+    page.page.evaluate("() => closeDialog()")
+
+
 def shapes_in_the_browser(page, made):
     star, heart = made[0], made[-1]
     page.open(DESKTOP, 1.0)
-    page.map(f"() => {{ room = false; ({zone(star)})(); }}")
+    page.map(f"() => {{ ({zone(star)})(); }}")
     page.snap("map-page-shapes")
     for number, kind in (star, "eight"), (heart, "wave"):
         page.page.evaluate(SEND, ["travel", {"zone": number, "kind": kind}])
@@ -503,7 +644,7 @@ def page(scene):
 
     scene.look_at_the_room()
     scene.furnish()
-    scene.studio.ears.bluetooth = SimpleNamespace(ready=True, visible=0, paired=[("AA", "Alex's phone", True), ("BB", "Tablet", False)], close=lambda: None, show=lambda _on: True, forget=lambda _a: True)
+    scene.studio.ears.bluetooth = band.two_phones()
     scene.play(WAVES)
     auth = AuthManager(Path(config.CONFIG_FILE).with_name("auth.json"))
     web.CONNECTIONS, web.BURST, web.PER_SECOND = 200, 5000, 2000
@@ -517,7 +658,13 @@ def page(scene):
                 controls = Page(browser, address, scene.out, auth.first_password)
                 on_a_phone(controls, scene)
                 panels_on_a_phone(controls)
+                sound_in_the_browser(controls)
                 on_a_computer(controls)
+                ready_in_the_browser(controls)
+                dressed = threading.Event()
+                wishes.append(lambda: (scene.dress(), dressed.set()))
+                dressed.wait(30)
+                effects_in_the_browser(controls)
                 made, ready = [], threading.Event()
                 wishes.append(lambda: (made.extend(scene.shapes()), ready.set()))
                 ready.wait(30)
@@ -571,8 +718,8 @@ def art(scene):
 
 
 def readme(folder):
-    """Put pictures of the wiki side by side for the README."""
-    def side_by_side(name, names, columns, width, gap=16):
+    """Put pictures of the wiki side by side for the README, and some of the ready shows."""
+    def side_by_side(name, names, columns, width, gap=16, folder=folder):
         pictures = [Image.open(folder / f"{each}.jpg") for each in names]
         pictures = [picture.resize((width, picture.height * width // picture.width), Image.Resampling.LANCZOS) for picture in pictures]
         high = pictures[0].height
@@ -583,6 +730,19 @@ def readme(folder):
 
     side_by_side("controls", ("page-show", "page-library", "page-map-phone", "page-system"), 4, 390)
     side_by_side("projection", ("bar", "map-movement", "sound", "help-xbox"), 2, 800)
+    side_by_side("shows", ("wedding", "birthday", "newyear", "sweet", "techno", "disco", "halloween", "rock", "jazz"), 3, 480, folder=shows.PICTURES)
+
+    def with_phone(name, projected, page):
+        column, phone = Image.open(folder / f"{projected}.jpg"), Image.open(folder / f"{page}.jpg")
+        phone = phone.resize((phone.width * column.height // phone.height, column.height), Image.Resampling.LANCZOS)
+        sheet = Image.new("RGB", (column.width + phone.width + 48, column.height + 32), (46, 42, 38))
+        sheet.paste(column, (16, 16))
+        sheet.paste(phone, (column.width + 32, 16))
+        sheet.save(README / f"{name}.jpg", quality=84, optimize=True, progressive=True)
+
+    with_phone("effects", "effects-knobs", "page-effects")
+    with_phone("ready", "ready-wall", "page-ready")
+    with_phone("sound", "sound", "page-sound")
     shutil.copyfile(folder / "map-page-zone.jpg", README / "mapping.jpg")
     shutil.copyfile(folder / "shapes-moving.webp", README / "shapes-moving.webp")
 

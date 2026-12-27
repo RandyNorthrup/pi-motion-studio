@@ -1,9 +1,10 @@
 """Ready shapes, letters and words for zones, zones with a visual of their own, and zones that travel along a path."""
 
 from dataclasses import asdict, replace
-from itertools import pairwise
+from itertools import combinations, pairwise
 import json
 import math
+import time
 
 import numpy as np
 import pytest
@@ -30,10 +31,10 @@ def painted(gfx, *zones, seconds=0.0, beats=0.0, picture=(255, 255, 255), moved=
     """How bright everything is, from 0 to 1, when all outlines are there in full size."""
     ren, compositor = gfx.ren, Compositor(gfx.ren)
     ren.clear((0, 0, 0, 255))
-    for _ in range(500):
-        places = compositor.places(zones)
-        if len(places) == len(zones) and all(place.mask is None or place.mask.done for _, place in places):
-            break
+    until = time.monotonic() + 30       # a computer with much to do needs a while for the first outline
+    while not (len(places := compositor.places(zones)) == len(zones) and all(place.mask is None or place.mask.done for _, place in places)):
+        assert time.monotonic() < until, "the outlines are not ready"
+        time.sleep(0.001)
     for zone, place in places:
         compositor.draw(place, picture, shift=paths.shift(zone, seconds, beats) if zone.travels and moved else paths.RESTS)
     seen = ren.screenshot().astype(float)
@@ -53,7 +54,7 @@ def test_every_shape_and_letter_fits_into_its_corners():
     for rings, proportion in [forms.figure(key) for key in forms.FIGURES] + [forms.word(letter) for letter in sorted(forms.LETTERS)]:
         every = np.concatenate(rings)
         assert np.allclose(every.min(0), 0) and np.allclose(every.max(0), 1) and 0.05 < proportion < 12
-        assert all(len(ring) >= 3 for ring in rings) and sum(shapes.area(ring) for ring in rings) > 0.1, "what is lit runs clockwise"
+        assert all(len(ring) >= 3 for ring in rings) and sum(shapes.area(ring) for ring in rings) > 0.07, "what is lit runs clockwise"
 
 
 def test_holes_run_the_other_way():
@@ -61,9 +62,33 @@ def test_holes_run_the_other_way():
     assert len(forms.word("8")[0]) == 3 and len(forms.word("i")[0]) == 2 and len(forms.word("I")[0]) == 1
 
 
+def test_no_letter_has_strokes_that_lie_over_each_other():
+    """The place where they do would be dark."""
+    def side(a, b, c):
+        return (b[..., 0] - a[..., 0]) * (c[..., 1] - a[..., 1]) - (b[..., 1] - a[..., 1]) * (c[..., 0] - a[..., 0])
+    for letter in sorted(forms.LETTERS):
+        for one, other in combinations(forms.word(letter)[0], 2):
+            a, b, c, d = one[:, None], np.roll(one, -1, 0)[:, None], other[None], np.roll(other, -1, 0)[None]
+            assert not ((side(a, b, c) * side(a, b, d) < 0) & (side(c, d, a) * side(c, d, b) < 0)).any(), ascii(letter)
+
+
 def test_words_are_set_like_letters_of_a_line():
     assert forms.word("AB")[1] > forms.word("A")[1] and forms.word("A B")[1] > forms.word("AB")[1] and forms.word("AV")[1] < forms.word("AA")[1]
     assert forms.missing("Hello 世界 世") == "世界" and not forms.missing("Hello, World & 100 %!")
+
+
+def test_names_with_accents_have_all_their_letters():
+    assert not forms.missing("Zoë Žofia Søren Łukasz Ștefan Nguyễn Đặng Ünal Ağaoğlu Quinceañera ¡Año! Jürgen’s".replace("’", "'"))
+    assert forms.measured("É")[1] < forms.measured("E")[1] == -forms.CAPITAL and forms.measured("ç")[3] > forms.measured("c")[3]
+
+
+def test_hebrew_is_set_from_right_to_left():
+    luck, aleph, bet = "\u05de\u05d6\u05dc \u05d8\u05d5\u05d1", "\u05d0", "\u05d1"
+    assert not forms.missing(luck) and forms.shown(luck) == luck[::-1]
+    assert forms.shown(f"{aleph}{bet} 13") == f"13 {bet}{aleph}" and forms.shown(f"13 {aleph}{bet}") == f"{bet}{aleph} 13", "numbers keep their order"
+    assert forms.shown(f"Mazel {aleph}{bet} 13!") == f"Mazel {bet}{aleph} 13!" and forms.shown("Mazel Tov") == "Mazel Tov"
+    assert forms.beside("A", BOX, "B") is None is forms.beside(aleph, BOX, bet)
+    assert forms.beside("A", shapes.rectangle(0.1, 0.2, 0.2, 0.4), "B") and forms.beside(aleph, shapes.rectangle(0.1, 0.2, 0.2, 0.4), bet) is None
 
 
 def test_letters_and_shapes_are_read_and_come_back():

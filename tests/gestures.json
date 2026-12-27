@@ -1,0 +1,97 @@
+{
+  "changes": [
+    {"name": "one finger only moves", "before": [[10, 20]], "now": [[25, 12]], "places": [[0, 0], [100, 50]], "then": [[15, -8], [115, 42]]},
+    {"name": "two fingers that go the same way only move", "before": [[100, 100], [300, 100]], "now": [[130, 90], [330, 90]], "places": [[100, 100], [0, 0]], "then": [[130, 90], [30, -10]]},
+    {"name": "fingers that part make it larger around the point between them", "before": [[100, 100], [300, 100]], "now": [[0, 100], [400, 100]], "places": [[200, 100], [150, 50]], "then": [[200, 100], [100, 0]]},
+    {"name": "fingers that turn turn it around the point between them", "before": [[100, 100], [300, 100]], "now": [[200, 0], [200, 200]], "places": [[200, 100], [300, 100], [200, 50]], "then": [[200, 100], [200, 200], [250, 100]]},
+    {"name": "all of it at once, and each finger stays on its place", "before": [[100, 100], [300, 140]], "now": [[250, 80], [310, 420]], "places": [[100, 100], [300, 140]], "then": [[250, 80], [310, 420]]},
+    {"name": "a small turn is not meant", "before": [[100, 100], [300, 100]], "now": [[100, 95], [300, 105]], "limits": {"slack": 5}, "places": [[100, 100], [300, 100]], "then": [[99.875078, 100], [300.124922, 100]]},
+    {"name": "a larger turn begins from there, without a jump", "before": [[100, 100], [300, 100]], "now": [[200, 0], [200, 200]], "limits": {"slack": 60}, "places": [[300, 100]], "then": [[286.602540, 150]]},
+    {"name": "after half a circle it goes on", "before": [[100, 100], [300, 100]], "now": [[300, 110], [100, 90]], "limits": {"slack": 5, "near": 178}, "places": [], "then": [], "turn": 185.710593},
+    {"name": "it does not become smaller than the least size, and stays between the fingers", "before": [[100, 100], [300, 100]], "now": [[240, 200], [260, 200]], "limits": {"least": 0.5}, "places": [[200, 100], [300, 100]], "then": [[250, 200], [300, 200]]},
+    {"name": "nor larger than the largest", "before": [[100, 100], [300, 100]], "now": [[-300, 100], [700, 100]], "limits": {"most": 2}, "places": [[300, 100]], "then": [[400, 100]]},
+    {"name": "fingers that land on the same place only move", "before": [[100, 100], [104, 100]], "now": [[50, 100], [250, 160]], "places": [[102, 100], [202, 100]], "then": [[150, 130], [250, 130]]}
+  ],
+  "hands": [
+    {"name": "two fingers on a shape have all of it", "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z1", "zones": ["z1"], "grips": ["zone z1 1"]},
+      {"down": 2, "at": [200, 100], "zone": "z1", "zones": ["z1"], "grips": ["zone z1 1 2"]},
+      {"move": 2, "at": [300, 100], "places": [[100, 100], [200, 100]], "then": [[100, 100], [300, 100]]}]},
+    {"name": "the second finger may land beside a small shape", "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z1", "zones": ["z1"], "grips": ["zone z1 1"]},
+      {"move": 1, "at": [140, 100]},
+      {"down": 2, "at": [600, 100], "grips": ["zone z1 1 2"]}]},
+    {"name": "also on something large that lies below both", "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z2", "zones": ["z2", "z1"], "grips": ["zone z2 1"]},
+      {"down": 2, "at": [600, 100], "zone": "z1", "zones": ["z1"], "grips": ["zone z2 1 2"]}]},
+    {"name": "or the first one, if it is the chosen shape", "steps": [
+      {"down": 1, "at": [100, 100], "now": 1.0, "grips": ["ground - 1"]},
+      {"down": 2, "at": [200, 100], "now": 1.2, "zone": "z1", "zones": ["z1"], "chosen": "z1", "grips": ["zone z1 1 2"]}]},
+    {"name": "a hand that rests beside it for longer does not count", "steps": [
+      {"down": 1, "at": [100, 100], "now": 1.0, "grips": ["ground - 1"]},
+      {"down": 2, "at": [200, 100], "now": 3.0, "zone": "z1", "zones": ["z1"], "chosen": "z1", "grips": ["ground - 1", "zone z1 2"]}]},
+    {"name": "the chosen shape wins over the one below it that was touched first", "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z1", "zones": ["z1"], "chosen": "z2", "grips": ["zone z1 1"]},
+      {"down": 2, "at": [200, 100], "zone": "z2", "zones": ["z2", "z1"], "chosen": "z2", "grips": ["zone z2 1 2"]}]},
+    {"name": "fingers on different corners have one each", "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z1", "zones": ["z1"], "corner": 0, "grips": ["corner0 z1 1"]},
+      {"down": 2, "at": [300, 100], "zone": "z1", "zones": ["z1"], "corner": 1, "grips": ["corner0 z1 1", "corner1 z1 2"]},
+      {"down": 3, "at": [300, 300], "zone": "z1", "zones": ["z1"], "corner": 2, "grips": ["corner0 z1 1", "corner1 z1 2", "corner2 z1 3"]},
+      {"down": 4, "at": [200, 200], "zone": "z1", "zones": ["z1"], "grips": ["corner0 z1 1", "corner1 z1 2", "corner2 z1 3", "spare - 4"]}]},
+    {"name": "fingers on different shapes have one each", "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z1", "zones": ["z1"], "grips": ["zone z1 1"]},
+      {"down": 2, "at": [600, 100], "zone": "z2", "zones": ["z2"], "grips": ["zone z1 1", "zone z2 2"]},
+      {"down": 3, "at": [650, 100], "zone": "z2", "zones": ["z2"], "grips": ["zone z1 1", "zone z2 2 3"]}]},
+    {"name": "a finger on a corner and one on the shape have all of it", "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z1", "zones": ["z1"], "corner": 0, "grips": ["corner0 z1 1"]},
+      {"down": 2, "at": [200, 200], "zone": "z1", "zones": ["z1"], "grips": ["zone z1 1 2"]}]},
+    {"name": "the same the other way around", "steps": [
+      {"down": 1, "at": [200, 200], "zone": "z1", "zones": ["z1"], "grips": ["zone z1 1"]},
+      {"down": 2, "at": [100, 100], "zone": "z1", "zones": ["z1"], "corner": 0, "grips": ["zone z1 1 2"]}]},
+    {"name": "a palm does not disturb a corner that is being pulled", "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z1", "zones": ["z1"], "corner": 0, "grips": ["corner0 z1 1"]},
+      {"move": 1, "at": [140, 100]},
+      {"down": 2, "at": [500, 500], "grips": ["corner0 z1 1", "spare - 2"]},
+      {"down": 3, "at": [200, 200], "zone": "z1", "zones": ["z1"], "grips": ["corner0 z1 1", "spare - 2", "spare - 3"]},
+      {"up": 2, "tapped": true, "grips": ["corner0 z1 1", "spare - 3"]}]},
+    {"name": "a third finger does nothing, and nothing jumps when one of the first two goes", "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z1", "zones": ["z1"]},
+      {"down": 2, "at": [200, 100], "zone": "z1", "zones": ["z1"]},
+      {"down": 3, "at": [150, 400], "zone": "z1", "zones": ["z1"], "grips": ["zone z1 1 2", "spare - 3"]},
+      {"move": 3, "at": [900, 400], "places": [[100, 100]], "then": [[100, 100]]},
+      {"move": 2, "at": [300, 100]},
+      {"up": 1, "tapped": false, "grips": ["zone z1 2", "spare - 3"], "places": [[7, 7]], "then": [[7, 7]]},
+      {"move": 2, "at": [310, 120], "places": [[7, 7]], "then": [[17, 27]]}]},
+    {"name": "a finger that comes back begins from there", "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z1", "zones": ["z1"]},
+      {"move": 1, "at": [150, 100], "places": [[0, 0]], "then": [[50, 0]]},
+      {"down": 2, "at": [250, 100], "zone": "z1", "zones": ["z1"], "places": [[0, 0]], "then": [[0, 0]]},
+      {"up": 2, "tapped": false},
+      {"move": 1, "at": [160, 100], "places": [[0, 0]], "then": [[10, 0]]}]},
+    {"name": "a number that is used again without an end is a new finger", "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z1", "zones": ["z1"], "grips": ["zone z1 1"]},
+      {"down": 1, "at": [600, 100], "zone": "z2", "zones": ["z2"], "grips": ["zone z2 1"]}]},
+    {"name": "two fingers beside everything have the view, and a third one nothing", "steps": [
+      {"down": 1, "at": [100, 100], "grips": ["ground - 1"]},
+      {"down": 2, "at": [200, 100], "grips": ["ground - 1 2"]},
+      {"down": 3, "at": [300, 100], "grips": ["ground - 1 2", "spare - 3"]},
+      {"down": 4, "at": [400, 100], "zone": "z1", "zones": ["z1"], "grips": ["ground - 1 2", "spare - 3", "spare - 4"]}]},
+    {"name": "points of a path are taken like corners", "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z1", "stop": 0, "grips": ["stop0 z1 1"]},
+      {"down": 2, "at": [300, 100], "zone": "z1", "stop": 1, "grips": ["stop0 z1 1", "stop1 z1 2"]}]},
+    {"name": "a short touch is a tap, also if the finger is not quite still", "slack": 5, "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z1", "zones": ["z1"]},
+      {"move": 1, "at": [103, 101], "places": [[0, 0]], "then": [[0, 0]]},
+      {"up": 1, "tapped": true, "grips": []}]},
+    {"name": "what a finger needs to get going is left out, so that nothing jumps", "slack": 10, "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z1", "zones": ["z1"]},
+      {"move": 1, "at": [112, 100], "places": [[0, 0]], "then": [[2, 0]]},
+      {"move": 1, "at": [100, 100], "places": [[0, 0]], "then": [[-10, 0]]},
+      {"up": 1, "tapped": false}]},
+    {"name": "two fingers have no slack that could be left out later", "slack": 10, "steps": [
+      {"down": 1, "at": [100, 100], "zone": "z1", "zones": ["z1"]},
+      {"down": 2, "at": [200, 100], "zone": "z1", "zones": ["z1"]},
+      {"move": 1, "at": [91, 100], "places": [[200, 100]], "then": [[200, 100]]},
+      {"move": 1, "at": [89, 100], "places": [[200, 100]], "then": [[200, 100]]}]}
+  ]
+}

@@ -5,6 +5,8 @@ import statistics
 import time
 
 from .player import SHORT, SIZES, House, Player, scaled
+from .effects import Chain
+from .rack import Rack, Rig
 
 MELT = 4.5              # seconds from one visual to the next, if nobody has asked for it
 PART = 0.6              # share of the time of a visual that a change may take
@@ -26,10 +28,15 @@ class LightShow(Player):
         self.studio, self.ears, self.steer = studio, ears, self.house.steer
         self.past, self.list, self._list_of, self.deck = [], [], None, []
         self._watched, self._took = 0.0, 0.0
-        self._probes, self._display = [], []            # milliseconds for a frame of a new visual, and to put a picture on the display
+        self._probes, self._display = [], ([], [])      # milliseconds for a frame of a new visual, and to put a picture on the display in both ways
         self._asked, self._nothing = False, ""          # whether somebody waits for the next one, and why there is none
+        self._onward = False                            # and whether that is one that has not been on before
+        self._order, self._began = "", 0.0              # the order until now, and how old the visual was when the show began to go on by itself
         self._bar = None                                # the bar in which the next one has begun to wait
         self._told = self._last = 0.0
+        self.rig = Rig()                                # time, beat and music for all effects
+        self.rack, self._chain, self._since = Rack(ren, self.rig), Chain(), 0   # the effects of everything, and from which frame of a visual it is measured
+        self._shown = None                              # the size of the visuals for which showing them has been measured
 
     @property
     def engine(self):
@@ -55,6 +62,16 @@ class LightShow(Player):
     def seconds(self):
         return self.studio.show_seconds
 
+    @property
+    def _on_its_way(self):
+        return self._coming is not None or self._getting_ready is not None
+
+    @property
+    def loading(self):
+        """What somebody waits for: "#number  name", or only "Another visual" until it has been chosen. Nothing if nobody waits."""
+        ahead = self.ahead
+        return "" if not (self._asked and self._on_its_way) else f"#{ahead[0]}  {ahead[1]}" if ahead else "Another visual"
+
     # -- choosing ------------------------------------------------------------------------------
     def _next(self, choice=None):
         """The number of the visual that follows. None if there is nothing to show."""
@@ -63,9 +80,10 @@ class LightShow(Player):
         return number
 
     def _choice(self):
-        """The next one of the list in a loop, otherwise a random one."""
+        """The next one of the list in a loop, otherwise a random one. Whoever asks again before one has come goes on from that one."""
         self._look()
-        on = self.picture.id if self.picture else None
+        ahead = self.ahead
+        on = ahead[0] if ahead else self.picture.id if self.picture else None
         if self.studio.show_order == "loop":
             start = self.list.index(on) + 1 if on in self.list else 0
             return next((number for number in self.list[start:] + self.list[:start] if number not in self._broken), None)
@@ -104,27 +122,49 @@ class LightShow(Player):
         # If nobody asked for just this one, the next one follows.
         if self._chosen and not self._nothing:
             self._ask(self._next)
+        else:
+            self.ahead = None
+
+    def recall(self, number):
+        """Bring back a visual that was on, without holding it. If it still is, it stays."""
+        self._asked = self.picture is None or self.picture.id != number
+        self._coming = self._getting_ready = None
+        self.house.worker.submit(setattr, self, "ahead", None)      # after the one that is being chosen just now
+        if self._asked:
+            self._ask(number)
 
     def _choose(self):
         studio, wish = self.studio, self.studio.show_wish
         studio.show_wish = None
-        self._asked |= wish is not None
-        if wish == "back":
+        if studio.show_order != self._order:
+            if self._order == "one" and self.now is not None:       # its time only begins now
+                self._began = self.now.age
+            self._order = studio.show_order
+        waited, self._asked = self._asked, self._asked or wish is not None
+        if wish is not None:
+            onward, self._onward, self._told = self._onward and waited and self._on_its_way, wish in ("next", "random"), 0.0
+        if wish == "back" and onward and self.past:     # not that one, then
+            self.recall(self.past[-1])
+        elif wish == "back":
             # The one that comes is the last of the past at once, so that somebody can go back several steps without waiting for each.
             self.past = [number for number in self.past if number not in self._broken]
             if len(self.past) > 1:
                 self.past.pop()
                 self._ask(self.past[-1])
+            else:
+                studio.set_toast("There was no visual before this one")
         elif wish == "next":
-            self._ask(self._next)
+            if waited or not self._on_its_way:      # the one that comes by itself comes at once now
+                self._ask(self._next)
         elif wish == "random":
             self._ask(lambda: self._next(self._random))
         elif wish is not None:
             self._ask(wish)
+            studio.stay()
         elif self._coming is None and self._getting_ready is None and not self.failed:
             if self.now is None:
                 self._ask(self._next if self.past else self._first)
-            elif studio.show_order != "one" and self.now.age > studio.show_seconds:
+            elif studio.show_order != "one" and self.now.age - self._began > studio.show_seconds:
                 self._ask(self._next)
         self._get_ready()
 
@@ -139,13 +179,57 @@ class LightShow(Player):
     def _begin(self, picture, effects, _seconds=0.0, _way="melt"):
         seconds = min(SHORT if self._asked or self.now is None else MELT, self.studio.show_seconds * PART)
         super()._begin(picture, effects, seconds, self.studio.show_change)
-        self._asked, self._bar = False, None
+        self._asked, self._bar = self._asked and self._coming is not None, None     # somebody may wait for one more already
         self.studio.remember_visual(picture.key)
         if self.past[-1:] != [picture.id]:
             self.past = [*self.past[-PAST:], picture.id]
         self._watched = self._took = self._engine_took = 0.0
-        self._probes = []
-        self._told = 0.0
+        self._probes, self._since = [], 0
+        self._told = self._began = 0.0
+
+    # -- effects ------------------------------------------------------------------------
+    def attend(self, dt, clock=None):
+        """Begin a frame: listen, and let the time go on for everything."""
+        house, studio = self.house, self.studio
+        house.listen(dt, studio.show_sensitivity / 100)
+        house.time += dt
+        self.rig.tick(dt, house.time, clock or studio.clock, house.engine.levels, self.ears.loudness.level, studio.show_calm)
+
+    def _attach(self):
+        """Take the effects of everything. Others take another time, so the size of the visual that is on has to be found again."""
+        chain = self.studio.plans.mapping.chain()
+        if chain is self._chain:
+            return
+        if chain.kinds != self._chain.kinds:
+            self._since, self._probes, self._shown = self.now.frames, [], None
+            self.house.heavy.clear()
+        if not chain:
+            self.rack.rest()
+        self._chain = chain
+
+    def show(self, direct=None):
+        """Put the picture on the display, with its effects. The last ones may work ``direct`` on the display, and only the graphics chip knows whether that is quicker."""
+        if self._chain:
+            self.rack.show(self.image(), self._chain, self._quicker if direct is None else direct)
+        else:
+            super().show()
+
+    @property
+    def _quicker(self):
+        copied, direct = self._display
+        return bool(direct) and statistics.median(direct) < statistics.median(copied)
+
+    def _show_measured(self):
+        """Show the picture. The first times for a size of the visuals tell how long that takes."""
+        size = self.now.canvas.size if self._chain else SIZES[0]    # without effects it always takes as long
+        if size != self._shown:
+            self._shown, self._display = size, ([], [])
+        ways = self._display if self._chain else self._display[:1]
+        way = next((way for way, taken in enumerate(ways) if len(taken) < len(PROBES)), None)
+        if way is None or self.change < 1:
+            self.show()
+        else:
+            ways[way].append(self._measure(self.show, way == 1))
 
     # -- frames ----------------------------------------------------------------------
     def step(self, dt, now):
@@ -162,25 +246,22 @@ class LightShow(Player):
         if not self.ready:
             return False
         now, dt = time.monotonic(), max(dt, 1e-3)
-        self.house.listen(dt, self.studio.show_sensitivity / 100)
+        self.attend(dt)
         if not self.step(dt, now):
             return False
-        self.house.time += dt
+        self._attach()
         self._watch(now)
         self.steer.advance(dt)
         act = self.now
-        if act.frames in PROBES and act.picture.id not in self.house.heavy:
+        if act.frames - self._since in PROBES and act.picture.id not in self.house.heavy:
             took = self._measure(self.move, self.steer)
-            if act.frames - 1 in PROBES:    # and not the visual that is leaving
+            if act.frames - self._since - 1 in PROBES:    # and not the visual that is leaving
                 self._probes.append(took)
                 self._fit(act)
         else:
             self.move(self.steer)
-        if self.change >= 1 and len(self._display) < len(PROBES):
-            self._display.append(self._measure(self.show))
-        else:
-            self.show()
-        self._light_up(now, self._seen)
+        self._show_measured()
+        self._light_up(now, self.glance if self._chain else self._seen)     # an effect may well make everything dark
         return True
 
     def _measure(self, work, *arguments):
@@ -195,7 +276,7 @@ class LightShow(Player):
         """Once a new visual has been measured, give it the largest size that the graphics chip draws in time."""
         if len(self._probes) < len(PROBES):
             return
-        took, room = statistics.median(self._probes), FULL - (statistics.median(self._display) if self._display else DISPLAY)
+        took, room = statistics.median(self._probes), FULL - min((statistics.median(taken) for taken in self._display if taken), default=DISPLAY)
         level = next((level for level, size in enumerate(SIZES) if scaled(took, size, act.canvas.size) <= room), len(SIZES) - 1)
         self.house.heavy[act.picture.id] = level
         if level != act.level:
@@ -229,8 +310,9 @@ class LightShow(Player):
         self._told, picture = now, self.picture
         self.studio.show = {
             "id": picture.id if picture else None, "name": picture.name if picture else "", "liked": bool(picture and picture.id in self.library.liked),
-            "left": None if self.now is None or self.studio.show_order == "one" else max(0, round(self.studio.show_seconds - self.now.age)),
+            "left": None if self.now is None or self.studio.show_order == "one" else max(0, round(self.studio.show_seconds + self._began - self.now.age)),
             "level": round(self.ears.loudness.level, 2), "own": self.library.own,
+            "coming": bool(self.loading), "loading": self.loading, "first": len(self.past) < 2,
         }
 
     def close(self):

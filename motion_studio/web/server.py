@@ -11,34 +11,29 @@ import threading
 import time
 from urllib.parse import parse_qs, urlparse
 
-from ..auth import SESSION_COOKIE, SESSION_TTL_SEC, load_wifi_info
+from ..auth import SESSION_COOKIE, SESSION_TTL_SEC, load_wifi_info, portal_address
 from ..lightshow.library import POOLS
-from ..lightshow.touchosc import layout
-from ..overlays import other_way, portal_address
-from ..qr_util import build_wifi_qr_payload, make_qr_png
+from ..lightshow.shows import CATALOG
+from ..lightshow.touchosc import kept
+from ..overlays import ways
+from ..qr_util import make_qr_png
 from ..studio import SETTINGS
-from . import mapping
+from . import camera, eye, mapping, shows, sound
+from .pack import Pack
 
 log = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).resolve().parent
 ASSETS_DIR = WEB_DIR.parent / "assets"
+PACK = Pack(WEB_DIR)       # the page itself, its scripts and its styles
 PAGES = {
-    "/": (WEB_DIR / "index.html", "text/html; charset=utf-8"),
-    "/portal.css": (WEB_DIR / "portal.css", "text/css; charset=utf-8"),
-    "/portal.js": (WEB_DIR / "portal.js", "text/javascript; charset=utf-8"),
-    "/mapping.css": (WEB_DIR / "mapping.css", "text/css; charset=utf-8"),
-    "/mapping.js": (WEB_DIR / "mapping.js", "text/javascript; charset=utf-8"),
-    "/setlist.js": (WEB_DIR / "setlist.js", "text/javascript; charset=utf-8"),
-    "/sync.js": (WEB_DIR / "sync.js", "text/javascript; charset=utf-8"),
-    "/sync.css": (WEB_DIR / "sync.css", "text/css; charset=utf-8"),
     "/medium.ttf": (ASSETS_DIR / "fonts" / "BarlowSemiCondensed-Medium.ttf", "font/ttf"),
     "/semibold.ttf": (ASSETS_DIR / "fonts" / "BarlowSemiCondensed-SemiBold.ttf", "font/ttf"),
     "/icon.svg": (WEB_DIR / "icon.svg", "image/svg+xml"),
 }
 SECURITY_HEADERS = (
     ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"),
-    ("Content-Security-Policy", "default-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
+    ("Content-Security-Policy", "default-src 'self'; img-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
 )
 # Addresses phones and computers open to find out whether a network has a portal.
 PROBES = {
@@ -57,9 +52,9 @@ BURST, PER_SECOND = 200, 20
 
 
 class Handler(BaseHTTPRequestHandler):
-    """One request. ``studio`` and ``auth`` are set by start_studio_server."""
+    """One request. ``studio``, ``auth`` and ``room`` are set by start_studio_server."""
 
-    studio = auth = None
+    studio = auth = room = None
     seen = {}  # address of a phone -> when its portal page last asked for something
     protocol_version = "HTTP/1.1"
     timeout = 30
@@ -102,6 +97,8 @@ class Handler(BaseHTTPRequestHandler):
         elif change and not self.auth.verify_csrf(session, self.headers.get("X-CSRF-Token", "")):
             self.refuse(403, "This page is out of date. Please reload it.")
         else:
+            if self.studio.sync is not None:
+                self.studio.sync.vouch(self.client)
             return True
         return False
 
@@ -129,7 +126,8 @@ class Handler(BaseHTTPRequestHandler):
             # The controls are open. An iPhone then offers "Done" and stays on this Wi-Fi.
             self.send(APPLE_SUCCESS, "text/html")
             return True
-        target = portal_address(load_wifi_info()).rstrip("/") + "/?captive=1"
+        self.studio.joined = time.monotonic()
+        target = portal_address(load_wifi_info(), self.connection.getsockname()[0]).rstrip("/") + "/?captive=1"
         self.send(f'<a href="{target}">Open Motion Studio</a>'.encode(), "text/html; charset=utf-8", 302, headers=[("Location", target)])
         return True
 
@@ -139,12 +137,17 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if self.captive(url.path):
             return
-        page = PAGES.get("/" if url.path in ("/index.html", "/login") else url.path)
+        page = PACK.get("/" if url.path in ("/index.html", "/login") else url.path)
         if page:
-            font = url.path.endswith(".ttf")
-            if not font:
-                self.seen[self.client] = time.monotonic()
-            self.send(page[0].read_bytes(), page[1], cache="max-age=604800" if font else "no-cache")
+            self.seen[self.client] = time.monotonic()
+            plain, packed, kind, cache = page
+            if "gzip" in self.headers.get("Accept-Encoding", ""):
+                self.send(packed, kind, cache=cache, headers=[("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding")])
+            else:
+                self.send(plain, kind, cache=cache, headers=[("Vary", "Accept-Encoding")])
+        elif url.path in PAGES:
+            file, kind = PAGES[url.path]
+            self.send(file.read_bytes(), kind, cache="max-age=604800")
         elif url.path.startswith("/light/") and self.session():
             library, number = self.studio.library, url.path[7:].removesuffix(".jpg")
             if library is not None and number.startswith("key/"):
@@ -156,6 +159,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(picture, "image/jpeg", cache="max-age=3600")
         elif url.path.startswith("/media/") and self.session():
             mapping.get_media(self, url.path[7:])
+        elif url.path.startswith("/ready/") and self.session():
+            shows.get_picture(self, url.path)
         elif url.path in self.GET:
             answer, open_to_all = self.GET[url.path]
             if open_to_all or self.allowed():
@@ -168,9 +173,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.server.brake(self.client)
         path = urlparse(self.path).path
-        if path in mapping.UPLOADS:
+        if path in self.UPLOADS:
             if self.allowed(change=True):
-                mapping.UPLOADS[path](self)
+                self.UPLOADS[path](self)
             else:
                 self.close_connection = True
             return
@@ -189,26 +194,24 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_status(self, _query):
         self.seen[self.client] = time.monotonic()
-        self.json(self.studio.status())
+        self.json(self.studio.status() | {"eye": eye.there()})
 
-    def get_wifi(self, _query):
-        wifi = load_wifi_info()
-        self.json({"ssid": wifi["ssid"], "password": wifi.get("password", ""), "address": portal_address(wifi),
-                   "hotspot": bool(wifi.get("ap_enabled")), "wifi": wifi.get("wifi", ""), "other": other_way(wifi)})
+    def _ways(self):
+        """How another device gets here. Its code signs it in as well."""
+        return ways(load_wifi_info(), self.auth.invite())
 
-    def _code(self, text):
-        picture = make_qr_png(text, 280)
-        if picture:
+    def get_ways(self, _query):
+        """What stands beside each code. They come one after the other, so that nobody has to choose."""
+        self.json({"ways": [{"title": way.title, "line": way.line, "detail": way.detail, "joins": way.joins} for way in self._ways()], "bluetooth": load_wifi_info().get("bluetooth", "")})
+
+    def get_way_code(self, query):
+        found, number = self._ways(), query.get("n", ["0"])[0]
+        if not (number.isdecimal() and int(number[:3]) < len(found)):
+            self.refuse(404, "There is no such code")
+        elif picture := make_qr_png(found[int(number)].code, 420):
             self.send(picture, "image/png")
         else:
             self.refuse(503, "The qrcode package is not installed")
-
-    def get_wifi_code(self, _query):
-        wifi = load_wifi_info()
-        self._code(build_wifi_qr_payload(wifi["ssid"], wifi.get("password", "")))
-
-    def get_address_code(self, _query):
-        self._code(portal_address(load_wifi_info()))
 
     def get_touchosc(self, query):
         """The layout for TouchOSC, with everything that can be moved now."""
@@ -216,7 +219,7 @@ class Handler(BaseHTTPRequestHandler):
         if table is None or size not in ("tablet", "phone"):
             self.refuse(404, "There is no such layout")
             return
-        self.send(layout(table, phone=size == "phone"), "application/octet-stream", headers=[("Content-Disposition", f'attachment; filename="Motion-Studio-{size}.tosc"')])
+        self.send(kept(table, phone=size == "phone"), "application/octet-stream", headers=[("Content-Disposition", f'attachment; filename="Motion-Studio-{size}.tosc"')])
 
     def get_lights(self, query):
         """One page of the library."""
@@ -245,6 +248,16 @@ class Handler(BaseHTTPRequestHandler):
             self.studio.first_password, self.studio.show_qr_overlay = "", False
         self._signed_in()
 
+    def post_link(self, data):
+        """Somebody has read the code on the projection. That is as good as the password."""
+        good, message = self.auth.accept(str(data.get("word", "")), self.client)
+        if not good:
+            self.refuse(429 if "wait" in message else 401, message)
+            return
+        self.studio.first_password, self.studio.show_qr_overlay = "", False
+        self.studio.set_toast("Connected. The device can control the show now.", "good", 4.0, quiet=True)
+        self._signed_in()
+
     def post_logout(self, _data):
         self.json({"ok": True}, headers=[("Set-Cookie", f"{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")])
 
@@ -262,8 +275,17 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.json({"ok": True})
 
+    def post_way(self, data):
+        """The code that somebody has on their page. While the projection has the card with the codes, it shows the same one."""
+        number = data.get("n")
+        if type(number) is not int or not 0 <= number < len(self._ways()):
+            self.refuse(404, "There is no such code")
+            return
+        self.studio.card_page = number
+        self.json({"ok": True})
+
     def post_reset(self, _data):
-        """All settings as in the beginning. What somebody has made stays."""
+        """All settings as in the beginning, without any effect. What somebody has made stays."""
         self.studio.reset()
         self.json({"ok": True})
 
@@ -280,9 +302,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.refuse(409, "The visuals are already on their way")
                 return
         elif type(number) is not int or not 0 < number < 1e9 or library.opinion(number) is None:
-            self.refuse(404, "No such picture")
+            self.refuse(404, "There is no visual with this number")
             return
         elif action == "show":
+            question = None if data.get("sure") is True else self._question(number)
+            if question:
+                self.json({"ask": question})
+                return
+            if not studio.plans.show_is_on:
+                studio.shows.make_room()
             studio.show_wish = number
         elif action in ("like", "hide") and isinstance(data.get("on"), bool):
             library.judge(number, **{"liked" if action == "like" else "hidden": data["on"]})
@@ -293,30 +321,21 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.json({"ok": True})
 
-    def post_audio(self, data):
-        """Choose an input or a speaker, and let phones connect."""
-        ears, action, number = self.studio.ears, data.get("action"), data.get("id")
-        names = {"": ""} | {sound.id: sound.name for sound in ears.found}
-        if action == "input" and isinstance(number, str) and number in names:
-            self.studio.choose_input(number, names[number])
-        elif action == "speaker" and number in ("", "off", *(device for device, _ in ears.speakers)):
-            self.studio.choose_speaker(number)
-        elif action == "visible" and isinstance(data.get("on"), bool):
-            if not (ears.bluetooth and ears.bluetooth.show(data["on"])):
-                self.refuse(409, "Bluetooth is not available")
-                return
-        elif action == "forget" and isinstance(number, str) and ears.bluetooth and ears.bluetooth.forget(number):
-            ears.look()
-        elif action == "scan":
-            ears.look(again=True)
-        elif action == "test":
-            if not ears.test():
-                self.refuse(409, "This output is busy, or nothing is connected to it")
-                return
-        else:
-            self.refuse(400, "This is not there any more")
-            return
-        self.json({"ok": True})
+    def _question(self, number):
+        """What the page has to ask before this visual can come. None if nothing is in its way."""
+        studio, title, texts, yes = self.studio, "", [], ""
+        if not studio.plans.show_is_on:
+            show = CATALOG.get(studio.shows.on())
+            if show:
+                title, yes = f"End {show.title} and play this?", f"End {show.title}, and play it"
+                texts.append(f"{show.title} has visuals of its own, so nobody would see this one. What was there before {show.title} comes back.")
+            else:
+                title, yes = "Switch the mapping off and play this?", "Mapping off, and play it"
+                texts.append("The mapping has visuals of its own, so nobody would see this one. The mapping stays as it is, and you can switch it on again.")
+        if studio.show_calm and studio.library.strobes(number):
+            title, yes = title or "This visual strobes. Play it?", yes or "Play it anyway"
+            texts.append("The strobe filter leaves this visual out, because its fast flashes can trigger seizures. If you play it, warn your audience first.")
+        return {"title": title, "text": " ".join(texts), "yes": yes} if texts else None
 
     def post_sync(self, data):
         """Tap, move and correct the beat, and let devices in that want to use OSC."""
@@ -349,23 +368,26 @@ class Handler(BaseHTTPRequestHandler):
         self.studio.running = False
 
     GET = {  # path: (answer, whether it is open before signing in)
-        "/api/me": (get_me, True), "/api/status": (get_status, False), "/api/lights": (get_lights, False), "/api/wifi": (get_wifi, False),
-        "/api/qr/wifi.png": (get_wifi_code, False), "/api/qr/address.png": (get_address_code, False),
+        "/api/me": (get_me, True), "/api/status": (get_status, False), "/api/lights": (get_lights, False),
+        "/api/ways": (get_ways, False), "/api/way.png": (get_way_code, False),
         "/api/mapping": (mapping.get_mapping, False), "/api/found.jpg": (mapping.get_found, False),
-        "/api/forms": (mapping.get_forms, False), "/api/word": (mapping.get_word, False),
-        "/api/touchosc": (get_touchosc, False),
+        "/api/effects": (mapping.get_effects, False), "/api/forms": (mapping.get_forms, False), "/api/word": (mapping.get_word, False),
+        "/api/camera": (camera.get_camera, False), "/api/camera.mjpg": (camera.get_video, False), "/api/room.jpg": (camera.get_still, False),
+        "/live.mp4": (eye.get_eye, False), "/api/meters": (sound.get_meters, False), "/api/touchosc": (get_touchosc, False), "/api/ready": (shows.get_ready, False),
     }
     POST = {
-        "/api/login": (post_login, True), "/api/logout": (post_logout, True), "/api/password": (post_password, False),
-        "/api/config": (post_config, False), "/api/reset": (post_reset, False), "/api/lights": (post_lights, False), "/api/audio": (post_audio, False), "/api/home": (post_home, False),
-        "/api/mapping": (mapping.post_mapping, False),
-        "/api/sync": (post_sync, False),
+        "/api/login": (post_login, True), "/api/link": (post_link, True), "/api/logout": (post_logout, True), "/api/password": (post_password, False),
+        "/api/config": (post_config, False), "/api/reset": (post_reset, False), "/api/lights": (post_lights, False), "/api/audio": (sound.post_audio, False), "/api/home": (post_home, False),
+        "/api/mapping": (mapping.post_mapping, False), "/api/ready": (shows.post_ready, False),
+        "/api/sync": (post_sync, False), "/api/way": (post_way, False), "/api/camera": (camera.post_camera, False),
     }
+    UPLOADS = {**mapping.UPLOADS, **camera.UPLOADS}
 
 
 class Server(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
+    request_queue_size = 64         # who may wait at the door. Usually that is 5, less than one browser opens at once
 
     def __init__(self, *arguments):
         super().__init__(*arguments)
@@ -401,7 +423,7 @@ class Server(ThreadingHTTPServer):
 
 def start_studio_server(studio, auth, *, port=8080, host="0.0.0.0"):
     """Serve the controls from background threads."""
-    handler = type("StudioHandler", (Handler,), {"studio": studio, "auth": auth, "seen": {}})
+    handler = type("StudioHandler", (Handler,), {"studio": studio, "auth": auth, "room": camera.Room(studio), "seen": {}})
     server = Server((host, port), handler)
     threading.Thread(target=server.serve_forever, daemon=True, name="web").start()
     return server

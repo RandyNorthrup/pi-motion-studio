@@ -1,12 +1,16 @@
 """The renderer, checked by looking at the pixels it produces."""
 
 import gc
+import threading
+import time
 
 import numpy as np
 import pytest
 
+from motion_studio import overlays
 from motion_studio.engine import gl as G
-from motion_studio.engine.render import READ_H, READ_W, Texture
+from motion_studio.engine.render import READ_H, READ_W, Texture, numbers
+from motion_studio.auth import load_wifi_info, portal_address
 from motion_studio.overlays import ConnectCard, Messages
 
 
@@ -168,6 +172,30 @@ def test_a_menu_is_painted_once_and_then_repeated(gfx, quarters):
     assert len(painted) == 2
 
 
+def test_a_menu_that_fades_in_is_painted_only_once(gfx):
+    painted = []
+
+    def paint(alpha=1.0, down=0):
+        painted.append(alpha)
+        gfx.screen((90, 90, 90), 0.5 * alpha)
+        gfx.plate(300, 300 + down, 200, 80, (200, 40, 40), 0.8 * alpha)
+        gfx.text("Zones", 300, 300 + down, 40, alpha=alpha)
+
+    def frame(draw):
+        gfx.ren.clear((0, 60, 0, 255))
+        gfx.rect(300, 280, 300, 40, (0, 0, 255))        # what lies below shines through
+        draw()
+        gfx.rect(0, 0, 50, 50, (0, 255, 0))             # and what comes later is left alone
+        return gfx.ren.screenshot().astype(int)
+
+    frames = [frame(lambda alpha=alpha: gfx.keep("fading", "a", paint, alpha, 8 * (1 - alpha))) for alpha in (0.25, 0.5, 1.0, 0.5)]
+    assert painted == [1.0]
+    np.testing.assert_array_equal(frames[1], frames[3], "fading leaves nothing behind")
+    for alpha, seen in zip((0.25, 0.5, 1.0), frames, strict=False):
+        by_hand = frame(lambda alpha=alpha: paint(alpha, 8 * (1 - alpha)))[60:]
+        assert np.abs(seen[60:] - by_hand).max() <= 4, "as if everything in it had less opacity"
+
+
 def test_text_can_be_limited_and_aligned(gfx):
     def extent(**options):
         gfx.ren.clear()
@@ -201,8 +229,112 @@ def test_a_broken_shader_says_why(gfx):
         gfx.ren.shader("precision mediump float; void main() { gl_FragColor = nonsense; }")
 
 
+def follow(card, address):
+    """Draw the card until it shows this address. Another thread finds it."""
+    until = time.monotonic() + 5
+    while not (there := any(address in way.code for way in card.ways)) and time.monotonic() < until:
+        card.draw()
+        time.sleep(0.01)
+    return there
+
+
+def test_codes_are_made_beside_the_show(gfx, monkeypatch):
+    wifi, makers, real = [{"ap_enabled": False, "eth_url": "http://10.0.0.2:8080", "addresses": []}], [], overlays.make_qr_matrix
+    monkeypatch.setattr(overlays, "load_wifi_info", lambda: dict(wifi[0]))
+    monkeypatch.setattr(overlays, "make_qr_matrix", lambda text: makers.append((threading.current_thread().name, text)) or real(text))
+    card = ConnectCard(gfx)
+    card.LOOK = 0.05
+    assert follow(card, "http://10.0.0.2:8080") and len(card.codes) == 1
+    first = card.codes
+    for _ in range(20):
+        card.draw()
+        time.sleep(0.01)
+    assert card.codes is first, "nothing has changed"
+    wifi[0] = {**wifi[0], "eth_url": "http://10.0.0.3:8080", "ap_enabled": True, "portal_url": "http://192.168.4.1", "ssid": "Studio", "password": "12345678"}
+    assert follow(card, "http://192.168.4.1") and len(card.codes) == 2
+    assert {name for name, _ in makers} == {"codes"} and {text for _, text in makers} == {"http://10.0.0.2:8080", "WIFI:T:WPA;S:Studio;P:12345678;;", "http://192.168.4.1"}
+    card._drawn -= 10
+    card.draw()
+    assert not card.current, "a card that comes back does not begin with the network of long ago"
+    until = time.monotonic() + 5
+    while not card.current and time.monotonic() < until:
+        card.draw()
+        time.sleep(0.01)
+    assert card.current and card.ways[0].line == "Studio"
+
+
+def test_the_code_signs_in_one_device_and_then_there_is_a_new_one(gfx, monkeypatch):
+    seen, words, real = [], ["first"], overlays.make_qr_matrix
+    monkeypatch.setattr(overlays, "load_wifi_info", lambda: {"ap_enabled": False, "eth_url": "http://10.0.0.2:8080", "addresses": []})
+    monkeypatch.setattr(overlays, "make_qr_matrix", lambda text: seen.append(text) or real(text))
+    card = ConnectCard(gfx, lambda: words[-1])
+    card.LOOK = 0.05
+    assert follow(card, "http://10.0.0.2:8080") and set(seen) == {"http://10.0.0.2:8080/?in=first"}
+    first = card.codes
+    words.append("second")
+    until = time.monotonic() + 5
+    while card.codes is first and time.monotonic() < until:
+        card.draw()
+        time.sleep(0.01)
+    assert card.codes is not first and seen[-1] == "http://10.0.0.2:8080/?in=second"
+
+
+WIFI = {"ap_enabled": True, "eth_url": "http://10.0.0.2:8080", "addresses": ["http://10.0.0.2:8080"], "wifi": "Home", "portal_url": "http://192.168.4.1", "ssid": "Studio", "password": "12345678"}
+
+
+def test_there_is_only_one_code_at_a_time():
+    home, join, controls = overlays.ways(WIFI, "abc")
+    assert (home.code, home.line, home.detail) == ("http://10.0.0.2:8080/?in=abc", "10.0.0.2:8080", "In the Wi-Fi Home") and "right" in home.hint
+    assert join.code.startswith("WIFI:") and join.line == "Studio" and join.joins and "12345678" in join.detail
+    assert controls.code == "http://192.168.4.1/?in=abc" and not controls.joins
+    assert [way.title for way in overlays.ways({**WIFI, "addresses": []})] == [join.title, controls.title], "nothing but the hotspot"
+    alone, = overlays.ways({**WIFI, "ap_enabled": False})
+    assert alone.code == "http://10.0.0.2:8080" and not alone.hint
+
+
+def test_the_card_goes_on_when_a_device_has_joined_the_hotspot(gfx, monkeypatch):
+    monkeypatch.setattr(overlays, "load_wifi_info", lambda: dict(WIFI))
+    card = ConnectCard(gfx)
+    assert follow(card, "10.0.0.2")
+    card.draw(joined=time.monotonic())
+    assert card.page == 0, "somebody in the other network does not care"
+    card.turn(1)
+    card.draw(joined=time.monotonic() - 9)
+    assert card.ways[card.page].joins
+    card.draw(joined=time.monotonic() + 1)
+    assert card.ways[card.page].code == "http://192.168.4.1"
+    card.turn(1)
+    assert card.page == 0
+    card.turn(-1)
+    assert card.page == 2
+
+
+def test_a_shader_only_gets_the_values_that_are_new(gfx):
+    """Each of them is a call to the driver, and there may be hundreds in a frame."""
+    ren = gfx.ren
+    shader = ren.shader("precision mediump float; uniform float a; uniform vec3 b; uniform vec4 c[2]; void main() { gl_FragColor = vec4(b * a, 1.0) + c[1]; }")
+    sent, ways = [], shader._ways
+
+    def color(**values):
+        sent.clear()
+        ren.clear()
+        ren.fullscreen(shader, **values)
+        seen = tuple(ren.screenshot()[300, 300])
+        ren.present()
+        return seen
+
+    shader._ways = tuple(way and (lambda *numbers, way=way: sent.append(numbers[1:]) or way(*numbers)) for way in ways)
+    more = numbers(2)
+    assert color(a=1.0, b=(0.2, 0.4, 0.6), c=more) == (51, 102, 153) and (0.2, 0.4, 0.6) in sent
+    assert color(a=1.0, b=(0.2, 0.4, 0.6), c=more) == (51, 102, 153) and not sent
+    more[4] = 0.4
+    assert color(a=1.0, b=[0.2, 0.4, 0.0], c=more) == (153, 102, 0) and sent == [(0.2, 0.4, 0.0)]
+    shader._ways = ways
+
+
 def test_messages_and_the_connect_card_draw(gfx):
     messages, card = Messages(gfx), ConnectCard(gfx)
+    assert follow(card, portal_address(load_wifi_info()))
     for draw in (lambda: messages.draw(1.0, ("Hello", (120, 200, 255), 3.0), "No audio input."), messages.loading, card.draw, lambda: card.draw("ABCD-EFGHJ")):
         gfx.ren.clear()
         draw()

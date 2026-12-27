@@ -33,6 +33,7 @@ from . import gl as G
 log = logging.getLogger(__name__)
 
 SCREEN_W, SCREEN_H = 1280, 720
+WIDEST = 1 << 14         # no image is wider. An offscreen image may well be wider than the display.
 READ_W, READ_H = 160, 90
 MAX_QUADS = 16000        # in one frame; 16-bit indices allow 16384 quads
 UNITS = 8                # images that a shader can use at once, as t0 to t7
@@ -43,10 +44,15 @@ _QUADS, _FULL, _GRID, _PATCH, _SHAPES = range(5)  # kinds of commands
 BLENDS = {               # how the colors of a patch and those behind it are weighed
     "normal": (G.ONE, G.ONE_MINUS_SRC_ALPHA), "add": (G.ONE, G.ONE), "screen": (G.ONE, G.ONE_MINUS_SRC_COLOR),
     "multiply": (G.DST_COLOR, G.ONE_MINUS_SRC_ALPHA),
+    "exclusion": (G.ONE_MINUS_DST_COLOR, G.ONE_MINUS_SRC_COLOR),
+    "subtract": (G.ONE, G.ONE), "lighten": (G.ONE, G.ONE), "darken": (G.ONE, G.ONE),     # with one of EQUATIONS
     "invert": (G.ONE_MINUS_DST_COLOR, G.ONE_MINUS_SRC_COLOR),  # white turns everything over, and gray does it in part
     "empty": (G.ZERO, G.ZERO),       # nothing is left of either
     "least": (G.ZERO, G.SRC_COLOR),  # the darker one of both, or their product where the graphics chip cannot compare
 }
+
+EQUATIONS = {"subtract": G.FUNC_REVERSE_SUBTRACT, "lighten": G.MAX, "darken": G.MIN}
+INSTEAD = {"lighten": "screen", "darken": "multiply"}    # where the graphics chip cannot compare
 
 _SPRITE_VS = """
 attribute vec2 a_pos; attribute vec2 a_uv; attribute vec4 a_rgba;
@@ -57,13 +63,16 @@ _SPRITE_FS = """
 precision mediump float; varying vec2 uv; varying vec4 rgba; uniform sampler2D t0;
 void main() { gl_FragColor = texture2D(t0, uv) * rgba; }
 """
+# ``a_pull`` is 0 unless there is a net.
 _FULL_VS = """
-attribute vec2 a_pos; uniform float u_flip; uniform vec2 u_rows; varying vec2 uv;
+attribute vec2 a_pos; attribute vec2 a_pull; uniform float u_flip; uniform vec2 u_rows; varying vec2 uv;
 void main() {
   uv = vec2(a_pos.x * 0.5 + 0.5, mix(u_rows.x, u_rows.y, 0.5 - 0.5 * a_pos.y));
   gl_Position = vec4(a_pos.x, (1.0 - 2.0 * uv.y) * u_flip, 0.0, 1.0);
+  uv += a_pull;
 }
 """
+_FULL_IN, _PULL = ("a_pos", "a_uv", "a_rgba", "a_pull"), 3
 _GRID_VS = """
 attribute vec2 a_pos; attribute vec2 a_uv; uniform vec4 u_view; varying vec2 uv; varying vec2 spot;
 void main() { uv = a_uv; spot = a_pos / vec2(1280.0, 720.0); gl_Position = vec4(a_pos * u_view.xy + u_view.zw, 0.0, 1.0); }
@@ -82,12 +91,22 @@ void main() { gl_FragColor = vec4(texture2D(t0, uv).rgb * u_tint, 1.0); }
 """
 
 
+def numbers(vectors):
+    """Room for so many vectors of four numbers that a shader gets in one go. ``struct`` can write to it."""
+    return (C.c_float * (4 * vectors))()
+
+
+def columns_of(warp):
+    """A 3 x 3 matrix as a patch shader wants it."""
+    return {name: tuple(map(float, column)) for name, column in zip(("u_x", "u_y", "u_1"), np.transpose(warp), strict=True)}
+
+
 def _pointer(array):
     return array.ctypes.data_as(C.c_void_p)
 
 
 class Shader:
-    """A linked program with cached uniform locations. With an ``owner``, it goes when nobody holds it any more."""
+    """A linked program that remembers its values. With an ``owner``, it goes when nobody holds it any more."""
 
     def __init__(self, gl, vertex, fragment, attributes=("a_pos", "a_uv", "a_rgba"), owner=None):
         self.gl, self.owner = gl, owner
@@ -104,7 +123,8 @@ class Shader:
             gl.glBindAttribLocation(self.program, index, name.encode())
         gl.glLinkProgram(self.program)
         self._check(gl.glGetProgramiv, gl.glGetProgramInfoLog, self.program, G.LINK_STATUS)
-        self._locations = {}
+        self._locations, self._sent = {}, {}
+        self._ways = None, gl.glUniform1f, gl.glUniform2f, gl.glUniform3f, gl.glUniform4f      # for so many numbers
         gl.glUseProgram(self.program)
         for unit in range(UNITS):
             gl.glUniform1i(self.location(f"t{unit}"), unit)
@@ -124,17 +144,29 @@ class Shader:
         return self._locations[name]
 
     def set(self, **uniforms):
+        """Give the program these values: a number, up to four of them, vectors as an array of (n, 4) or as ``numbers``, or matrices as (n, 4, 4), column by column.
+
+        A program keeps its values, so only those that are new go to the graphics chip.
+        """
+        sent = self._sent
         for name, value in uniforms.items():
-            where = self.location(name)
-            if isinstance(value, np.ndarray):  # (n, 4) vectors or (n, 4, 4) matrices, column by column
+            if isinstance(value, C.Array):
+                self.gl.glUniform4fv(self.location(name), len(value) // 4, value)
+            elif isinstance(value, np.ndarray):
                 if value.ndim == 2:
-                    self.gl.glUniform4fv(where, len(value), _pointer(value))
+                    self.gl.glUniform4fv(self.location(name), len(value), _pointer(value))
                 else:
-                    self.gl.glUniformMatrix4fv(where, len(value), 0, _pointer(value))
-            elif isinstance(value, (tuple, list)):
-                getattr(self.gl, f"glUniform{len(value)}f")(where, *value)
+                    self.gl.glUniformMatrix4fv(self.location(name), len(value), 0, _pointer(value))
             else:
-                self.gl.glUniform1f(where, value)
+                if isinstance(value, list):     # somebody may change it later
+                    value = tuple(value)
+                if name in sent and sent[name] == value:
+                    continue
+                sent[name] = value
+                if isinstance(value, tuple):
+                    self._ways[len(value)](self.location(name), *value)
+                else:
+                    self.gl.glUniform1f(self.location(name), value)
 
     def __del__(self):
         if getattr(self, "owner", None) is not None:
@@ -145,6 +177,7 @@ class Texture:
     """An image on the graphics chip."""
 
     uv = (0.0, 0.0, 1.0, 1.0)
+    clear = False           # whether an offscreen image has clear parts, for those who care
 
     def __init__(self, renderer, width, height, fmt=G.RGBA, *, mipmap=False, repeat=False, smooth=True):
         self.ren, self.width, self.height, self.fmt = renderer, width, height, fmt
@@ -242,6 +275,7 @@ class Renderer:
         self._quads = bytearray(MAX_QUADS * _QUAD.size)
         self._quad_floats = np.frombuffer(self._quads, np.float32).reshape(MAX_QUADS, 4, 5)
         self._quad_colors = np.frombuffer(self._quads, np.uint32).reshape(MAX_QUADS, 4, 5)[:, :, 4]
+        self._quad_lights = np.frombuffer(self._quads, np.uint8).reshape(MAX_QUADS, 4, 20)[:, :, 16:]
         self._used = 0                         # quads of this frame
         self._last = None                      # the command that the next draw may extend
         self._unit = 0
@@ -283,8 +317,12 @@ class Renderer:
     def shader(self, fragment):
         """Compile a full-screen effect. It receives ``uv`` with v down, and t0..t3."""
         if fragment not in self._effects:
-            self._effects[fragment] = self._compile(_FULL_VS, fragment, ("a_pos",))
+            self._effects[fragment] = self._compile(_FULL_VS, fragment, _FULL_IN)
         return self._effects[fragment]
+
+    def compiled(self, fragment):
+        """Whether an effect is there already. Compiling one takes a moment."""
+        return fragment in self._effects
 
     def quad_shader(self, fragment):
         """Compile an effect for quads. It receives ``uv``, the color ``rgba`` of the corners, and t0."""
@@ -306,7 +344,7 @@ class Renderer:
 
     def own_shader(self, fragment, *, grid=False):
         """Compile an effect for ``fullscreen`` or ``grid`` that is not kept for others. For a grid, ``spot`` is the place in the picture."""
-        return self._compile(_GRID_VS if grid else _FULL_VS, fragment, ("a_pos", "a_uv") if grid else ("a_pos",), owner=self)
+        return self._compile(_GRID_VS if grid else _FULL_VS, fragment, ("a_pos", "a_uv") if grid else _FULL_IN, owner=self)
 
     def bind(self, unit, name):
         if self._unit != unit:
@@ -409,22 +447,53 @@ class Renderer:
         self._quad_floats[first:first + n, :, :4] = shape + np.array((x, y, 0, 0), np.float32)
         self._quad_colors[first:first + n] = self.tint(color, alpha)
 
-    def record(self, paint):
-        """Draw with ``paint``, which may only use ``quad`` and ``patches``, and return what ``repeat`` needs to draw the same again."""
+    def record(self, paint, alpha=1.0, down=0.0):
+        """Draw with ``paint``, which may only use ``quad`` and ``patches``, and return what ``repeat`` needs to draw the same again.
+
+        Only what is drawn now is faded and moved, not what is returned.
+        """
         first, commands, self._last = self._used, self._waiting[-1][2], None
         before = len(commands)
         paint()
         self._last = None
-        return bytes(self._quads[first * _QUAD.size:self._used * _QUAD.size]), [(command[1], command[3]) for command in commands[before:]]
+        recorded = bytes(self._quads[first * _QUAD.size:self._used * _QUAD.size]), [(command[1], command[3]) for command in commands[before:]]
+        self._fade(first, alpha, down)
+        return recorded
 
-    def repeat(self, recorded):
-        """Draw what was recorded. The images have to be there still."""
+    def repeat(self, recorded, alpha=1.0, down=0.0):
+        """Draw what was recorded, with less opacity or so many points further down. The images have to be there still."""
         quads, draws = recorded
-        start = self._used * _QUAD.size
+        first = self._used
+        start = first * _QUAD.size
         if start + len(quads) <= len(self._quads):
             self._quads[start:start + len(quads)] = quads
             for name, count in draws:
                 self._reserve(name, count)
+            self._fade(first, alpha, down)
+
+    def mark(self):
+        """Where the recording is now, for ``undo``."""
+        last = self._last
+        return self._waiting, len(self._waiting), len(self._waiting[-1][2]), self._used, self.draw_calls, last, last and last[3]
+
+    def undo(self, mark):
+        """Forget what has been recorded since then. Whatever has gone to the graphics chip meanwhile stays."""
+        waiting, passes, commands, used, calls, last, count = mark
+        if self._waiting is not waiting:
+            return
+        del waiting[passes:]
+        del waiting[-1][2][commands:]
+        self._used, self.draw_calls, self._last = used, calls, last
+        if last:
+            last[3] = count     # what came after it may have become a part of it
+
+    def _fade(self, first, alpha, down):
+        """Change all quads from the ``first`` on. Their colors are premultiplied, so this is all that opacity does to them."""
+        if alpha < 1:
+            lights = self._quad_lights[first:self._used]
+            lights[...] = lights * max(0.0, alpha)
+        if down:
+            self._quad_floats[first:self._used, :, 1] += down
 
     def lend(self, most):
         """Memory for quads that other code writes: the address of the first, and for how many there is room.
@@ -442,14 +511,24 @@ class Renderer:
         """Draw a net of (rows + 1) x (columns + 1) points, each with x, y, u, v. It covers what was there."""
         self._note(_GRID, shader, points, columns, self._sources(textures), uniforms)
 
-    def fullscreen(self, shader, *textures, blend=False, rows=(0.0, 1.0), **uniforms):
-        """Run a full-screen effect over up to eight textures, or only between two ``rows`` (0 top, 1 bottom)."""
-        self._note(_FULL, shader, self._sources(textures), blend, {**uniforms, "u_rows": rows})
+    def fullscreen(self, shader, *textures, blend=False, rows=(0.0, 1.0), net=None, **uniforms):
+        """Run a full-screen effect over up to eight textures, or only between two ``rows`` (0 top, 1 bottom).
+
+        A ``net`` bends what it shows: the number of its columns, and for each of its points x and y from -1 to 1, with y up, and how much is added to ``uv`` there.
+        """
+        self._note(_FULL, shader, self._sources(textures), blend, net, {**uniforms, "u_rows": rows})
 
     def patch(self, shader, box, warp, *textures, blend="normal", **uniforms):
-        """Draw the rectangle ``box`` (left, top, right, bottom). ``warp`` is the 3 x 3 matrix from places on the display to places in an image."""
-        columns = {name: tuple(map(float, column)) for name, column in zip(("u_x", "u_y", "u_1"), np.transpose(warp), strict=True)}
-        self._note(_PATCH, shader, self._sources(textures), BLENDS[blend], {**uniforms, **columns, "u_box": tuple(map(float, box))})
+        """Draw the rectangle ``box`` (left, top, right, bottom).
+
+        ``warp`` is the 3 x 3 matrix from places on the display to places in an image, or what ``columns_of`` has made of it.
+        """
+        columns = warp if isinstance(warp, dict) else columns_of(warp)
+        self._note(_PATCH, shader, self._sources(textures), self.blend(blend), {**uniforms, **columns, "u_box": tuple(map(float, box))})
+
+    def blend(self, name):
+        """The one of BLENDS that this graphics chip uses for a patch."""
+        return name if self.compares else INSTEAD.get(name, name)
 
     def quads(self, shader, corners, *textures, blend="normal", rows=None, **uniforms):
         """Draw quads with a ``grid_shader``, from an (n, 4, 4) array of corners (x, y, u, v). ``rows`` of an offscreen image limits that to a first and a last one."""
@@ -533,17 +612,31 @@ class Renderer:
         gl.glVertexAttribPointer(2, 4, G.UNSIGNED_BYTE, 1, 20, 16)
         gl.glBindBuffer(G.ELEMENT_ARRAY_BUFFER, self._index)
 
-    def _run_fullscreen(self, shader, textures, blend, uniforms):
+    def _run_fullscreen(self, shader, textures, blend, net, uniforms):
         gl = self.gl
         self._use(shader)
         shader.set(u_flip=self._flip, **uniforms)
         for unit, texture in enumerate(textures):
             self.bind(unit, texture)
         (gl.glEnable if blend else gl.glDisable)(G.BLEND)
+        if net is not None:
+            self._run_net(*net)
+            return
         gl.glBindBuffer(G.ARRAY_BUFFER, self._full_vbo)
         self._arrays(0b001)
         gl.glVertexAttribPointer(0, 2, G.FLOAT, 0, 0, None)
         gl.glDrawArrays(G.TRIANGLE_STRIP, 0, 4)
+
+    def _run_net(self, columns, points):
+        """Draw with the effect that is set up, on a net instead of two triangles."""
+        gl, count = self.gl, self._send_net(points, columns)
+        self._arrays(0b001)
+        gl.glVertexAttribPointer(0, 2, G.FLOAT, 0, 16, None)
+        gl.glEnableVertexAttribArray(_PULL)
+        gl.glVertexAttribPointer(_PULL, 2, G.FLOAT, 0, 16, 8)
+        gl.glDrawElements(G.TRIANGLES, count, G.UNSIGNED_SHORT, None)
+        gl.glDisableVertexAttribArray(_PULL)
+        gl.glVertexAttrib2f(_PULL, 0.0, 0.0)    # nobody knows what is left of it otherwise
 
     def _run_patch(self, shader, textures, blend, uniforms):
         gl = self.gl
@@ -552,30 +645,40 @@ class Renderer:
         for unit, texture in enumerate(textures):
             self.bind(unit, texture)
         gl.glEnable(G.BLEND)
-        gl.glBlendFunc(*blend)
+        gl.glBlendFunc(*BLENDS[blend])
+        if blend in EQUATIONS:
+            gl.glBlendEquation(EQUATIONS[blend])
         gl.glBindBuffer(G.ARRAY_BUFFER, self._full_vbo)
         self._arrays(0b001)
         gl.glVertexAttribPointer(0, 2, G.FLOAT, 0, 0, None)
         gl.glDrawArrays(G.TRIANGLE_STRIP, 0, 4)
+        if blend in EQUATIONS:
+            gl.glBlendEquation(G.FUNC_ADD)
         gl.glBlendFunc(*BLENDS["normal"])
 
     def _run_grid(self, shader, points, columns, textures, uniforms):
         gl = self.gl
-        if (len(points), columns) not in self._grids:
-            self._build_grid(len(points), columns)
         self._use(shader)
         shader.set(u_view=self._view, **uniforms)
         for unit, texture in enumerate(textures):
             self.bind(unit, texture)
         gl.glDisable(G.BLEND)
-        vertices, order, count = self._grids[len(points), columns]
-        gl.glBindBuffer(G.ARRAY_BUFFER, vertices)
-        gl.glBufferData(G.ARRAY_BUFFER, points.nbytes, _pointer(points), G.STREAM_DRAW)
+        count = self._send_net(points, columns)
         self._arrays(0b011)
         gl.glVertexAttribPointer(0, 2, G.FLOAT, 0, 16, None)
         gl.glVertexAttribPointer(1, 2, G.FLOAT, 0, 16, 8)
-        gl.glBindBuffer(G.ELEMENT_ARRAY_BUFFER, order)
         gl.glDrawElements(G.TRIANGLES, count, G.UNSIGNED_SHORT, None)
+
+    def _send_net(self, points, columns):
+        """Give the graphics chip the points of a net, each with four numbers, and what connects them. Returns the number of indices."""
+        gl = self.gl
+        if (len(points), columns) not in self._grids:
+            self._build_grid(len(points), columns)
+        vertices, order, count = self._grids[len(points), columns]
+        gl.glBindBuffer(G.ARRAY_BUFFER, vertices)
+        gl.glBufferData(G.ARRAY_BUFFER, points.nbytes, _pointer(points), G.STREAM_DRAW)
+        gl.glBindBuffer(G.ELEMENT_ARRAY_BUFFER, order)
+        return count
 
     def _run_shapes(self, shader, corners, textures, blend, rows, uniforms):
         gl, compare = self.gl, blend == "least" and self.compares
@@ -589,7 +692,7 @@ class Renderer:
             gl.glBlendEquation(G.MIN)
         if rows:
             gl.glEnable(G.SCISSOR_TEST)
-            gl.glScissor(0, rows[0], SCREEN_W, rows[1] - rows[0])
+            gl.glScissor(0, rows[0], WIDEST, rows[1] - rows[0])
         gl.glBindBuffer(G.ARRAY_BUFFER, self._shapes)
         gl.glBufferData(G.ARRAY_BUFFER, corners.nbytes, _pointer(corners), G.STREAM_DRAW)
         self._arrays(0b011)

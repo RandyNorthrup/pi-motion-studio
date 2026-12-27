@@ -12,6 +12,8 @@ SupplementaryGroups=video render input audio
 WorkingDirectory=@FOLDER@
 Environment=SDL_VIDEODRIVER=kmsdrm
 ExecStart=/usr/bin/python3 -u -m motion_studio.app
+# The sound mixer comes before everything else, so that the speakers do not crackle.
+LimitRTPRIO=20
 Restart=on-failure
 RestartSec=3
 

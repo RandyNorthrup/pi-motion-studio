@@ -120,8 +120,10 @@ def test_a_device_is_let_in_only_after_it_has_asked(studio):
     sync.osc.mode = "paired"
     sync.osc.read(b"", "10.0.0.5", 5000, 1.0)
     assert sync.pair("10.0.0.5", True)
+    studio.save()
     assert studio.osc_paired == ["10.0.0.5"] and Studio().osc_paired == ["10.0.0.5"]
     assert sync.pair("10.0.0.5", False)
+    studio.save()
     assert Studio().osc_paired == []
 
 

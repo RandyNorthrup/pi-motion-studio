@@ -1,8 +1,10 @@
 """The controls over real HTTP: the captive portal, signing in, and what is served to whom."""
 
+import gzip
 import http.client
 from io import BytesIO
 import json
+import re
 import time
 from types import SimpleNamespace
 import zlib
@@ -11,13 +13,16 @@ from PIL import Image
 import pytest
 
 from motion_studio.auth import AuthManager
-from motion_studio.lightshow import finder, media
+from motion_studio.lightshow import ears, finder, media
 from motion_studio.lightshow.library import Library
-from motion_studio.lightshow.mapping import Mapping
+from motion_studio.lightshow.drive import Drive
+from motion_studio.lightshow.mapping import Content, Layer, Mapping, Zone
 from motion_studio.lightshow.native import engine
+from motion_studio.lightshow.shows import CATALOG
 from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.sync.hub import Sync
 from motion_studio.web import server as web
+from band import LINE, PHONE, WEBCAM, Band
 from standin import table
 
 APPLE = "/hotspot-detect.html"
@@ -152,15 +157,16 @@ def test_signing_out(artist):
 # -- content ----------------------------------------------------------------------------------------
 def test_pages_and_pictures(phone):
     device = phone()
-    for path, kind in (("/", "text/html"), ("/portal.css", "text/css"), ("/portal.js", "text/javascript"), ("/mapping.css", "text/css"),
-                       ("/mapping.js", "text/javascript"), ("/setlist.js", "text/javascript"), ("/sync.js", "text/javascript"), ("/sync.css", "text/css"), ("/medium.ttf", "font/ttf"),
-                       ("/semibold.ttf", "font/ttf"), ("/icon.svg", "image/svg+xml")):
+    style, script = re.findall(r'"(/all-[^"]+)"', device.get("/").content.decode())
+    for path, kind in ("/", "text/html"), (style, "text/css"), (script, "text/javascript"), ("/medium.ttf", "font/ttf"), ("/semibold.ttf", "font/ttf"), ("/icon.svg", "image/svg+xml"):
         answer = device.get(path)
         assert answer.code == 200 and answer.headers["Content-Type"].startswith(kind) and len(answer.content) > 200
         assert answer.headers["X-Content-Type-Options"] == "nosniff" and answer.headers["X-Frame-Options"] == "DENY"
         assert "default-src 'self'" in answer.headers["Content-Security-Policy"]
-    head = device.ask("HEAD", "/portal.js")
-    assert int(head.headers["Content-Length"]) > 1000 and not head.content
+    head, plain = device.ask("HEAD", script), device.get(script)
+    assert int(head.headers["Content-Length"]) == len(plain.content) and not head.content and "Content-Encoding" not in plain.headers
+    packed = device.get(script, **{"Accept-Encoding": "gzip, deflate"})
+    assert packed.headers["Content-Encoding"] == "gzip" and gzip.decompress(packed.content) == plain.content and len(packed.content) < len(plain.content) / 3
 
 
 def test_the_page_uses_nothing_from_outside(phone):
@@ -176,7 +182,7 @@ def test_nothing_else_is_served(artist, path):
 
 
 @pytest.mark.parametrize("body", [b"", b"{", b"[1, 2]", b"\xff\xfe", b"null", b'{"show_seconds": Infinity}'])
-@pytest.mark.parametrize("path", ["/api/config", "/api/lights", "/api/audio", "/api/mapping", "/api/login", "/api/password"])
+@pytest.mark.parametrize("path", ["/api/config", "/api/lights", "/api/audio", "/api/mapping", "/api/ready", "/api/login", "/api/password"])
 def test_broken_requests_get_an_answer(artist, path, body):
     assert artist.post(path, body).code in (200, 400, 401, 404)
 
@@ -203,19 +209,60 @@ def test_all_settings_go_back_to_their_defaults(artist, studio):
     assert (studio.input, studio.speaker) == ("", "")
 
 
-def test_the_ways_to_connect(artist):
-    assert artist.get("/api/wifi").json == {"ssid": "TestNet", "password": "example-password", "address": "http://192.168.4.1", "hotspot": True, "wifi": "", "other": None}
-    for code in ("wifi", "address"):
-        assert artist.get(f"/api/qr/{code}.png").content.startswith(b"\x89PNG")
+def test_effects_and_the_crossfader_go_back_as_well(artist, studio, files):
+    act(artist, "effect", layer="", do="add", kind="hue")
+    act(artist, "effect", layer="l1", do="add", kind="mirror")
+    act(artist, "edit", edits=[{"part": "layers", "id": "l1", "value": {"side": "a", "move": {"source": "beat"}, "blend": "add", "name": "Left"}}])
+    artist.post("/api/config", {"mix": 40})
+    act(artist, "mix", to="b")
+    before = studio.plans.mapping
+    assert artist.post("/api/reset").code == 200
+    layer, = studio.plans.mapping.layers
+    assert not studio.plans.mapping.effects and (layer.effects, layer.side, layer.move) == ((), "", None) and (studio.mix, studio.mix_goal) == (0, None)
+    assert (layer.name, layer.blend) == ("Left", "add"), "what somebody has made stays"
+    act(artist, "undo")
+    assert studio.plans.mapping == before
+
+
+def test_a_ready_show_ends_with_all_settings_at_their_defaults(artist, studio):
+    before = studio.plans.mapping
+    studio.shows.start("birthday")
+    studio.plans.change(studio.plans.mapping.with_zone(studio.plans.mapping.zones[0].id, name="Changed"))
+    assert artist.post("/api/reset").code == 200
+    assert not artist.get("/api/status").json["ready"]["on"] and studio.plans.mapping == before and not studio.plans.on, "nothing without colors stays on the wall"
+
+
+def test_the_ways_to_connect_come_one_after_the_other(artist, phone):
+    answer = artist.get("/api/ways").json
+    assert [(way["line"], way["detail"], way["joins"]) for way in answer["ways"]] == [("TestNet", "Password  example-password", True), ("192.168.4.1", "", False)] and answer["bluetooth"] == ""
+    for number in range(2):
+        assert artist.get(f"/api/way.png?n={number}").content.startswith(b"\x89PNG")
+    for number in "2", "-1", "x", "9" * 9:
+        assert artist.get(f"/api/way.png?n={number}").code == 404
+    assert phone().get("/api/ways").code == phone().get("/api/way.png?n=0").code == 401
+
+
+def test_the_projection_shows_the_code_of_the_page(artist, studio):
+    assert studio.card_page is None and artist.post("/api/way", {"n": 1}).code == 200 and studio.card_page == 1
+    for number in 2, -1, "1", True, None:
+        assert artist.post("/api/way", {"n": number}).code == 404 and studio.card_page == 1
+
+
+def test_the_code_of_the_page_signs_a_device_in(artist, phone, auth):
+    artist.get("/api/way.png?n=1")
+    fresh = phone("127.0.0.2")
+    assert fresh.post("/api/link", {"word": auth.invite()}).code == 200 and fresh.get("/api/status").code == 200
 
 
 def test_without_a_hotspot_everything_leads_to_the_other_address(artist, phone, monkeypatch):
     network = {"ssid": "TestNet", "password": "example-password", "portal_url": "http://192.168.4.1", "eth_url": "http://192.168.1.20", "addresses": ["http://192.168.1.20"], "wifi": "Home"}
     monkeypatch.setattr(web, "load_wifi_info", lambda: {**network, "ap_enabled": True})
-    assert artist.get("/api/wifi").json["other"] == ["Home", "192.168.1.20"]
+    assert [way["line"] for way in artist.get("/api/ways").json["ways"]] == ["192.168.1.20", "TestNet", "192.168.4.1"]
+    monkeypatch.setattr(web, "load_wifi_info", lambda: {**network, "ap_enabled": True, "addresses": ["http://127.0.0.1:8080"]})
+    assert phone().get("/", host="studio.lan").headers["Location"] == "http://127.0.0.1:8080/?captive=1", "a phone stays in the network that it has come from"
     monkeypatch.setattr(web, "load_wifi_info", lambda: {**network, "ap_enabled": False})
-    ways = artist.get("/api/wifi").json
-    assert (ways["hotspot"], ways["address"], ways["wifi"], ways["other"]) == (False, "http://192.168.1.20", "Home", None)
+    way, = artist.get("/api/ways").json["ways"]
+    assert (way["line"], way["detail"]) == ("192.168.1.20", "In the Wi-Fi Home")
     assert phone().get("/", host="studio.lan").headers["Location"] == "http://192.168.1.20/?captive=1"
 
 
@@ -258,16 +305,58 @@ def test_fetching_the_large_collection(artist, studio, monkeypatch):
 
 
 # -- audio inputs ------------------------------------------------------------------------------------
-def test_choosing_an_input_and_a_speaker(artist, studio):
-    studio.ears.found = [Input("line", "TASCAM", "line"), Input("computer:1", "Laptop", "computer")]
-    studio.ears.speakers = [("jack", "Headphone jack")]
-    for number, code, after in (("line", 200, "line"), ("gone", 400, "line"), (None, 400, "line"), (["line"], 400, "line"), ("", 200, "")):
-        assert artist.post("/api/audio", {"action": "input", "id": number}).code == code and studio.input == after
-    listed = {sound["id"]: sound["known"] for sound in artist.get("/api/status").json["audio"]["inputs"]}
-    assert listed == {"line": True, "computer:1": False}
-    assert artist.post("/api/audio", {"action": "input", "id": "computer:1"}).code == 200 and studio.computers == {"computer:1": "Laptop"}
-    for number, code, after in (("jack", 200, "jack"), ("off", 200, "off"), ("moon", 400, "off"), ("", 200, "")):
-        assert artist.post("/api/audio", {"action": "speaker", "id": number}).code == code and studio.speaker == after
+@pytest.fixture
+def mixing(studio, monkeypatch):
+    """A studio with a recorder, a webcam, a phone, a computer that nobody knows yet, and two outputs."""
+    for name in "record", "player":
+        monkeypatch.setattr(ears, name, getattr(ears, name))
+    band = Band(studio.ears, (LINE, WEBCAM, PHONE))
+    studio.ears.found.append(Input("computer:9", "Laptop", "computer"))        # somebody in the network
+    band.play(0.3)
+    return studio
+
+
+def test_mixing_from_the_page(artist, mixing):
+    def do(action, **facts):
+        return artist.post("/api/audio", {"action": action, **facts}).code
+
+    sounds = mixing.sounds
+    status = artist.get("/api/status").json["audio"]
+    assert [one["name"] for one in status["channels"]] == [LINE.name, WEBCAM.name, PHONE.name] and status["auto"] and status["usual"] and status["strangers"] == [{"id": "computer:9", "name": "Laptop"}]
+    assert do("set", id="line", set={"level": -6, "bass": 3, "mute": True}) == 200 and sounds.channel("line")["level"] == -6 and sounds.channel("line")["mute"]
+    assert do("picture", id="webcam", on=True) == 200 and set(sounds.chosen) == {"webcam", PHONE.id}
+    assert do("only", id="line") == 200 and sounds.chosen == ["line"] and do("auto") == 200 and sounds.auto
+    assert do("default", id="line") == 200 and sounds.channel("line")["level"] == 0
+    assert do("output", id="jack", on=True) == 200 and sounds.out == ["hdmi", "jack"] and do("usual") == 200 and sounds.out is None
+    assert artist.post("/api/audio", {"action": "picture", "id": "webcam", "on": True}).json["says"] == f"Chosen for the picture: {WEBCAM.name} + {PHONE.name}"
+    assert "instead of" in artist.post("/api/audio", {"action": "auto", "on": True}).json["says"] and do("auto", on=False) == 200 and set(sounds.chosen) == {"webcam", PHONE.id}
+    assert do("set", id="line", set={"solo": True}) == 200 and artist.get("/api/status").json["audio"]["trouble"] == {"text": f"Solo is on: {LINE.name}", "end": "End Solo"}
+    assert do("mend") == 200 and not sounds.channel("line")["solo"] and artist.get("/api/status").json["audio"]["trouble"] is None
+    assert do("way", id="jack", set={"late": 30}) == 200 and sounds.way("jack")["late"] == 30 and do("master", level=-3) == 200 and sounds.master == -3
+    assert do("use", id="computer:9") == 200 and mixing.computers["computer:9"] == "Laptop"
+    assert do("remove", id="line") == 409, "it is plugged in"
+    mixing.ears.found = [WEBCAM]
+    assert do("remove", id="line") == 200 and "line" not in sounds.places
+
+
+@pytest.mark.parametrize("wrong", [
+    {"action": "set", "id": "line", "set": {"nothing": 1}}, {"action": "set", "id": "line", "set": {"level": "loud"}}, {"action": "set", "id": "line", "set": 5}, {"action": "set", "id": "gone", "set": {"level": 1}},
+    {"action": "picture", "id": "line", "on": "yes"}, {"action": "output", "id": "moon", "on": True}, {"action": "way", "id": "jack", "set": {"late": None}}, {"action": "master"}, {"action": "master", "level": "x"},
+    {"action": "only", "id": ["line"]}, {"action": "input"}, {}, {"action": "auto", "on": "yes"}, {"action": "test", "id": "moon"}, {"action": "click", "on": 1},
+])
+def test_what_makes_no_sense_changes_nothing_at_the_mixer(artist, mixing, wrong):
+    before = mixing.sounds.saved()
+    answer = artist.post("/api/audio", wrong)
+    assert answer.code == 400 and answer.json["error"] and mixing.sounds.saved() == before
+
+
+def test_the_meters_come_as_a_stream(artist, mixing):
+    connection = http.client.HTTPConnection("127.0.0.1", artist.port, timeout=5)
+    connection.request("GET", "/api/meters", headers={"Cookie": artist.cookie, "Host": "127.0.0.1"})
+    answer = connection.getresponse()
+    lines = [json.loads(answer.readline()) for _ in range(3)]
+    connection.close()
+    assert set(lines[-1]) == {"in", "out", "sum", "picture"} and lines[-1]["in"]["line"][0] > 0.01
 
 
 def test_searching_for_inputs_and_playing_a_test_sound(artist, studio, monkeypatch):
@@ -276,14 +365,14 @@ def test_searching_for_inputs_and_playing_a_test_sound(artist, studio, monkeypat
     assert artist.post("/api/audio", {"action": "scan"}).code == 200 and asked == [True]
     answer = artist.post("/api/audio", {"action": "test"})
     assert answer.code == 409 and "output" in answer.json["error"], "there is none"
-    monkeypatch.setattr(studio.ears, "test", lambda: True)
+    monkeypatch.setattr(studio.ears, "test", lambda _device: True)
     assert artist.post("/api/audio", {"action": "test"}).code == 200
 
 
 def test_phones_connect_and_are_forgotten(artist, studio):
     assert artist.post("/api/audio", {"action": "visible", "on": True}).code == 409, "there is no Bluetooth here"
     done = []
-    studio.ears.bluetooth = SimpleNamespace(show=lambda on: done.append(on) or True, forget=lambda address: address == "AA:BB", ready=True, visible=9, paired=[],
+    studio.ears.bluetooth = SimpleNamespace(show=lambda on: done.append(on) or True, forget=lambda address: address == "AA:BB", again=lambda: None, ready=True, visible=9, turned_down=frozenset(), paired=[],
                                             close=lambda: None)
     assert artist.post("/api/audio", {"action": "visible", "on": True}).code == 200 and done == [True]
     assert artist.post("/api/audio", {"action": "visible", "on": "yes"}).code == 400
@@ -371,6 +460,19 @@ def test_working_on_a_mapping(artist, studio, files):
     assert status["on"] and status["revision"] == studio.plans.revision
 
 
+def test_a_shape_that_is_dragged_gets_short_answers(artist, studio, files):
+    begun = artist.get("/api/mapping").json["revision"]
+    edits = [{"part": "zones", "id": "z1", "value": {"soft": 0.3}}]
+    short = act(artist, "edit", edits=edits, gesture="drag 1", brief=True)
+    assert "mapping" not in short and (short["before"], short["revision"], short["undo"], short["redo"]) == (begun, begun + 1, True, False)
+    assert studio.plans.mapping.zones[0].soft == 0.3
+    assert act(artist, "edit", edits=edits, gesture="drag 1", brief=True)["revision"] == begun + 1, "nothing has changed"
+    studio.plans.switch(True)
+    assert act(artist, "edit", edits=[{"part": "zones", "id": "z1", "value": {"soft": 0.4}}], brief=True)["before"] == begun + 2, "so the page knows that somebody else has changed something"
+    assert act(artist, "edit", 409, edits=[{"part": "zones", "id": "z7", "value": {"soft": 0.4}}], brief=True)["error"]
+    assert act(artist, "edit", edits=[{"part": "zones", "id": "z1", "value": {"soft": 0.5}}])["mapping"]["zones"][0]["soft"] == 0.5, "a page from before an update knows only this answer"
+
+
 def test_shapes_and_letters_over_the_network(artist, studio, files):
     forms = artist.get("/api/forms").json
     assert {"star", "heart"} <= set(forms["figures"]) and {"A", "z", "7"} <= set(forms["letters"]) and forms["figures"]["star"]["lines"][0]
@@ -394,6 +496,29 @@ def test_shapes_and_letters_over_the_network(artist, studio, files):
         act(artist, action, 409, **facts)
     act(artist, "start over")
     assert studio.plans.mapping == Mapping() and len(act(artist, "undo")["mapping"]["zones"]) == 2
+
+
+def test_effects_over_the_network(artist, studio, files):
+    offer = artist.get("/api/effects").json
+    assert offer["most"] == 6 and {"hue", "trails"} <= {kind["kind"] for kind in offer["kinds"]} and {kind["group"] for kind in offer["kinds"]} == set(offer["groups"])
+    assert offer["sources"]["bass"] == "Bass" and offer["shapes"]["sine"] == "Smooth" and 4 in offer["lengths"]
+    plans, begun = studio.plans, studio.plans.revision
+    made = act(artist, "effect", layer="", do="add", kind="hue")
+    assert (made["made"], made["before"], made["revision"], made["undo"]) == ("e1", begun, begun + 1, True) and "mapping" not in made
+    act(artist, "effect", layer="l1", do="add", kind="mirror")
+    for place in 0.2, 0.4:
+        act(artist, "effect", layer="", do="turn", id="e1", turns=[[1, place]], gesture="slide 1")
+    act(artist, "effect", layer="", do="drive", id="e1", knob=0, drive={"source": "bass"})
+    act(artist, "effect", layer="", do="drive", id="e1", knob=0, drive={"calm": 0.8})
+    effect = plans.mapping.effects[0]
+    assert effect.knobs[0] == 0.4 and effect.moves[0] == Drive("bass", calm=0.8) and plans.mapping.layers[0].effects[0].kind == "mirror"
+    act(artist, "undo"), act(artist, "undo"), act(artist, "undo")
+    assert plans.mapping.effects[0].knobs[0] == 0.33 and not plans.mapping.effects[0].moves, "sliding a knob is one step"
+    for facts in ({"do": "burn"}, {"do": "add", "kind": "sofa"}, {"do": "turn", "id": "e1", "turns": [[9, 1]]}, {"do": "turn", "id": "e1", "turns": [[1, "1"]]}, {"do": "turn", "id": "e1", "turns": [1]},
+                  {"do": "drive", "id": "e1", "knob": 1, "drive": {"source": "moon"}}, {"do": "delete", "id": "e7"}, {"do": "clear", "layer": "l9"}):
+        act(artist, "effect", 409, **{"layer": "", **facts})
+    act(artist, "mix", to="b")
+    assert studio.mix_goal == 1 and act(artist, "mix", 409, to="c")["error"]
 
 
 def test_setlists_over_the_network(artist, studio, files):
@@ -441,7 +566,7 @@ def test_finding_zones_over_the_network(artist, studio, files, monkeypatch):
     pytest.importorskip("cv2")
     assert artist.get("/api/found.jpg").code == 404 and artist.post("/api/photo", b"early").code == 409
     studio.live = True
-    assert "Switch to Setup" in act(artist, "find", 409, how="phone")["error"]
+    assert "In front of people" in act(artist, "find", 409, how="phone")["error"]
     studio.live = False
     assert act(artist, "find", how="phone")["finder"]["state"] == "photo" and act(artist, "find", 409, how="phone")
     assert artist.post("/api/photo", b"this is no photo").code == 200
@@ -460,6 +585,29 @@ def test_a_visual_has_a_picture_under_its_key(artist):
     first = artist.get("/api/lights").json["pictures"][0]
     assert artist.get(f"/light/key/{first['key']}.jpg").content == artist.get(f"/light/{first['id']}.jpg").content
     assert artist.get("/light/key/nothing.jpg").code == 404
+
+
+def test_the_code_on_the_projection_signs_in_one_device(studio, auth, phone):
+    studio.first_password, studio.show_qr_overlay = "ABCD-EFGHJ", True
+    word, tablet = auth.invite(), phone()
+    assert word == auth.invite() and len(word) >= 12, "it stays the same while nobody has used it"
+    assert tablet.post("/api/link", {"word": "something"}).code == 401 and studio.show_qr_overlay
+    answer = tablet.post("/api/link", {"word": word})
+    assert answer.code == 200 and answer.json["signed_in"] and not studio.show_qr_overlay and not studio.first_password
+    tablet.token = answer.json["csrf"]
+    assert tablet.get("/api/status").code == 200 and tablet.post("/api/config", {"blackout": True}).code == 200 and studio.blackout
+    assert phone().post("/api/link", {"word": word}).code == 401, "it is good for one device"
+    assert auth.invite() != word
+
+
+def test_a_code_is_good_only_while_it_is_shown_and_cannot_be_guessed(auth, phone, monkeypatch):
+    word = auth.invite()
+    assert not auth.accept("", "10.0.0.7")[0]
+    monkeypatch.setattr(auth, "_invited", time.monotonic() - 1)
+    assert not auth.accept(word, "10.0.0.8")[0] and auth.invite() != word
+    codes = [phone().post("/api/link", {"word": f"guess {number}"}).code for number in range(8)]
+    assert codes[0] == 401 and codes[-1] == 429
+    assert phone().post("/api/link", {"word": auth.invite()}).code == 429
 
 
 # -- the beat, and OSC ----------------------------------------------------------------------------
@@ -506,9 +654,9 @@ def test_nonsense_moves_no_beat(synced, artist, data):
 
 
 def test_a_device_is_let_in_and_sent_away(synced, artist):
-    assert artist.get("/api/status").json["sync"]["osc"]["mode"] == "off"
-    assert artist.post("/api/config", {"osc": "paired"}).code == 200
+    assert artist.get("/api/status").json["sync"]["osc"]["mode"] == "off"        # until the loop turns
     synced.sync.tick(time.monotonic())
+    assert artist.get("/api/status").json["sync"]["osc"]["mode"] == "paired"
     synced.sync.osc.read(b"/show/next\0\0,f\0\0?\x80\0\0", "10.0.0.5", 9000, time.monotonic())
     osc = artist.get("/api/status").json["sync"]["osc"]
     assert osc["asking"] == ["10.0.0.5"] and not osc["paired"]
@@ -516,6 +664,27 @@ def test_a_device_is_let_in_and_sent_away(synced, artist):
     osc = artist.get("/api/status").json["sync"]["osc"]
     assert osc["paired"] == ["10.0.0.5"] and not osc["asking"]
     assert artist.post("/api/sync", {"action": "pair", "id": "10.0.0.5", "on": False}).code == 200 and not synced.osc_paired
+
+
+def test_whoever_is_signed_in_may_move_the_faders(synced, artist):
+    """The tablet that has fetched its layout here does not have to be let in as well."""
+    synced.sync.tick(time.monotonic())
+    assert artist.get("/api/status").code == 200
+    fader = b"/show/blackout\0\0,f\0\0?\x80\0\0"
+    synced.sync.osc.read(fader, "127.0.0.1", 9000, time.monotonic())
+    osc = artist.get("/api/status").json["sync"]["osc"]
+    assert osc["paired"] == ["127.0.0.1"] and not osc["asking"] and list(synced.osc_paired) == ["127.0.0.1"]
+    assert artist.post("/api/sync", {"action": "pair", "id": "127.0.0.1", "on": False}).code == 200
+    artist.get("/api/status")
+    synced.sync.osc.read(fader, "127.0.0.1", 9000, time.monotonic())
+    assert artist.get("/api/status").json["sync"]["osc"]["paired"] == []        # sent away is sent away
+
+
+def test_a_stranger_at_the_door_vouches_for_nobody(synced, phone):
+    synced.sync.tick(time.monotonic())
+    assert phone().get("/api/status").code == 401
+    synced.sync.osc.read(b"/show/next\0\0,f\0\0?\x80\0\0", "127.0.0.1", 9000, time.monotonic())
+    assert synced.sync.osc.status()["asking"] == ["127.0.0.1"]
 
 
 def test_the_layout_for_touchosc_is_a_download(studio, artist):
@@ -527,3 +696,142 @@ def test_the_layout_for_touchosc_is_a_download(studio, artist):
         assert sizes[size].startswith(b"<?xml")
     assert sizes["tablet"] != sizes["phone"] and artist.get("/api/touchosc?for=watch").code == 404
     studio.sync.close()
+
+
+# -- the ready shows ---------------------------------------------------------------------------------
+def test_choosing_a_ready_show(artist, studio):
+    found = artist.get("/api/ready").json
+    assert list(found["groups"].values()) == ["Occasions", "Festival and concert"] and [show["number"] for show in found["shows"]] == list(range(1, len(CATALOG) + 1))
+    wedding = next(show for show in found["shows"] if show["key"] == "wedding")
+    assert (wedding["title"], [field["key"] for field in wedding["fields"]]) == ("Wedding", ["names", "date"]) and wedding["about"]
+    assert artist.get("/api/status").json["ready"] == {"on": "", "parts": [], "redo": ""}
+
+    before = studio.plans.mapping
+    answer = artist.post("/api/ready", {"action": "start", "show": "wedding", "words": {"names": "Zo\u00eb & \u00c1ngel", "nothing": 1}})
+    assert answer.code == 200 and answer.json["on"] == "wedding"
+    state = artist.get("/api/status").json["ready"]
+    assert state["title"] == "Wedding" and [name for _, name in state["parts"]] == ["Welcome", "Dinner", "First dance", "Party"] and state["undo"] and state["words"]
+    assert state["layer"] in {layer.id for layer in studio.plans.mapping.layers} and "Zo\u00eb & \u00c1ngel" in {zone.text for zone in studio.plans.mapping.zones}
+    fields = next(show for show in artist.get("/api/ready").json["shows"] if show["key"] == "wedding")["fields"]
+    assert [field["value"] for field in fields] == ["Zo\u00eb & \u00c1ngel", ""], "the words are there again"
+
+    assert artist.post("/api/ready", {"action": "end"}).json["kept"] == "" and studio.plans.mapping == before and not studio.plans.on
+    assert artist.post("/api/ready", {"action": "end"}).code == 409, "there is none"
+    artist.post("/api/ready", {"action": "start", "show": "techno"})
+    studio.plans.change(studio.plans.mapping.with_zone(studio.plans.mapping.zones[0].id, name="Changed"))
+    assert artist.post("/api/ready", {"action": "end"}).json["kept"] in studio.plans.saved and studio.plans.mapping == before, "also after somebody has changed it"
+
+
+def test_undo_and_redo_tell_when_a_whole_show_goes_or_comes(artist, studio, files):
+    act(artist, "effect", layer="", do="add", kind="hue")
+    act(artist, "undo")
+    assert not studio.toast[0] and artist.get("/api/status").json["ready"]["redo"] == "", "a usual step needs no words"
+    studio.shows.start("birthday")
+    artist.post("/api/ready", {"action": "end"})
+    assert artist.get("/api/status").json["ready"]["redo"] == "Birthday"
+    act(artist, "redo")
+    assert artist.get("/api/status").json["note"][1] == "Birthday is on again" and studio.shows.on() == "birthday"
+    act(artist, "undo")
+    assert "Birthday has ended. Redo" in artist.get("/api/status").json["note"][1] and studio.toast[2] == 0, "the audience does not have to read it"
+
+
+def test_what_a_ready_show_refuses(artist, studio):
+    before = studio.plans.mapping
+    for data, code, about in (({"action": "start", "show": "wedding", "words": {"names": "x" * 41}}, 409, "room for 40"), ({"action": "start", "show": "wedding", "words": {"names": "\U0001f382"}}, 409, "leave it out"),
+                              ({"action": "start", "show": "nothing"}, 409, "no such show"), ({"action": "start", "show": ["wedding"]}, 409, "no such show"), ({"action": "dance"}, 400, "Unknown")):
+        answer = artist.post("/api/ready", data)
+        assert answer.code == code and about in answer.json["error"], data
+    assert studio.plans.mapping == before
+
+
+def test_a_visual_that_nobody_would_see_is_asked_about(artist, studio):
+    number = studio.library.ids("all")[0]
+    wish = {"action": "show", "id": number}
+    studio.shows.start("wedding")
+    question = artist.post("/api/lights", wish).json["ask"]
+    assert question["title"] == "End Wedding and play this?" and "Wedding" in question["yes"] and studio.show_wish is None and studio.shows.on() == "wedding"
+    assert artist.post("/api/lights", {**wish, "sure": True}).json == {"ok": True} and studio.show_wish == number and not studio.shows.on() and not studio.plans.on
+    # A mapping of somebody, with nothing but a color
+    studio.show_wish = None
+    studio.plans.change(Mapping((Layer("mine", "Mine", Content("color", color=(1, 2, 3))),), (Zone("z", "Window", layers=("mine",)),)))
+    studio.plans.switch(True)
+    mine = studio.plans.mapping
+    assert "mapping off" in artist.post("/api/lights", wish).json["ask"]["title"] and studio.show_wish is None
+    assert artist.post("/api/lights", {**wish, "sure": True}).code == 200 and studio.show_wish == number and studio.plans.mapping == mine and not studio.plans.on, "it stays as it is"
+    assert "ask" not in artist.post("/api/lights", wish).json
+
+
+def test_a_visual_that_strobes_is_asked_about_while_the_filter_is_on(artist, studio, monkeypatch):
+    number = studio.library.ids("all")[0]
+    monkeypatch.setattr(studio.library, "strobes", lambda _number: True)
+    question = artist.post("/api/lights", {"action": "show", "id": number}).json["ask"]
+    assert "seizures" in question["text"] and studio.show_wish is None
+    studio.shows.start("jazz")
+    question = artist.post("/api/lights", {"action": "show", "id": number}).json["ask"]
+    assert question["title"].startswith("End Jazz") and "seizures" in question["text"], "both in one question"
+    studio.shows.end()
+    studio.apply({"show_calm": False})
+    assert artist.post("/api/lights", {"action": "show", "id": number}).json == {"ok": True} and studio.show_wish == number
+
+
+def test_the_pictures_of_the_ready_shows(artist, phone):
+    for key in CATALOG:
+        answer = artist.get(f"/ready/{key}.jpg")
+        assert answer.code == 200 and answer.headers["Content-Type"] == "image/jpeg" and answer.content[:2] == b"\xff\xd8"
+    assert artist.get("/ready/../forms.json").code == artist.get("/ready/nothing.jpg").code == 404
+    stranger = phone("127.0.0.3")
+    assert stranger.get("/ready/wedding.jpg").code == 404 and stranger.get("/api/ready").code == 401 and stranger.post("/api/ready", {"action": "end"}).code == 401
+
+
+# -- the projection as a video ---------------------------------------------------------------------
+class Line:
+    """What Pi Home sends: a line about the video, and then the video in pieces."""
+
+    def __init__(self, *pieces, slow=0.0):
+        self.pieces, self.closed, self.slow = list(pieces), 0, slow
+
+    def recv(self, _most):
+        if not self.pieces:
+            return b""
+        piece = self.pieces.pop(0)
+        if isinstance(piece, Exception):
+            raise piece
+        return piece
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        time.sleep(self.slow)
+        self.closed += 1
+
+
+@pytest.mark.parametrize("pieces", [
+    [b'{"codecs": "avc1.42C028"}\n', b"moov", b"moof"], [b'{"codecs": "avc1', b'.42C028"}\nmoo', b"vmoof"], [b'{"codecs": "avc1.42C028"}\nmoovmoof'],
+], ids=["the line alone", "in the middle of a word", "all at once"])
+def test_the_video_of_the_projection_is_handed_on(artist, monkeypatch, pieces):
+    line = Line(*pieces)
+    monkeypatch.setattr(web.eye, "look", lambda: line)
+    answer = artist.get("/live.mp4")
+    assert answer.code == 200 and answer.content == b"moovmoof" and answer.headers["Content-Type"] == 'video/mp4; codecs="avc1.42C028"'
+    assert answer.headers["Connection"] == "close" and line.closed == 1
+
+
+@pytest.mark.parametrize("line", [Line(slow=0.2), Line(b"no facts\n"), Line(b"{}\n"), Line(TimeoutError("too late"))], ids=["nothing", "nonsense", "no format", "too late"])
+def test_without_a_video_the_page_is_told_so(artist, monkeypatch, line):
+    monkeypatch.setattr(web.eye, "look", lambda: line)
+    answer = artist.get("/live.mp4")
+    assert answer.code == 503 and "no video" in answer.json["error"] and line.closed == 1
+
+
+def test_only_who_has_signed_in_sees_the_projection(phone, artist, monkeypatch, tmp_path):
+    monkeypatch.setattr(web.eye, "look", lambda: pytest.fail("nobody may look"))
+    assert phone().get("/live.mp4").code == 401 and artist.ask("HEAD", "/live.mp4").code == 405
+    monkeypatch.setattr(web.eye, "EYES", (tmp_path / "small.sock", tmp_path / "eye.sock"))
+    assert artist.get("/api/status").json["eye"] is False
+    (tmp_path / "eye.sock").touch()
+    assert artist.get("/api/status").json["eye"] is True
+
+
+def test_no_video_without_the_service(artist):
+    assert artist.get("/live.mp4").code == 503

@@ -1,17 +1,19 @@
 """What the light show can listen to: sound inputs, a phone, a computer, and music of its own.
 
-Every source has ``listen``, which never waits and returns the newest piece of
-sound: 16 bits, two sides, 44100 times a second. Nothing of it is kept or sent
-anywhere. The last fortieth of a second is all there ever is.
+``record`` opens one of them and ``player`` a speaker, as a program with a pipe to the
+mixer. The sound has 16 bits, two sides, 44100 times a second. Nothing is kept longer
+than a second and a half, and nothing is sent anywhere.
 """
 
 from collections import Counter, namedtuple
+import contextlib
+import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
-import time
+import sys
 
 import numpy as np
 
@@ -19,13 +21,22 @@ from .native import WINDOW
 
 RATE = 44100
 PIECE = WINDOW * 4              # bytes of a piece of sound: two sides with 16 bits
-SILENCE = bytes(PIECE)
 DEAF = 1.5                      # seconds without any sound data until an input counts as lost
-PAUSE = 0.15                    # seconds without any until a phone or a computer counts as silent
-ROOM = 1 << 20                  # bytes for the music of a phone, so that it plays on while a visual takes long to begin
+STOCK = {"computer": 0.03, "phone": 0.12, "line": 0.015, "camera": 0.015, "inside": 0.07, "player": 0.015}  # seconds that the mixer keeps of each, because it comes in jumps. Bluetooth is late by up to a tenth of a second now and then
+PATIENT = "computer", "phone", "inside"         # those send nothing while they are silent
+BUFFER = 0.14                   # seconds of music that the player has in stock
+STEP, LONG_STEP = 0.01, 0.028   # seconds of music that it takes at once, and with PipeWire. That works in the steps of whoever has the shortest ones: with 10 ms it needs twice as much of the processor, and misses some
+AHEAD, LONGER = 0.13, 0.035     # seconds from when music goes to the player until it can be heard, less the time that a picture takes to the display, and what the long steps add to that. See ``ahead``
+MIXER = Path("/usr/share/alsa/alsa.conf.d/50-pipewire.conf")    # lets aplay play through PipeWire, which Pi Home sets up
+BOTH = "pi_home_both"           # its output for the TV and the audio jack together
 
-# ``kind`` is "computer", "phone", "line" for anything with a cable, or "camera" for the simple microphone of a webcam.
+INSIDE = "Other apps"
+OURS = "motion_studio_"         # the names of what we connect to PipeWire begin with this
+APPS = 2.0                      # seconds between two looks for other apps that have begun to play
+
+# ``kind`` is "computer", "phone", "line" for anything with a cable, "camera" for the simple microphone of a webcam, or "inside" for what the Raspberry Pi plays itself.
 Input = namedtuple("Input", "id name kind")
+Speaker = namedtuple("Speaker", "id name usual", defaults=(False,))         # ``usual``: it plays if nobody has chosen anything
 
 
 def _listing(program):
@@ -51,13 +62,53 @@ def sound_inputs():
     for card, name, number, device in _listing("arecord"):
         seen[name] += 1
         found.append(Input(f"plughw:CARD={card},DEV={device}", name if seen[name] == 1 else f"{name} ({seen[name]})", "camera" if _of_a_camera(number) else "line"))
-    return sorted(found, key=lambda sound: sound.kind == "camera")
+    found.sort(key=lambda sound: sound.kind == "camera")
+    return [*found, *([Input("inside", INSIDE, "inside")] if MIXER.exists() and shutil.which("pw-record") else [])]
+
+
+def _mixed():
+    """The outputs of PipeWire, which lets all programs play at once. Nothing without it.
+
+    Pi Home has one more for the TV and the audio jack together. Here, both of them can be on, so that is not listed.
+    """
+    if not MIXER.exists() or not shutil.which("pw-dump"):
+        return []
+    try:
+        things = json.loads(subprocess.run(["pw-dump"], capture_output=True, timeout=5, check=True).stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+    found, usual = [], ""
+    for thing in things:
+        for fact in thing.get("metadata") or ():
+            if fact.get("key") == "default.audio.sink" and isinstance(fact.get("value"), dict):
+                usual = fact["value"].get("name", "")
+        about = (thing.get("info") or {}).get("props") or {}
+        name = str(about.get("node.name", ""))
+        if about.get("media.class") != "Audio/Sink" or not re.fullmatch(r"[\w.:-]+", name):
+            continue
+        if name == BOTH:
+            continue
+        if "hdmi" in name:
+            place, label = 1, "TV or monitor (HDMI)"
+        elif "mailbox" in name or "Headphones" in str(about.get("alsa.card_name", "")):
+            place, label = 2, "Audio jack"
+        else:
+            place, label = 3, str(about.get("alsa.card_name") or about.get("node.description") or name)
+        found.append((place, label, name))
+    return [Speaker(f"pipewire:NODE={name}", label, name == usual or usual == BOTH and place < 3) for place, label, name in sorted(found)]
 
 
 def speakers():
-    """Where the music of a phone can come out, as (device, name)."""
-    names = {"Headphones": "Headphone jack", "vc4hdmi": "HDMI", "vc4hdmi0": "HDMI", "vc4hdmi1": "HDMI 2"}
-    return list({f"sysdefault:CARD={card}": names.get(card, name) for card, name, _, _ in _listing("aplay")}.items())
+    """Everything that sound can come out of."""
+    if mixed := _mixed():
+        return mixed
+    names = {"Headphones": "Audio jack", "vc4hdmi": "HDMI", "vc4hdmi0": "HDMI", "vc4hdmi1": "HDMI 2"}
+    return [Speaker(f"sysdefault:CARD={card}", name) for card, name in {card: names.get(card, name) for card, name, _, _ in _listing("aplay")}.items()]
+
+
+def _as_ours():
+    """The surroundings of a player. PipeWire gets its name, and leaves it at its output when somebody chooses another one for all apps: here, that is up to the mixer."""
+    return {**os.environ, "PIPEWIRE_ALSA": f"{{ node.name = {OURS}speaker, node.dont-move = true }}"}
 
 
 def play_test(device):
@@ -66,7 +117,7 @@ def play_test(device):
     notes = np.concatenate([np.sin(2 * np.pi * pitch * t) * np.exp(-t * 7) for pitch in (523.25, 783.99)]) * 0.35
     sound = np.repeat((notes * 32767).astype("<i2"), 2).tobytes()
     try:
-        return not subprocess.run(["aplay", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", str(RATE)], input=sound,
+        return not subprocess.run(["aplay", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", str(RATE)], input=sound, env=_as_ours(),
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6, check=False).returncode
     except (OSError, subprocess.SubprocessError):
         return False
@@ -74,8 +125,6 @@ def play_test(device):
 
 class Music:
     """A made-up tune with drums, for demonstrations and for a studio without any input."""
-
-    input, works = None, False
 
     def __init__(self, seed=3):
         rng, seconds = np.random.default_rng(seed), 16
@@ -97,113 +146,128 @@ class Music:
         at = int(self._at) * 4
         return self._sound[at:at + PIECE]
 
-    def close(self):
-        pass
-
 
 def _recorder(device, latency=200000):
     return ["arecord", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", str(RATE), f"--buffer-time={latency}", "--period-time=10000"]
 
 
-class Recorder:
-    """Reads a sound input through arecord."""
+class Program:
+    """A program that brings sound to the mixer, or takes it from there. ``file`` is where. It ends with ``close``."""
 
-    patient = False                 # whether silence is normal, and not a sign of a broken input
-
-    def __init__(self, sound):
-        self.input, self.works, self.heard = sound, True, False
-        self._rest, self._last, self._sound = b"", time.monotonic(), SILENCE
-        self._programs, self._pipe = [], -1
-        self._start()
-        os.set_blocking(self._pipe, False)
-
-    def _start(self):
-        self._run(_recorder(self.input.id), stdout=subprocess.PIPE)
-        self._pipe = os.dup(self._programs[0].stdout.fileno())
-
-    def _run(self, command, **pipes):
-        self._programs.append(subprocess.Popen(command, **{"stdin": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, **pipes}))
-        return self._programs[-1]
-
-    def listen(self, _dt):
-        now, data = time.monotonic(), self._rest
-        while True:
-            try:
-                fresh = os.read(self._pipe, 1 << 16)
-            except BlockingIOError:
-                break
-            if not fresh:
-                self.works = False  # the program has ended
-                break
-            data += fresh
-        whole = len(data) // 4 * 4
-        if whole:
-            self._last, self.heard = now, True
-            self._sound = (self._sound + data[:whole])[-PIECE:]
-        elif self.patient:
-            if now - self._last > PAUSE:
-                self._sound = SILENCE
-        elif now - self._last > DEAF:
-            self.works = False
-        self._rest = data[whole:]
-        return self._sound
+    def __init__(self, command, *, takes=False, env=None):
+        self._program = subprocess.Popen(command, env=env, stderr=subprocess.DEVNULL, stdin=subprocess.PIPE if takes else subprocess.DEVNULL, stdout=subprocess.DEVNULL if takes else subprocess.PIPE)
+        self._pipe = self._program.stdin if takes else self._program.stdout
+        self.file = self._pipe.fileno()
+        try:
+            os.set_blocking(self.file, False)
+            if takes and sys.platform == "linux":
+                import fcntl  # noqa: PLC0415 (only on Linux)
+                fcntl.fcntl(self.file, fcntl.F_SETPIPE_SZ, 4096)        # what waits here makes the sound late
+        except OSError:
+            self.close()
+            raise
 
     def close(self):
-        os.close(self._pipe)
-        for program in self._programs:
-            program.terminate()
-        for program in self._programs:
-            try:
-                program.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                program.kill()
-                program.wait()
-            for stream in (program.stdin, program.stdout):
-                if stream is not None:
-                    stream.close()
+        """The mixer must not use the file any more."""
+        with contextlib.suppress(OSError):      # what the player has not taken is of no use now
+            self._pipe.close()
+        self._program.terminate()
+        try:
+            self._program.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            self._program.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired):        # a device that hangs keeps its program as well. Nothing else may wait for that
+                self._program.wait(timeout=1)
 
 
-class Phone(Recorder):
-    """The music of a phone, which comes over Bluetooth. A copy of it goes to a speaker, because the phone itself is silent now."""
+def _told(*command):
+    """What a program says, or nothing if it does not work."""
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=2, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
-    patient = True
 
-    def __init__(self, sound, speaker=""):
-        self.speaker = speaker
-        super().__init__(sound)
+def _connections(listing, output):
+    """What plays at an output, except for ourselves, and what our recorder hears: two sets of (id of what plays, id of our side for it), from the answer of pw-link."""
+    sides, plays, hears, at = {}, [], set(), ("", "", "")
+    for line in listing.splitlines():
+        found = re.match(r"\s*(\d+)\s+(?:(\|<-)\s+(\d+)\s+)?(.*):\w+?_(\w+)$", line)
+        if not found:
+            continue
+        number, into, source, name, side = found.groups()
+        if not into:
+            at = number, name, side
+            if name == f"{OURS}inside":
+                sides[side] = number
+        elif at[1] == f"{OURS}inside":
+            hears.add((source, at[0]))
+        elif at[1] == output and not name.startswith(OURS):
+            plays.append((source, at[2]))
+    return {(source, sides[side]) for source, side in plays if side in sides}, hears
 
-    def _start(self):
-        address = self.input.id.removeprefix("phone:")
-        command = _recorder(f"bluealsa:DEV={address},PROFILE=a2dp", latency=100000)
-        if not self.speaker:
-            self._run(command, stdout=subprocess.PIPE)
-            self._pipe = os.dup(self._programs[0].stdout.fileno())
+
+class Apps(Program):
+    """What other apps play at the usual output, before its volume. An output can be recorded as a whole, but then what the mixer plays there itself would count once more. So each app is connected by itself."""
+
+    def __init__(self):
+        super().__init__(["pw-record", "-P", f"{{ node.name = {OURS}inside }}", "--target", "0", "--latency", "20ms", "--raw", "--format", "s16", "--rate", str(RATE), "--channels", "2", "-"])
+        self._due = 0.0
+
+    def look(self, now):
+        """Connect those that have come, and leave those that play somewhere else now."""
+        if now < self._due:
             return
-        # The copying is done by tee, so that the music never waits for the picture.
-        import fcntl  # noqa: PLC0415 (only on Linux)
-        ours, theirs = os.pipe()
-        fcntl.fcntl(ours, fcntl.F_SETPIPE_SZ, ROOM)
-        source = self._run(command, stdout=subprocess.PIPE)
-        copy = self._run(["tee", f"/dev/fd/{theirs}"], stdin=source.stdout, stdout=subprocess.PIPE, pass_fds=(theirs,))
-        self._run(["aplay", "-q", "-D", self.speaker, "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", str(RATE), "--buffer-time=100000", "--period-time=20000"],
-                  stdin=copy.stdout)
-        os.close(theirs)
-        for program in (source, copy):  # only the next program shall hold the other end, so that all of them end together
-            program.stdout.close()
-        self._pipe = ours
+        self._due = now + APPS
+        usual = re.search(r"value:'(\{.*?\})'", _told("pw-metadata", "-n", "default", "0", "default.audio.sink"))
+        try:
+            output = json.loads(usual[1])["name"] if usual else ""
+        except (ValueError, KeyError):
+            output = ""
+        wanted, there = _connections(_told("pw-link", "-i", "-l", "-I"), output)
+        for pair in wanted - there:
+            _told("pw-link", *pair)
+        for pair in there - wanted:
+            _told("pw-link", "-d", *pair)
 
 
-class Computer:
-    """The sound of a computer in the network, see link.py."""
+class Feed:
+    """An input whose sound comes by itself, see link.py."""
 
-    works = True
-
-    def __init__(self, sound, link):
-        self.input, self.heard = sound, True
-        self._link = link
-
-    def listen(self, _dt):
-        return self._link.newest(self.input.id, PIECE, PAUSE) or SILENCE
+    file = -1
 
     def close(self):
         pass
+
+
+def record(sound):
+    """Open an input. Raises OSError if that is not possible."""
+    if sound.kind == "computer":
+        return Feed()
+    if sound.kind == "phone":
+        return Program(_recorder(f"bluealsa:DEV={sound.id.removeprefix('phone:')},PROFILE=a2dp", latency=100000))
+    if sound.kind == "inside":
+        return Apps()
+    return Program(_recorder(sound.id))
+
+
+def _is_mixed(device):
+    """Whether an output is one of PipeWire."""
+    return device.startswith("pipewire:")
+
+
+def player(device):
+    """Open an output."""
+    step = LONG_STEP if _is_mixed(device) else STEP
+    return Program(["aplay", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", str(RATE), f"--buffer-time={BUFFER * 1e6:.0f}", f"--period-time={step * 1e6:.0f}"], takes=True, env=_as_ours())
+
+
+def ahead(device):
+    """By how many seconds what an output gets now has to move the picture later, so that both come together. The stock of the mixer comes on top of that."""
+    return AHEAD + LONGER * _is_mixed(device)
+
+
+def clicks():
+    """A short tone of 2000 Hz that fades away, for somebody who wants to match the picture and the sound."""
+    t = np.arange(RATE // 50) / RATE
+    return np.repeat((np.sin(2 * np.pi * 2000 * t) * (1 - t * 50) ** 2 * 20000).astype("<i2"), 2).tobytes()

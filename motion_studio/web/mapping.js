@@ -1,9 +1,8 @@
 "use strict";
 
-/* The Mapping page: zones on a canvas, layers, files, and finding zones. Setlists have their own file. */
+/* The Mapping page: zones on a canvas, layers, files, and finding zones. Setlists have their own file, and so has what fingers and the mouse do on the canvas. */
 
 const SVG = "http://www.w3.org/2000/svg";
-const WIDE = 1280, HIGH = 720, RIM = 44;     // of the projection, and what the canvas shows around it
 const COLORS = ["#62b0f0", "#f07fa8", "#8edb8a", "#c7a2ff", "#f5d060", "#55d3c8", "#ff9466", "#aab9ff", "#d9e07a", "#f79ae0", "#9fd3e8", "#d8b48c"];
 const SHAPE_NAMES = { rectangle: "Rectangle", ellipse: "Ellipse", polygon: "Polygon" };
 const PATH_NAMES = { line: "Line", circle: "Circle", square: "Square", eight: "Figure 8", wave: "Wave" };
@@ -11,7 +10,7 @@ const WAY_NAMES = { loop: "Loop", back: "Back and forth", again: "One way" };
 const WAY_HELP = { loop: "Around and around. The last point leads to the first.", back: "To the end of the path, and back.", again: "To the end of the path, then from the start again." };
 const FACING_NAMES = { still: "Upright", along: "Along the path", spin: "Spin" };
 const LAPS = { seconds: [0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600], bars: [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64] };
-const MOST_STOPS = 24;
+const MOST_STOPS = 24, MOST_CORNERS = 32, MOST_ZONES = 32;
 const FIT_NAMES = { window: "Window", cover: "Fill", contain: "Whole", stretch: "Stretch" };
 const FIT_HELP = {
   window: "The zone is a window. Several zones show parts of one large picture.",
@@ -19,19 +18,25 @@ const FIT_HELP = {
   contain: "The whole picture is visible. The rest of the zone stays empty.",
   stretch: "The picture is pulled to the size of the zone.",
 };
-const BLEND_NAMES = { normal: "Normal", add: "Add", screen: "Screen", multiply: "Multiply" };
+const BLEND_NAMES = { normal: "Normal", add: "Add", screen: "Screen", multiply: "Multiply", lighten: "Lighten", darken: "Darken", subtract: "Subtract", exclusion: "Exclusion" };
 const BLEND_HELP = {
   normal: "Covers the layers below.", add: "Adds its light to the layers below. Black is invisible.",
   screen: "Like Add, but softer in bright places.", multiply: "Darkens the layers below. White is invisible.",
+  lighten: "Of both pictures, the brighter one in each place.", darken: "Of both pictures, the darker one in each place.",
+  subtract: "Takes its light away from the layers below. Black is invisible.", exclusion: "White turns the colors below into their opposite. Black is invisible.",
 };
 const CONTENT_NAMES = { show: "Show", visual: "Visual", setlist: "Setlist", picture: "Picture", video: "Film", color: "Color", black: "Mask" };
 
 let plan = null;            // the last answer of /api/mapping, with the changes of this page
 let live = {};              // what the stage reports: load, crowded, layers
 let zoneId = "", corner = null, stop = null, part = "zones", openLayer = "";
-let snapping = true, room = true, drag = null, holding = false, gestures = 0, sent = 0;
+let snapping = true, gestures = 0, sent = 0;
+const holding = new Map();  // what each finger and the mouse is on, by the number of the pointer
 let offers = null;          // proposed zones: { revision, zones, taken }
-const batches = [];         // edits that the studio does not know yet
+const ONLY_SHAPES = "Light only falls on your shapes now. Undo brings the whole picture back.";
+const batches = [];         // edits, and other requests, that the studio does not know yet
+let staysOff = false;       // whether somebody has switched the mapping off on this page, so that a change does not switch it on
+const SEEN = ["form", "reform", "travel", "setlist", "load"];      // requests that change what the zones show
 let forms = null;           // the ready shapes: { figures, letters, most }
 const words = new Map();    // the outlines of texts, as far as they are known
 
@@ -79,11 +84,11 @@ const named = (value, onName, key) => {
   return input;
 };
 
-/* Fills a box again, unless somebody is using something in it. The focus stays where it was. */
+/* Fills a box again, unless somebody is using something in it. The focus stays where it was, and it only comes to a fader after the first step of the mouse. */
 function fill(box, known, make) {
   const active = document.activeElement, inside = box.contains(active);
   if (box.dataset.known === known) return;
-  if (inside && (holding || active.matches("input[type=text], input[type=number], input[type=search]"))) return;
+  if ([...holding.values()].some((target) => box.contains(target)) || inside && active.matches("input[type=text], input[type=number], input[type=search]")) return;
   const key = inside ? active.dataset.key : "";
   box.dataset.known = known;
   box.replaceChildren(...[make()].flat().filter(Boolean));
@@ -93,29 +98,51 @@ function fill(box, known, make) {
 /* ---------- the studio ---------- */
 async function loadMapping() {
   if (!forms) get("/api/forms").then((answer) => { forms = answer; drawMapping(); }).catch(() => { /* the next look tries again */ });
-  try { take(await get("/api/mapping")); } catch { /* the next look tries again */ }
+  try {
+    const report = await get("/api/mapping");
+    if (!plan || !busy()) take(report);     // or the next look does it, once nobody holds a zone
+  } catch { /* the next look tries again */ }
 }
 
 function take(report) {
+  letGo();
   plan = { ...plan, ...report };
   if (zoneId && !zone(zoneId)) { zoneId = ""; corner = stop = null; }
   const found = plan.finder;
   if (found.revision && found.revision !== offers?.revision) {
     const fresh = offers !== null;
     offers = { revision: found.revision, zones: fresh ? found.proposals : [], taken: new Set(found.proposals.map((_, i) => i)) };
-    if (fresh) { toast(found.proposals.length ? `${found.proposals.length} shapes found` : "No shapes found. You can draw them on the picture of the room."); part = "zones"; zoneId = ""; }
+    if (fresh) {
+      toast(found.proposals.length ? `${shapesOf(found.proposals.length)} found` : "No shapes found. You can draw them on the picture of the room.");
+      part = "zones";
+      zoneId = "";
+      corner = stop = null;
+      foundRoom();
+    }
   } else offers ??= { revision: found.revision, zones: [], taken: new Set() };
   drawMapping();
 }
 
+/* Whoever changes something wants to see it: the first change of a gesture switches the mapping on. Not if somebody has just switched it off here. */
+function comeOn(gesture) {
+  const goesOn = gesture && gesture === comeOn.gesture;
+  comeOn.gesture = gesture;
+  if (goesOn || staysOff || !plan || plan.on) return false;
+  plan.on = true;
+  batches.push({ gesture: "", request: { action: "switch", on: true, brief: true } });
+  toast("Mapping is on");
+  return true;
+}
+
 /* Changes the mapping here at once, and in the studio soon. Edits of one gesture are undone together. */
 function edit(edits, gesture = `step ${gestures += 1}`) {
+  comeOn(gesture);
   for (const change of edits) apply(plan.mapping, change);
   let batch = batches.at(-1);
   if (!batch || batch.gesture !== gesture) batches.push(batch = { gesture, edits: [] });
   for (const change of edits) {
-    const same = batch.edits.at(-1);
-    if (edits.length === 1 && same && !change.do && !same.do && same.id === change.id && same.part === change.part) Object.assign(same.value, change.value);
+    const same = !change.do && batch.edits.slice(batch.edits.findLastIndex((each) => each.do) + 1).find((each) => each.id === change.id && each.part === change.part);
+    if (same) Object.assign(same.value, copy(change.value));
     else batch.edits.push(copy(change));
   }
   drawMapping();
@@ -126,17 +153,25 @@ async function pump() {
   if (pump.busy || !batches.length) return;
   pump.busy = true;
   await new Promise((done) => { setTimeout(done, Math.max(0, 60 - (Date.now() - sent))); });
-  const { gesture, edits } = batches.shift();
+  const { gesture, edits, request } = batches.shift();
   sent = Date.now();
-  const result = await post("/api/mapping", { action: "edit", gesture, edits });
+  const result = await post("/api/mapping", request || { action: "edit", gesture, edits, brief: Boolean(busy() || holding.size || batches.length) });
   pump.busy = false;
   if (result.error) {
+    letGo();
     batches.length = 0;
-    drag = null;
     explain(result.error);
     loadMapping();
-  } else if (!batches.length && !drag) take(result);
+  } else if (!result.mapping) noted(result);
+  else if (!batches.length && !busy()) take(result);
   pump();
+}
+
+/* A short answer: only what has changed with this request. If somebody else has changed something in between, the revision stays the old one, and so the next look reads everything. */
+function noted({ before, made, ok, ...state }) {
+  if (before !== plan.revision) delete state.revision;
+  Object.assign(plan, state);
+  if (!busy() && !batches.length) drawMapping();
 }
 
 function apply(mapping, { part: list, id, do: what = "set", value = {}, to }) {
@@ -150,10 +185,18 @@ function apply(mapping, { part: list, id, do: what = "set", value = {}, to }) {
   else Object.assign(things[at], value);
 }
 const defaults = {
-  layers: { name: "Layer", content: { kind: "show", key: "", name: "", color: [255, 255, 255] }, on: true, opacity: 1, blend: "normal" },
+  layers: { name: "Layer", content: { kind: "show", key: "", name: "", color: [255, 255, 255] }, on: true, opacity: 1, blend: "normal", side: "", move: null, effects: [] },
   zones: { name: "Zone", shape: "rectangle", points: [], frame: null, layers: [], fit: "window", turn: 0, flip: false, soft: 0, outside: false, on: true, opacity: 1,
     figure: "", text: "", path: [], way: "loop", curved: true, facing: "still", lap: 8, lap_unit: "seconds", lead: 0, moves: true },
 };
+const WHOLE = Object.entries({ ...defaults.zones, name: "Everything", points: [[0, 0], [1, 0], [1, 1], [0, 1]], layers: ["l1"] });
+
+/* The zone from the beginning, as long as it is the only one and nobody has changed it. It covers everything, so nobody could see
+   another one that shows the same on top of it. That is why the first shape takes its place. The studio does so too, see ``kept``. */
+function untouched() {
+  const [first, more] = plan.mapping.zones;
+  return first && !more && WHOLE.every(([name, value]) => JSON.stringify(first[name]) === JSON.stringify(value)) ? first : null;
+}
 
 const PICTURE = ["fit", "turn", "flip", "soft", "opacity", "outside", "on"], TRAVEL = ["way", "curved", "facing", "lap", "lap_unit", "lead", "moves"];
 
@@ -164,16 +207,28 @@ function backToDefaults(kind, each, names, set, key) {
 }
 
 async function act(action, data = {}) {
+  if ((SEEN.includes(action) || action === "effect" && data.layer) && comeOn()) { pump(); await allSent(); }
   const result = await post("/api/mapping", { action, ...data });
   if (result.error) explain(result.error);
   else if (result.mapping) take(result);
+  else if (result.revision) noted(result);
   return result.error ? null : result;
+}
+
+async function allSent() {
+  while (pump.busy || batches.length) await new Promise((done) => { setTimeout(done, 40); });
 }
 
 /* The same after everything that is still on its way to the studio. */
 async function actThen(action, data) {
-  while (pump.busy || batches.length) await new Promise((done) => { setTimeout(done, 40); });
+  await allSent();
   return act(action, data);
+}
+
+/* On or off, by somebody who means it. */
+function switchMapping(on) {
+  staysOff = !on;
+  return act("switch", { on });
 }
 
 /* Short things pass by, long ones have to be read. */
@@ -218,6 +273,7 @@ function crossing(points) {
 const good = (shape, points) => (shape === "polygon" ? !crossing(points) : convex(points));
 const middle = (points) => [0, 1].map((i) => points.reduce((sum, p) => sum + p[i], 0) / points.length);
 const clamp = (value) => Math.min(1.5, Math.max(-0.5, value));
+const short = (value) => Math.round(value * 1e5) / 1e5;
 
 /* Where a place in the unit square comes to lie between four corners. */
 function perspective(points) {
@@ -264,45 +320,54 @@ function route({ path, way, curved }) {
 const line = (points) => points.map(([x, y]) => `${(x * WIDE).toFixed(1)},${(y * HIGH).toFixed(1)}`).join(" ");
 
 /* ---------- the canvas ---------- */
-/* How many points of the projection one point of the page covers. */
-const scaleOf = () => (WIDE + 2 * RIM) / ($("map-canvas").clientWidth || 900);
-
 function drawCanvas() {
-  const canvas = $("map-canvas"), scale = scaleOf(), found = plan.finder.revision;
+  const scale = scaleOf(), handles = [];
   const parts = [draw("rect", { class: "ground", x: 0, y: 0, width: WIDE, height: HIGH })];
-  if (room && found) parts.push(draw("image", { href: `/api/found.jpg?${found}`, width: WIDE, height: HIGH, preserveAspectRatio: "none" }));
-  else for (let i = 1; i < 16; i += 1) parts.push(draw("path", { class: i === 8 ? "grid middle" : "grid", d: `M${i * WIDE / 16} 0V${HIGH}${i < 9 ? `M0 ${i * HIGH / 9}H${WIDE}` : ""}` }));
-  if (!offers?.zones.length) parts.push(...plan.mapping.zones.map(drawZone));
-  if (offers) offers.zones.forEach((offer, i) => parts.push(draw("polygon", {
-    class: "offer", points: line(outlines(offer)[0]), "aria-pressed": String(offers.taken.has(i)), onclick: () => toggleOffer(i) })));
+  for (let i = 1; i < 16; i += 1) parts.push(draw("path", { class: i === 8 ? "grid middle" : "grid", d: `M${i * WIDE / 16} 0V${HIGH}${i < 9 ? `M0 ${i * HIGH / 9}H${WIDE}` : ""}` }));
+  parts.push(...plan.mapping.zones.map(drawZone), ...(offers?.zones || []).map((offer, i) => drawOffer(offer, i, scale)));
   const now = zone(zoneId);
-  if (now && !offers?.zones.length) {
-    if (now.path.length) parts.push(...drawPath(now, scale));
-    now.points.forEach((point, i) => {
-      const at = point.map((value, axis) => value * [WIDE, HIGH][axis]), next = now.points[(i + 1) % now.points.length];
-      if (now.shape === "polygon") parts.push(draw("circle", { class: "add", cx: (at[0] + next[0] * WIDE) / 2, cy: (at[1] + next[1] * HIGH) / 2, r: 7 * scale, "data-add": i + 1 }));
-      parts.push(draw("circle", { class: "reach", cx: at[0], cy: at[1], r: 24 * scale, "data-corner": i }));
-      parts.push(draw("circle", { class: i === corner ? "corner chosen" : "corner", cx: at[0], cy: at[1], r: 9 * scale, "data-corner": i }));
-    });
-  }
-  for (const [axis, value] of drag?.guides || []) parts.push(draw("path", { class: "guide", d: axis ? `M${-RIM} ${value * HIGH}H${WIDE + RIM}` : `M${value * WIDE} ${-RIM}V${HIGH + RIM}` }));
-  canvas.replaceChildren(...parts);
+  if (now?.path.length) { parts.push(...drawPath(now, scale)); handles.push(...drawStops(now, scale)); }
+  if (now?.shape === "polygon") handles.push(...dots(now.points, true).map(([i, at]) => drawDot(at, scale, { "data-add": i })));
+  for (const each of plan.mapping.zones) if (each === now || hands.on(each.id).length) handles.push(...drawCorners(each, scale));
+  for (const [axis, value] of guides) parts.push(draw("path", { class: "guide", d: axis ? `M${-RIM} ${value * HIGH}H${WIDE + RIM}` : `M${value * WIDE} ${-RIM}V${HIGH + RIM}` }));
+  canvas.setAttribute("viewBox", `${view.x - RIM} ${view.y - RIM} ${(WIDE + 2 * RIM) / view.k} ${(HIGH + 2 * RIM) / view.k}`);
+  canvas.style.setProperty("--thin", `${1 / view.k}px`);
+  // What can be seen, for something that lies behind the canvas: the upper left corner as parts of its width and height, and how much larger it is.
+  for (const [name, value] of [["x", view.x / (WIDE + 2 * RIM)], ["y", view.y / (HIGH + 2 * RIM)], ["k", view.k]]) canvas.parentNode.style.setProperty(`--view-${name}`, value);
+  drawBehind();
+  canvas.replaceChildren(draw("g", { id: "map-scene", class: seesRoom() ? "map-scene on-room" : "map-scene" }, ...parts), ...handles);
+  text("map-zoom", view.k > 1 ? "Whole picture" : "Zoom");
+  drawLoupes();
 }
 
-/* The path of the chosen zone, its points, and a light that shows how fast it goes. */
+const inHand = (id, kind, place) => hands.on(id).some((grip) => grip.kind === kind && grip.place === place);
+const placed = ([x, y]) => ({ cx: x * WIDE, cy: y * HIGH });
+
+/* Each corner can be taken in a circle that is large enough for a finger. */
+function drawCorners(each, scale) {
+  return each.points.flatMap((point, i) => [draw("circle", { class: "reach", ...placed(point), r: CORNER * scale, "data-corner": i }),
+    draw("circle", { class: each.id === zoneId && i === corner || inHand(each.id, "corner", i) ? "corner chosen" : "corner", ...placed(point), r: 9 * scale, "data-corner": i })]);
+}
+
+const drawDot = (at, scale, data) => draw("circle", { class: "add", ...placed(at), r: 7 * scale, ...data });
+
+/* The path of the chosen zone, and a light that shows how fast it goes. */
 function drawPath(now, scale) {
-  const { path, way } = now, d = route(now), parts = [draw("path", { class: "path under", d }), draw("path", { class: "path", d })];
+  const { way } = now, d = route(now), parts = [draw("path", { class: "path under", d }), draw("path", { class: "path", d })];
   if (now.moves && now.lap_unit === "seconds") {
     parts.push(draw("circle", { class: "runner", r: 6 * scale }, draw("animateMotion", { path: d, dur: `${now.lap}s`, begin: `${-now.lead * now.lap}s`, repeatCount: "indefinite", calcMode: "linear",
       ...(way === "back" ? { keyPoints: "0;1;0", keyTimes: "0;0.5;1" } : { keyPoints: "0;1", keyTimes: "0;1" }) })));
   }
-  path.forEach(([x, y], i) => {
-    const next = path[i + 1] || (way === "loop" ? path[0] : null), at = { cx: x * WIDE, cy: y * HIGH };
-    if (next && path.length < MOST_STOPS) parts.push(draw("circle", { class: "add", cx: (x + next[0]) / 2 * WIDE, cy: (y + next[1]) / 2 * HIGH, r: 7 * scale, "data-add-stop": i + 1 }));
-    parts.push(draw("circle", { class: "reach", ...at, r: 22 * scale, "data-stop": i }), draw("circle", { class: `stop${i === stop ? " chosen" : ""}`, ...at, r: 10 * scale }),
-      draw("text", { class: "stop-name", x: at.cx, y: at.cy + 4.5 * scale, "text-anchor": "middle", "font-size": 13 * scale }, String(i + 1)));
-  });
   return parts;
+}
+
+/* The points of a path, and small dots that add more. */
+function drawStops({ id, path, way }, scale) {
+  return [...path.length < MOST_STOPS ? dots(path, way === "loop").map(([i, at]) => drawDot(at, scale, { "data-add-stop": i })) : [], ...path.flatMap((point, i) => {
+    const at = placed(point);
+    return [draw("circle", { class: "reach", ...at, r: SPOT * scale, "data-stop": i }), draw("circle", { class: `stop${i === stop || inHand(id, "stop", i) ? " chosen" : ""}`, ...at, r: 10 * scale }),
+      draw("text", { class: "stop-name", x: at.cx, y: at.cy + 4.5 * scale, "text-anchor": "middle", "font-size": 13 * scale }, String(i + 1))];
+  })];
 }
 
 /* As much of a name as has room in the width of a zone. A letter is about half as wide as it is high. */
@@ -319,25 +384,27 @@ function drawZone(each) {
   const flat = top?.content.kind === "color" ? cssColor(top.content.color) : top?.content.kind === "black" ? "#000" : color;
   return draw("g", { class: `zone${each.id === zoneId ? " chosen" : ""}${each.on ? "" : " off"}`, "data-zone": each.id },
     draw("clipPath", { id: clip }, draw("path", { d, "clip-rule": "evenodd" })),
-    source && draw("image", { href: source, x: seen[0], y: seen[1], width: seen[2], height: seen[3], "clip-path": `url(#${clip})`, opacity: room && plan.finder.revision ? 0.55 : 0.6,
+    source && draw("image", { href: source, x: seen[0], y: seen[1], width: seen[2], height: seen[3], "clip-path": `url(#${clip})`, opacity: 0.6,
       preserveAspectRatio: { cover: "xMidYMid slice", contain: "xMidYMid meet" }[each.fit] || "none" }),
     draw("path", { class: "shape", d, fill: flat, "fill-rule": "evenodd", "fill-opacity": source ? 0.12 : 0.4, stroke: color }),
     formed(each) && draw("polygon", { class: "box", points: line(each.points), stroke: color }),
     !(each.shape === "text" && each.name === each.text) && draw("text", { x: x * WIDE, y: y * HIGH, "text-anchor": "middle", "font-size": 15 * scaleOf() }, fitting(each.name, Math.min(WIDE + RIM, Math.max(...xs)) - Math.max(-RIM, Math.min(...xs)), 15 * scaleOf())));
 }
 
-function spotOf(e) {
-  const box = $("map-canvas").getBoundingClientRect(), scale = (WIDE + 2 * RIM) / box.width;
-  return [((e.clientX - box.left) * scale - RIM) / WIDE, ((e.clientY - box.top) * scale - RIM) / HIGH];
+/* A shape that the camera has found, with its number in one of its corners, where it does not cover the name of a zone. */
+function drawOffer(offer, i, scale) {
+  const [ring] = outlines(offer), at = [WIDE, HIGH], mid = middle(ring).map((value, axis) => value * at[axis]), corners = ring.map((point) => point.map((value, axis) => value * at[axis]));
+  const first = corners.reduce((best, each) => (each[0] + each[1] < best[0] + best[1] ? each : best)), way = Math.min(0.5, 30 * scale / Math.max(1, apart(first, mid)));
+  const [x, y] = first.map((value, axis) => value + (mid[axis] - value) * way);
+  return draw("g", { class: "offer", "data-offer": i, "aria-pressed": String(offers.taken.has(i)) }, draw("polygon", { class: "under", points: line(ring) }), draw("polygon", { points: line(ring) }),
+    draw("circle", { cx: x, cy: y, r: 15 * scale }), draw("text", { x, y: y + 6 * scale, "text-anchor": "middle", "font-size": 18 * scale }, String(i + 1)));
 }
 
-/* Moves points by a distance so that one of them meets an edge, a middle or a corner of another zone, if it is close. */
-function snap(points, by, free) {
-  if (!snapping || free) return [by, []];
-  const reach = 9 * scaleOf(), moving = zone(zoneId), guides = [];
-  const others = plan.mapping.zones.filter((each) => each.id !== zoneId).flatMap((each) => each.points);
-  if (drag.corner !== null) others.push(...moving.points.filter((_, i) => i !== drag.corner));
-  const snapped = by.map((distance, axis) => {
+/* A little further or less far, so that one of the points of a zone meets an edge, a middle or a corner of another zone, if it is close. ``more`` are other places that it may meet. */
+function snap(id, points, by, more) {
+  if (!snapping || free) return by;
+  const reach = 9 * scaleOf(), others = [...plan.mapping.zones.filter((each) => each.id !== id).flatMap((each) => each.points), ...more];
+  return by.map((distance, axis) => {
     const size = [WIDE, HIGH][axis], lines = [0, 0.5, 1, ...others.map((point) => point[axis])];
     let best = reach / size, result = distance;
     for (const point of points) for (const value of lines) {
@@ -347,59 +414,22 @@ function snap(points, by, free) {
     if (result !== distance || Math.abs(best) < 1e-6) guides.push(...points.map((point) => point[axis] + result).filter((value) => lines.some((each) => Math.abs(each - value) < 1e-6)).map((value) => [axis, value]));
     return result;
   });
-  return [snapped, guides];
-}
-
-function pointerDown(e) {
-  if (e.button || offers?.zones.length) return;
-  const { target } = e, holder = target.closest("[data-zone]");
-  if (target.dataset.corner !== undefined) { corner = Number(target.dataset.corner); stop = null; }
-  else if (target.dataset.stop !== undefined) { stop = Number(target.dataset.stop); corner = null; }
-  else if (target.dataset.addStop !== undefined) addStop(Number(target.dataset.addStop));
-  else if (target.dataset.add !== undefined) {
-    const now = zone(zoneId), at = Number(target.dataset.add), points = copy(now.points);
-    if (points.length >= 32) return;
-    points.splice(at, 0, middle([points[at - 1], points[at % points.length]]));
-    corner = at;
-    setZone(zoneId, { points });
-  } else {
-    corner = stop = null;
-    const id = holder?.dataset.zone || "";
-    if (id !== zoneId) part = "zones";
-    zoneId = id;
-  }
-  $("map-canvas").focus({ preventScroll: true });
-  if (zoneId) {
-    drag = { corner, stop, from: spotOf(e), ...placeOf(zone(zoneId)), gesture: `drag ${gestures += 1}`, guides: [], moved: false };
-    try { $("map-canvas").setPointerCapture(e.pointerId); } catch { /* the pointer is gone already */ }
-    if (stop === null) act("point", { zone: zoneId, corner });
-  }
-  drawMapping();
-}
-
-function pointerMove(e) {
-  if (!drag) return;
-  const at = spotOf(e), moving = drag.stop !== null ? [drag.path[drag.stop]] : drag.corner !== null ? [drag.points[drag.corner]] : drag.points;
-  let by = [at[0] - drag.from[0], at[1] - drag.from[1]];
-  if (!drag.moved && Math.hypot(by[0] * WIDE, by[1] * HIGH) < 5) return;
-  drag.moved = true;
-  [by, drag.guides] = snap(moving, by, e.altKey);
-  movePoints(drag, by, drag.gesture);
 }
 
 const placeOf = ({ points, frame, path }) => copy({ points, frame, path });
 
-/* Moves the chosen corner, the chosen point of the path, or everything. The path begins where the zone is, so its first point takes the zone along. */
-function movePoints({ points, frame, path }, by, gesture) {
-  const go = (point) => point.map((value, axis) => Math.round(clamp(value + by[axis]) * 1e5) / 1e5), only = (list, which) => list.map((point, i) => (i === which ? go(point) : point));
-  if (corner !== null) putPoints({ points: only(points, corner) }, gesture);
-  else if (stop) setZone(zoneId, { path: only(path, stop) }, gesture);
-  else putPoints({ points: points.map(go), frame: frame && frame.map(go), path: stop === 0 ? only(path, 0) : path.map(go) }, gesture);
+/* What is different after a corner, a point of the path or everything has moved. The path begins where the zone is, so its first point takes the zone along. */
+function shifted({ points, frame, path }, kind, place, by) {
+  const go = (point) => point.map((value, axis) => short(clamp(value + by[axis]))), only = (list) => list.map((point, i) => (i === place ? go(point) : point));
+  if (kind === "corner") return { points: only(points) };
+  if (kind === "stop" && place) return { path: only(path) };
+  return { points: points.map(go), frame: frame && frame.map(go), path: kind === "stop" ? only(path) : path.map(go) };
 }
 
 /* Shapes that no projector can show are left out. */
 function putPoints(value, gesture) {
-  if (good(zone(zoneId).shape, value.points)) setZone(zoneId, value, gesture);
+  const now = zone(zoneId);
+  if (good(now.shape, value.points || now.points)) setZone(zoneId, value, gesture);
 }
 
 /* Turns the zone by degrees around its middle, and makes it larger or smaller. */
@@ -407,7 +437,7 @@ function turnZone(degrees, grow) {
   const { points, frame } = zone(zoneId), [x, y] = middle(points), cos = Math.cos(degrees * Math.PI / 180) * grow, sin = Math.sin(degrees * Math.PI / 180) * grow;
   const go = (point) => {
     const across = (point[0] - x) * WIDE, down = (point[1] - y) * HIGH;
-    return [x + (cos * across - sin * down) / WIDE, y + (sin * across + cos * down) / HIGH].map((value) => Math.round(value * 1e5) / 1e5);
+    return [x + (cos * across - sin * down) / WIDE, y + (sin * across + cos * down) / HIGH].map(short);
   };
   const value = { points: points.map(go), frame: frame && frame.map(go) };
   if (value.points.flat().every((place) => place >= -0.5 && place <= 1.5)) putPoints(value, soon("turn"));
@@ -420,15 +450,9 @@ function soon(what) {
   return soon.gesture;
 }
 
-function pointerUp() {
-  if (!drag) return;
-  drag = null;
-  drawMapping();
-}
-
 function nudge(x, y, step = 1) {
   if (!zoneId) return;
-  movePoints(placeOf(zone(zoneId)), [x * step / WIDE, y * step / HIGH], soon("nudge"));
+  putPoints(shifted(zone(zoneId), corner !== null ? "corner" : stop !== null ? "stop" : "zone", corner ?? stop, [x * step / WIDE, y * step / HIGH]), soon("nudge"));
   if (stop === null && Date.now() - (nudge.told || 0) > 700) { nudge.told = Date.now(); act("point", { zone: zoneId, corner }); }
 }
 
@@ -446,16 +470,33 @@ function canvasKey(e) {
   e.preventDefault();
 }
 
+/* A corner of a polygon between two others. Returns its number, or null if there are enough. */
+function addCorner(at, gesture) {
+  const points = copy(zone(zoneId).points);
+  if (points.length >= MOST_CORNERS) return null;
+  points.splice(at, 0, middle([points[at - 1], points[at % points.length]]));
+  setZone(zoneId, { points }, gesture);
+  return at;
+}
+
 /* ---------- zones ---------- */
-function addZone(shape, points) {
-  const zones = plan.mapping.zones, id = freeId("z", zones), n = zones.length % 5 * 0.04;
-  points ??= shape === "polygon" ? [[0.4, 0.3], [0.6, 0.3], [0.7, 0.5], [0.6, 0.7], [0.4, 0.7], [0.3, 0.5]].map(([x, y]) => [x + n, y + n])
-    : [[0.3, 0.25], [0.7, 0.25], [0.7, 0.75], [0.3, 0.75]].map(([x, y]) => [x + n, y + n]);
-  const layers = zone(zoneId)?.layers.length ? [...zone(zoneId).layers] : plan.mapping.layers.slice(0, 1).map((each) => each.id);
-  zoneId = id;
+const FIRST_PLACE = { polygon: [[0.4, 0.3], [0.6, 0.3], [0.7, 0.5], [0.6, 0.7], [0.4, 0.7], [0.3, 0.5]] };
+
+/* Adds zones, each with what is known about it: its shape at least. Whoever adds them together takes them back together. */
+function addZones(wanted, { copies = false } = {}) {
+  const first = copies ? null : untouched(), zones = first ? [] : [...plan.mapping.zones], chosen = zone(zoneId);
+  const layers = chosen?.layers.length ? [...chosen.layers] : plan.mapping.layers.slice(0, 1).map((each) => each.id);
+  const edits = first ? [{ part: "zones", do: "delete", id: first.id }] : [];
+  for (const facts of wanted) {
+    const id = freeId("z", zones), n = zones.length % 5 * 0.04, points = (FIRST_PLACE[facts.shape] || [[0.3, 0.25], [0.7, 0.25], [0.7, 0.75], [0.3, 0.75]]).map(([x, y]) => [x + n, y + n]);
+    zones.push({ id });
+    edits.push({ part: "zones", do: "add", id, value: { ...defaults.zones, name: `${SHAPE_NAMES[facts.shape]} ${id.slice(1)}`, points, layers, ...facts, id: undefined } });
+  }
+  zoneId = wanted.length === 1 ? zones.at(-1).id : "";
   corner = stop = null;
   part = "zones";
-  return { part: "zones", do: "add", id, value: { ...defaults.zones, name: `${SHAPE_NAMES[shape]} ${id.slice(1)}`, shape, points, layers } };
+  edit(edits);
+  if (first) toast(ONLY_SHAPES);
 }
 
 function removeCornerOrZone() {
@@ -473,8 +514,10 @@ function removeCornerOrZone() {
 
 /* One more zone from the ready shapes and letters. The studio finds its place, and puts a letter next to the last one. */
 async function addForm(facts) {
-  const answer = await actThen("form", { ...facts, beside: zoneId || null });
+  await allSent();
+  const first = untouched(), answer = await act("form", { ...facts, beside: zoneId || null });
   if (!answer) return;
+  if (first) toast(ONLY_SHAPES);
   zoneId = answer.made;
   corner = stop = null;
   part = "zones";
@@ -495,16 +538,9 @@ function reshape(now, shape) {
 
 function zonePanel(now) {
   const set = (value, gesture) => setZone(now.id, value, gesture);
-  const layers = [...plan.mapping.layers].reverse();
   return [
     el("div", { className: "line" }, named(now.name, (name) => set({ name }), "zone name"), press("All zones", () => { zoneId = ""; corner = stop = null; drawMapping(); })),
-    el("div", { className: "panel stack" },
-      el("h3", { textContent: "Shows" }),
-      el("div", { className: "chips" }, layers.map((each) => press(each.name, () => {
-        set({ layers: now.layers.includes(each.id) ? now.layers.filter((id) => id !== each.id) : [...now.layers, each.id] });
-      }, { "aria-pressed": String(now.layers.includes(each.id)), style: { "--mark": colorOf(each.id) }, key: `shows ${each.id}` }))),
-      now.layers.length ? null : el("p", { textContent: "This zone stays dark until you choose a layer." }),
-      press("Choose something only for this zone", () => chooseContent({ name: now.name, content: layers.find((each) => now.layers.includes(each.id))?.content || {} }, (content) => actThen("dress", { zone: now.id, content })), { key: "dress" })),
+    showsPanel(now, set),
     el("div", { className: "panel stack" },
       el("h3", { textContent: "Shape" }),
       choose1(SHAPE_NAMES, now.shape, (shape) => reshape(now, shape), "shape"),
@@ -512,7 +548,7 @@ function zonePanel(now) {
         press(now.shape === "figure" ? `Ready shape: ${forms?.figures[now.figure]?.name || now.figure}` : "Ready shape", () => chooseFigure("Another shape for this zone", (facts) => reform(now, facts)), { "aria-pressed": String(now.shape === "figure"), key: "shape figure" }),
         press(now.shape === "text" ? `Text: ${now.text}` : "Text", () => chooseText("Another text for this zone", now.text, (facts) => reform(now, facts)), { "aria-pressed": String(now.shape === "text"), key: "shape text" })),
       el("div", { className: "arrows" },
-        el("p", { textContent: stop !== null ? `Point ${stop + 1} of the path.` : corner === null ? "Move the zone in small steps. Tap a corner to move only that one." : `Corner ${corner + 1} of ${now.points.length}. Watch the wall, not this page.` }),
+        el("p", { textContent: stop !== null ? `Point ${stop + 1} of the path.` : corner === null ? `Move the zone in small steps. Tap a corner to move only that one.${touching ? " Two fingers turn and size it." : ""}` : `Corner ${corner + 1} of ${now.points.length}. Watch the wall, not this page.` }),
         el("div", { className: "pad" }, [["Up", 0, -1], ["Left", -1, 0], ["Right", 1, 0], ["Down", 0, 1]].map(([label, x, y]) => {
           const button = press(label, () => {}, { className: label.toLowerCase(), key: `nudge ${label}` });
           repeat(button, () => nudge(x, y));
@@ -542,12 +578,29 @@ function zonePanel(now) {
       backToDefaults("zones", now, PICTURE, set, "picture defaults")),
     el("div", { className: "line" },
       press("Duplicate", () => {
-        const aside = ([x, y]) => [clamp(x + 0.03), clamp(y + 0.05)], fresh = addZone(now.shape, now.points.map(aside));
-        edit([{ ...fresh, value: { ...copy(now), id: undefined, name: `${now.name} copy`.slice(0, 40), points: fresh.value.points, frame: null, path: now.path.map(aside) } }]);
+        const aside = ([x, y]) => [clamp(x + 0.03), clamp(y + 0.05)];
+        roomFor(() => addZones([{ ...copy(now), name: `${now.name} copy`.slice(0, 40), points: now.points.map(aside), frame: null, path: now.path.map(aside) }], { copies: true }));
       }),
       press("Delete zone", () => { corner = stop = null; removeCornerOrZone(); })),
   ];
 }
+
+/* What can be seen in a zone: its first layer, which is what somebody changes here, and then the others that it can show as well. */
+function showsPanel(now, set) {
+  const first = layer(now.layers[0]), others = plan.mapping.layers.filter((each) => each !== first).reverse();
+  const own = first && first.content.kind !== "show" && !plan.mapping.zones.some((each) => each.id !== now.id && each.layers.includes(first.id));
+  const turn = (id) => set({ layers: now.layers.includes(id) ? now.layers.filter((each) => each !== id) : [...now.layers, id] });
+  return el("div", { className: "panel stack" },
+    el("h3", { textContent: "This shape shows" }),
+    first ? el("div", { className: "shows", data: { layer: first.id } }, layerFace(first), el("b", { data: { now: "" }, textContent: contentName(first.content) })) : el("p", { textContent: "Nothing, so it stays dark." }),
+    first && !first.on ? el("p", { className: "hint bad", textContent: `${first.name} is off, so this cannot be seen. Layers has the switch.` }) : null,
+    press(own ? "Change it" : "Give it a visual of its own", () => chooseContent({ name: now.name, content: first?.content || {} }, (content) => actThen("dress", { zone: now.id, content })), { className: "main", key: "dress" }),
+    others.length ? el("p", { textContent: "Also show here:" }) : null,
+    others.length ? el("div", { className: "chips" }, others.map((each) => press(each.name, () => turn(each.id), { "aria-pressed": String(now.layers.includes(each.id)), style: { "--mark": colorOf(each.id) }, key: `shows ${each.id}` }))) : null);
+}
+
+/* The picture of what a layer shows, see ``drawLive``. */
+const layerFace = ({ content }) => (["color", "black"].includes(content.kind) ? el("i", { style: { background: content.kind === "color" ? cssColor(content.color) : "#000" } }) : el("img", { alt: "", data: { face: "" } }));
 
 function reform(now, facts) {
   corner = stop = null;
@@ -581,14 +634,15 @@ function movementPanel(now, set) {
     el("h3", { textContent: "Begin again with" }), ready);
 }
 
-/* A point between two others, or after the last one. */
-function addStop(at) {
+/* A point between two others, or after the last one. Returns its number, or null if there are enough. */
+function addStop(at, gesture) {
   const { path, way } = zone(zoneId), before = path[at - 1], next = path[at] || (way === "loop" ? path[0] : null), last = path[at - 2] || path[0];
-  if (path.length >= MOST_STOPS) return;
+  if (path.length >= MOST_STOPS) return null;
   const place = next ? middle([before, next]) : before.map((value, axis) => Math.min(0.95, Math.max(0.05, value + (value - last[axis]) / 2)));
   stop = at;
   corner = null;
-  setZone(zoneId, { path: [...path.slice(0, at), place, ...path.slice(at)] });
+  setZone(zoneId, { path: [...path.slice(0, at), place, ...path.slice(at)] }, gesture);
+  return at;
 }
 
 /* The path begins where the zone is, so the zone moves to the next point if the first one goes. */
@@ -613,7 +667,11 @@ function chooseFigure(title, onPick) {
 
 function chooseText(title, now, onPick) {
   const input = el("input", { type: "text", maxLength: forms?.most || 24, value: now, placeholder: "A word, a name or a number", "aria-label": "Text", autocomplete: "off" });
-  const use = (letters) => { if (letters.trim()) { closeDialog(); onPick({ shape: "text", text: letters.trim() }); } };
+  const use = (letters) => {
+    if (!letters.trim()) { toast("Type something first, or tap a letter"); input.focus(); return; }
+    closeDialog();
+    onPick({ shape: "text", text: letters.trim() });
+  };
   input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); use(input.value); } };     // or it would press the button that gets the focus back
   openDialog(title, [
     el("div", { className: "line save" }, input, press("Use it", () => use(input.value), { className: "main" })),
@@ -624,9 +682,10 @@ function chooseText(title, now, onPick) {
 
 function zoneList() {
   const { zones } = plan.mapping;
-  if (offers?.zones.length) return offerPanel();
   return [
+    ...(offers?.zones.length ? offerPanel() : []),
     el("p", { textContent: zones.length ? "A zone is a place on your stage: a wall, a screen, a box. Tap one to change it." : "There is no zone yet. Add one, or let the studio find the surfaces in your room." }),
+    touching ? el("p", { textContent: "Two fingers move, turn and size a zone. Beside the zones they zoom in, and a double tap shows the whole picture again." }) : null,
     el("div", { className: "list" }, zones.map((each) => el("button", { type: "button", onClick: () => { zoneId = each.id; corner = stop = null; act("point", { zone: each.id }); drawMapping(); }, data: { key: each.id } },
       el("span", { textContent: each.name }),
       el("small", { textContent: each.on ? each.layers.map((id) => layer(id)?.name).filter(Boolean).join(", ") || "Shows nothing" : "Off" })))),
@@ -644,6 +703,9 @@ function repeat(button, action) {
 }
 
 /* ---------- layers ---------- */
+const blends = (each, set) => el("div", { className: "steps", role: "group", "aria-label": "Mix with the layers below" },
+  Object.entries(BLEND_NAMES).map(([blend, label]) => press(label, () => set({ blend }), { "aria-pressed": String(blend === each.blend), key: `blend ${each.id} ${blend}` })));
+
 /* Stops the time of a setlist, or lets it go on. */
 const pause = (id, where) => press("Pause", () => act("wish", { layer: id, what: live.layers?.[id]?.paused ? "go on" : "pause" }),
   { key: `pause ${id} ${where}`, "aria-pressed": String(Boolean(live.layers?.[id]?.paused)) });
@@ -655,7 +717,7 @@ function layerCard(each, at, count) {
   return el("article", { className: `layer${each.on ? "" : " off"}`, style: { "--mark": colorOf(each.id) }, data: { layer: each.id } },
     el("div", { className: "layer-top" },
       el("button", { type: "button", className: "face", onClick: () => chooseContent(each), "aria-label": `Choose what ${each.name} shows`, data: { key: `content ${each.id}` } },
-        content.kind === "color" ? el("i", { style: { background: cssColor(content.color) } }) : content.kind === "black" ? el("i", { style: { background: "#000" } }) : el("img", { alt: "", data: { face: "" } })),
+        layerFace(each)),
       el("div", { className: "layer-name" }, el("b", { textContent: each.name }), el("span", { data: { now: "" }, textContent: contentName(content) })),
       press(each.on ? "On" : "Off", () => set({ on: !each.on }), { "aria-pressed": String(each.on), key: `on ${each.id}` })),
     content.kind === "setlist" && plan.setlists[content.key] ? el("div", { className: "strip", data: { strip: content.key } }, strip(plan.setlists[content.key], (i) => act("wish", { layer: each.id, what: i }))) : null,
@@ -669,9 +731,10 @@ function layerCard(each, at, count) {
       named(each.name, (name) => set({ name }), `name ${each.id}`),
       press("Choose what it shows", () => chooseContent(each)),
       el("h3", { textContent: "Mix with the layers below" }),
-      choose1(BLEND_NAMES, each.blend, (blend) => set({ blend }), `blend ${each.id}`),
+      blends(each, set),
       el("p", { textContent: BLEND_HELP[each.blend] }),
       el("p", { data: { cost: "" } }),
+      press(each.effects.length ? `Effects: ${each.effects.length}` : "Effects", () => openEffects(each.id), { key: `effects ${each.id}` }),
       backToDefaults("layers", each, ["on", "opacity", "blend"], set, `defaults ${each.id}`),
       el("div", { className: "line" },
         press("Move up", () => edit([{ part: "layers", do: "move", id: each.id, to: at + 1 }]), { disabled: at === count - 1, key: `up ${each.id}` }),
@@ -745,13 +808,13 @@ function fileInput(label, accept, onFile, more = {}) {
   return el("label", { className: "file" }, label, input);
 }
 
-async function sendFile(path, file) {
+async function sendFile(path, file, ofPlan = true) {
   toast("Sending the file…");
   try {
     const answer = await fetch(path, { method: "POST", headers: { "X-CSRF-Token": csrf, "Content-Type": "application/octet-stream" }, body: file });
     const result = await answer.json();
     if (!answer.ok) { toast(result.error || "That did not work"); return null; }
-    plan = { ...plan, ...result };
+    if (ofPlan) plan = { ...plan, ...result };
     return result;
   } catch {
     toast("The file did not get through. It may be too large, or the connection is gone.");
@@ -760,34 +823,29 @@ async function sendFile(path, file) {
 }
 
 /* ---------- finding zones ---------- */
+const shapesOf = (count) => (count === 1 ? "1 shape" : `${count} shapes`);
+
+/* Whether somebody wants a found shape. This also brings back the panel with all of them. */
 function toggleOffer(i) {
-  if (offers.taken.has(i)) offers.taken.delete(i); else offers.taken.add(i);
+  if (!offers.taken.delete(i)) offers.taken.add(i);
+  zoneId = "";
+  corner = stop = null;
+  part = "zones";
   drawMapping();
 }
 
 function offerPanel() {
-  const count = offers.taken.size;
-  return [
-    el("h3", { textContent: "Shapes in your room" }),
-    el("p", { textContent: "Tap the shapes that you want to use. You can change them later." }),
-    el("div", { className: "list" }, offers.zones.map((offer, i) => press(`${SHAPE_NAMES[offer.shape]} ${i + 1}`, () => toggleOffer(i), { "aria-pressed": String(offers.taken.has(i)), key: `offer ${i}` }))),
-    press(count === 1 ? "Add 1 zone" : `Add ${count} zones`, () => {
-      const chosen = offers.zones.filter((_, i) => offers.taken.has(i)), edits = [];
-      const everything = plan.mapping.zones.length === 1 && plan.mapping.zones[0].name === "Everything" ? plan.mapping.zones[0] : null;
-      const known = { mapping: copy(plan.mapping) };
-      for (const offer of chosen) {
-        const fresh = addZone(offer.shape, offer.points);
-        plan.mapping.zones.push({ ...fresh.value, id: fresh.id });      // so that the next one gets another number
-        edits.push(fresh);
-      }
-      plan.mapping = known.mapping;
-      if (everything) edits.push({ part: "zones", do: "delete", id: everything.id });
+  const wanted = offers.zones.filter((_, i) => offers.taken.has(i)), free = MOST_ZONES - (untouched() ? 0 : plan.mapping.zones.length);
+  return [el("div", { className: "panel stack offers" },
+    el("h3", { textContent: `${shapesOf(offers.zones.length)} found in your room` }),
+    el("p", { textContent: `Tap the ones that you want, here or in the picture. ${untouched() ? "Light then only falls on them." : "Your own shapes stay as they are."}` }),
+    el("div", { className: "list" }, offers.zones.map((offer, i) => press(`${i + 1}  ${SHAPE_NAMES[offer.shape]}`, () => toggleOffer(i), { "aria-pressed": String(offers.taken.has(i)), key: `offer ${i}` }))),
+    press(`Add ${shapesOf(wanted.length)}`, () => {
+      if (wanted.length > free) { toast(`There is room for ${MOST_ZONES} zones, so ${free} more`); return; }
       offers.zones = [];
-      zoneId = "";
-      edit(edits);
-    }, { className: "main", disabled: !count, key: "take offers" }),
-    press("Discard", () => { offers.zones = []; drawMapping(); }),
-  ];
+      addZones(wanted.map(({ shape, points }) => ({ shape, points })));
+    }, { className: "main", disabled: !wanted.length, key: "take offers" }),
+    press("Leave them out", () => { offers.zones = []; drawMapping(); }))];
 }
 
 function findShapes() {
@@ -846,8 +904,10 @@ function savedMappings() {
   const again = press("Start over", () => {});
   twice(again, "Tap again to start over", async () => { if (await act("start over")) { closeDialog(); zoneId = openLayer = ""; corner = stop = null; drawMapping(); } });
   const name = el("input", { type: "text", maxLength: 40, value: plan.name, placeholder: "Name, such as the venue", "aria-label": "Name" });
+  const save = async () => { if (await act("save", { name: name.value })) { closeDialog(); toast(`Saved as ${plan.name}`); } };
+  name.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } };
   openDialog("Mappings", [
-    el("div", { className: "line save" }, name, press("Save", async () => { if (await act("save", { name: name.value })) { closeDialog(); toast(`Saved as ${plan.name}`); } }, { className: "main" })),
+    el("div", { className: "line save" }, name, press("Save", save, { className: "main" })),
     ...plan.saved.map((each) => el("div", { className: "line row" }, el("b", { textContent: each }),
       el("span", {}, press("Load", async () => { if (await act("load", { name: each })) { closeDialog(); toast(`${each} is on. Undo brings back what was there.`); } }),
         press("Delete", async (e) => {
@@ -870,6 +930,7 @@ function closeDialog() { if ($("map-dialog").open) $("map-dialog").close(); }
 
 /* ---------- drawing everything ---------- */
 function drawMapping() {
+  if (plan && document.body.dataset.tab === "effects") drawEffects();
   if (!plan || document.body.dataset.tab !== "mapping") return;
   drawCanvas();
   all("[data-on]", $("map-on")).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.on === String(plan.on))));
@@ -877,17 +938,26 @@ function drawMapping() {
   $("map-redo").disabled = !plan.redo;
   text("map-saved", plan.name ? `${plan.name}${plan.changed ? " (changed)" : ""}` : "Save or load");
   $("map-off").hidden = plan.on;
-  $("map-room").hidden = !plan.finder.revision;
-  $("map-room").setAttribute("aria-pressed", String(room));
+  text("map-off", staysOff ? "Mapping is off. Press Mapping on to see your shapes." : "Mapping is off. Touch a shape and it goes on.");
+  drawRoomTools();
   $("map-snap").setAttribute("aria-pressed", String(snapping));
+  $("map-outlines").setAttribute("aria-pressed", String(Boolean(status.outlines)));
   all("[data-part]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.part === part)));
   for (const name of ["zones", "layers", "setlists"]) $(`map-${name}`).hidden = part !== name;
   const now = zone(zoneId), { layers, zones } = plan.mapping;
   if (part === "zones") fill($("map-zones"), JSON.stringify([now && { ...now, points: now.points.length, path: now.path.length }, corner, stop, Boolean(forms), layers.map((each) => [each.id, each.name]), now ? 0 : zones.map((each) => [each.name, each.on, each.layers]),
-    offers?.zones.length, [...offers?.taken || []]]), () => (now ? zonePanel(now) : zoneList()));
+    now ? zones.map((each) => each.layers) : [offers?.zones.length, [...offers?.taken || []], Boolean(untouched()), touching]]), () => (now ? zonePanel(now) : zoneList()));
+  if (drawMapping.panel !== `${part} ${zoneId}`) { drawMapping.panel = `${part} ${zoneId}`; panelInView(); }
   if (part === "layers") fill($("map-layers"), JSON.stringify([layers, openLayer, zones.map((each) => each.layers), plan.setlists]), layersPanel);
   if (part === "setlists") drawSetlists();
   drawLive();
+}
+
+/* Another panel begins at its top. Where the canvas stays above it while the page scrolls, that is just below the canvas, which does not move. */
+function panelInView() {
+  const box = document.querySelector(".map-side"), hidden = canvas.parentNode.getBoundingClientRect().bottom - box.getBoundingClientRect().top;
+  box.scrollTop = 0;
+  if (hidden > 0 && getComputedStyle(box).overflowY === "visible") scrollBy(0, -hidden - 12);
 }
 
 /* What changes all the time: the pictures of the layers, how far the setlists are, and the load. */
@@ -896,49 +966,46 @@ function drawLive() {
   $("map-load").style.setProperty("--level", `${Math.min(100, load)}%`);
   text("map-percent", plan.on ? `${load} %` : "");
   $("map-crowded").hidden = !live.crowded;
-  for (const card of all(".layer", $("map-layers"))) {
+  for (const card of [...all(".layer", $("map-layers")), ...all(".shows", $("map-zones"))]) {
     const id = card.dataset.layer, each = layer(id), report = live.layers?.[id] || {};
     if (!each) continue;
     const face = card.querySelector("[data-face]"), source = thumbOf(each.content, id);
     if (face) { face.hidden = !source; if (source && face.getAttribute("src") !== source) face.src = source; }
-    const now = card.querySelector("[data-now]"), says = ["show", "setlist"].includes(each.content.kind) && report.visual ? `${each.content.kind === "show" ? "Show" : each.content.name}: ${report.visual}` : contentName(each.content);
+    const now = card.querySelector("[data-now]"), says = ["show", "setlist"].includes(each.content.kind) && report.visual ? `${each.content.kind === "show" ? "The show" : each.content.name}: ${report.visual}` : contentName(each.content);
     if (now.textContent !== says) now.textContent = says;
     const problem = card.querySelector("[data-problem]");
-    problem.hidden = !report.problem;
-    problem.textContent = report.problem || "";
+    if (problem) { problem.hidden = !report.problem; problem.textContent = report.problem || ""; }
     const cost = card.querySelector("[data-cost]");
     if (cost) cost.textContent = report.size ? `Now ${report.size.join(" × ")} points, ${Math.max(report.cpu, report.gpu).toFixed(1)} ms for each picture${["", ", every second frame", ", every third frame"][report.turns - 1]}.` : "Pictures and colors cost almost nothing.";
     showPlace(card.querySelector("[data-strip]"), report);
   }
+  if (part === "setlists") showPlaces();
   for (const button of all("[data-key^='pause ']")) button.setAttribute("aria-pressed", String(Boolean(live.layers?.[button.dataset.key.split(" ")[1]]?.paused)));
 }
 
 /* The state of the studio, several times a second. */
 function showMapping(report) {
   live = report || {};
-  if (document.body.dataset.tab !== "mapping" || !csrf) return;
+  const { tab } = document.body.dataset;
+  if (!["mapping", "effects"].includes(tab) || !csrf) return;
   const looking = plan?.finder.state && Date.now() - (showMapping.asked || 0) > 600;
-  if (!plan || looking || report.revision !== plan.revision && !drag && !batches.length && !pump.busy) {
+  if (!plan || looking || report.revision !== plan.revision && !busy() && !batches.length && !pump.busy) {
     showMapping.asked = Date.now();
     loadMapping().then(() => { if ($("map-dialog").dataset.finding) finding(); });
     return;
   }
+  if (tab === "effects") { showMix(); return; }
   drawLive();
   const faces = JSON.stringify(plan.mapping.layers.map((each) => thumbOf(each.content, each.id)));
-  if (!drag && faces !== showMapping.faces) { showMapping.faces = faces; drawCanvas(); }
+  if (!busy() && faces !== showMapping.faces) { showMapping.faces = faces; drawCanvas(); }
 }
 
 /* ---------- events ---------- */
-const canvas = $("map-canvas");
-canvas.setAttribute("viewBox", `${-RIM} ${-RIM} ${WIDE + 2 * RIM} ${HIGH + 2 * RIM}`);
-canvas.onpointerdown = pointerDown;
-canvas.onpointermove = pointerMove;
-canvas.onpointerup = canvas.onpointercancel = pointerUp;
 canvas.onkeydown = canvasKey;
-all("[data-on]").forEach((b) => { b.onclick = () => act("switch", { on: b.dataset.on === "true" }); });
+all("[data-on]").forEach((b) => { b.onclick = () => switchMapping(b.dataset.on === "true"); });
 all("[data-part]").forEach((b) => { b.onclick = () => { part = b.dataset.part; drawMapping(); }; });
-all("[data-add-zone]").forEach((b) => { b.onclick = () => { if (plan.mapping.zones.length >= 32) toast("There is room for 32 zones"); else edit([addZone(b.dataset.addZone)]); }; });
-const roomFor = (go) => { if (plan.mapping.zones.length >= 32) toast("There is room for 32 zones"); else go(); };
+const roomFor = (go) => { if (plan.mapping.zones.length >= MOST_ZONES) toast(`There is room for ${MOST_ZONES} zones`); else go(); };
+all("[data-add-zone]").forEach((b) => { b.onclick = () => roomFor(() => addZones([{ shape: b.dataset.addZone }])); });
 $("map-figure").onclick = () => roomFor(() => chooseFigure("Add a shape", addForm));
 $("map-text").onclick = () => roomFor(() => chooseText("Add letters or a number", "", addForm));
 $("map-undo").onclick = () => act("undo");
@@ -946,10 +1013,10 @@ $("map-redo").onclick = () => act("redo");
 $("map-saved").onclick = savedMappings;
 $("map-find").onclick = findShapes;
 $("map-snap").onclick = () => { snapping = !snapping; drawMapping(); };
-$("map-room").onclick = () => { room = !room; drawMapping(); };
+$("map-outlines").onclick = async () => { if (await change({ outlines: !status.outlines }) && status.outlines && zoneId) act("point", { zone: zoneId }); };
 $("map-dialog").oncancel = () => { if ($("map-dialog").dataset.finding) stopFinding(); };
 $("map-dialog").onclick = (e) => { if (e.target === e.currentTarget && !e.target.dataset.finding) closeDialog(); };
-document.addEventListener("pointerdown", () => { holding = true; });
-for (const end of ["pointerup", "pointercancel"]) document.addEventListener(end, () => { holding = false; setTimeout(drawMapping, 0); });
+document.addEventListener("pointerdown", (e) => { if (e.isPrimary && e.pointerType === "touch") holding.clear(); holding.set(e.pointerId, e.target); }, true);
+for (const end of ["pointerup", "pointercancel"]) document.addEventListener(end, (e) => { holding.delete(e.pointerId); setTimeout(drawMapping, 0); });
 document.addEventListener("focusout", () => setTimeout(drawMapping, 0));
 addEventListener("resize", () => { if (plan) drawMapping(); });

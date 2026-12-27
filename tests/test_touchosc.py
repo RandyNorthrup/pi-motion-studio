@@ -1,14 +1,17 @@
 """The layouts for TouchOSC: as valid as that can be told without the app, complete, and readable on a dark stage."""
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
+import time
 import xml.etree.ElementTree as ElementTree
 import zlib
 
 import pytest
 
-from motion_studio.lightshow import board, touchosc
-from motion_studio.lightshow.mapping import Content, Layer, Mapping
+from motion_studio.lightshow import board, tablets, touchosc
+from motion_studio.lightshow.effects import KNOBS, MOST, Effect
+from motion_studio.lightshow.mapping import MOST_POINTS, Content, Layer, Mapping
 from motion_studio.lightshow.osc import ALIVE, ASK, HELLO, Osc
 from motion_studio.lightshow.sync.hub import Sync
 
@@ -39,7 +42,8 @@ LEFT_OUT = {
     r"/zone/\d+/soft": "edges are set up before the show",
     r"/zone/\d+/moves": "paths are set up before the show, and a zone without one has nothing to stop",
     r"/show/number": "a fader through all numbers would be no use. Other programs type them",
-    r"/mapping/redo": "Undo is for a wrong touch during the show. The rest belongs to setting up.",
+    r"/sound/\d/(gain|low_cut|bass|middle|middle_at|treble|pan|side|even|gate|voice)|/sound/out/\d/(side|late)": "tone, sides and delays are set up before the show, at the mixer in the controls",
+    r"/ready/(show|undo)": "a ready show is chosen by its picture. During the show, a wrong touch must not take away everything",
 }
 
 
@@ -136,9 +140,9 @@ def test_the_file_has_the_structure_of_those_of_the_app(root):
 def test_pages(root, size):
     names = ["/".join(trail) for trail, _ in pages(root)]
     if size == "tablet":
-        assert [name for name in names if "/" not in name] == ["Show", "Visuals", "Layers", "Zones", "Setlists", "Beat"]
+        assert [name for name in names if "/" not in name] == ["Show", "Visuals", "Layers", "Effects", "Zones", "Setlists", "Beat", "Sound"]
     else:
-        assert [name for name in names if "/" not in name] == ["Show", "Hands", "Visuals", "Layers", "Zones", "Sets", "Beat"]
+        assert [name for name in names if "/" not in name] == ["Show", "Hands", "Visuals", "Layers", "FX", "Zones", "Sets", "Sound"]
     assert len(set(names)) == len(names)
 
 
@@ -152,7 +156,7 @@ def test_everything_lies_inside_and_nothing_covers_anything_else(root):
     look(root)
     for trail, page in [((), root), *pages(root)]:
         # These are only there while nothing else is.
-        hidden = {id(one) for part in page.iter("node") if written(part, "name") in ("offline", "for the show") or "/favorite/hint" in dict(addresses(part)) for one in part.iter("node")}
+        hidden = {id(one) for part in page.iter("node") if written(part, "name") in ("offline", "for the show", "no zone") or "/favorite/hint" in dict(addresses(part)) for one in part.iter("node")}
         things = [(node, box) for node, *box in flat(page) if id(node) not in hidden]
         for kinds in TOUCHED, ("LABEL", "TEXT"):
             places = [box for node, box in things if node.get("type") in kinds]
@@ -214,13 +218,14 @@ def told(studio):
     return {
         *(parameter.path for parameter in paths), *(f"{parameter.path}/text" for parameter in paths if parameter.kind != "bool"), *(f"{parameter.path}/label" for parameter in paths if parameter.named),
         *(f"{parameter.path}/{choice}" for parameter in paths for choice in parameter.choices),
-        *studio.sync._news(), *full(studio).quick(), *full(studio).slow(),
+        *studio.sync._news(), *full(studio).quick(), *full(studio).slow(), *studio.board.effects(), *studio.board.mixer(), *studio.board.points(), tablets.CHOSEN,
     }
 
 
 def full(studio):
     """The board of a studio that uses all places."""
-    studio.plans.change(Mapping(tuple(Layer(f"l{number}", f"Layer {number}") for number in range(board.LAYERS)), studio.plans.mapping.zones))
+    effects = tuple(Effect.read({"id": f"e{number}", "kind": "ripple"}) for number in range(MOST))      # it has as many knobs as there can be
+    studio.plans.change(Mapping(tuple(Layer(f"l{number}", f"Layer {number}", effects=effects) for number in range(board.LAYERS)), studio.plans.mapping.zones, effects))
     return studio.board
 
 
@@ -243,12 +248,13 @@ def test_the_script_only_uses_addresses_that_exist(studio, root):
     assert {"/show/play", "/layer/1/play", "/layer/1/setlist", "/layer/1/show"} <= paths
     # What the script shows and hides has to be there, once.
     names = [written(node, "name") for node in root.iter("node")]
-    wanted = ["offline", "gone", "ask", "for a layer", "for the show"]
-    for kind, first, last in ("target", 0, board.LAYERS), ("favorite", 1, board.FAVORITES), ("setlist", 1, board.SETLISTS):
-        wanted += [f"{kind} {number}" for number in range(first, last + 1)]
+    choices = [f"{kind} {number}" for kind, first, last in (("target", 0, board.LAYERS), ("favorite", 1, board.FAVORITES), ("setlist", 1, board.SETLISTS)) for number in range(first, last + 1)]
+    wanted = ["offline", "gone", "ask", "for a layer", "for the show", "canvas", "no zone", "chosen zone", *choices]
+    wanted += [f"{kind} {number}" for kind, last in (("corner", MOST_POINTS), ("dot", MOST_POINTS), ("zone", board.ZONES), ("name", board.ZONES)) for number in range(1, last + 1)]
     assert [names.count(name) for name in wanted] == [1] * len(wanted)
-    kinds = re.findall(r"root:notify\('(\w+)', (\d+)\)", "\n".join(written(node, "script") for node in root.iter("node")))
-    assert sorted(f"{kind} {number}" for kind, number in kinds if kind != "show") == sorted(name for name in wanted if name[-1].isdigit())
+    kinds = re.findall(r"root:notify\('(\w+)', (-?\d+)\)", "\n".join(written(node, "script") for node in root.iter("node")))
+    assert sorted(f"{kind} {number}" for kind, number in kinds if kind not in ("show", "zone")) == sorted(choices)
+    assert [number for kind, number in kinds if kind == "zone"] == ["-1", "1"]
 
 
 def test_every_parameter_is_there_or_left_out_for_a_reason(studio, root):
@@ -271,7 +277,7 @@ def test_faders_have_the_range_of_their_parameters_and_show_the_state(studio, ro
         assert (osc.find("receive").text == "0") == address.startswith("/hand/")
         assert written(node, "response") == "1", "a touch must not make the light jump"
         faders += 1
-    assert faders == 5 + 3 + board.LAYERS + board.ZONES
+    assert faders == 5 + 3 + board.LAYERS + board.ZONES + 2 + (board.LAYERS + 1) * MOST * (1 + KNOBS) + board.INPUTS + board.OUTPUTS + 1, "also the crossfader and its time, the effects, and the sound mixer"
 
 
 def test_what_somebody_calls_things_never_gets_into_the_file(studio, size):
@@ -281,6 +287,22 @@ def test_what_somebody_calls_things_never_gets_into_the_file(studio, size):
     studio.apply({"show_seconds": 77, "show_order": "shuffle"})
     assert touchosc.layout(studio.parameters, phone=size == "phone") == before
     assert b"Secret" not in zlib.decompress(before)
+
+
+def test_the_file_is_made_in_small_steps_and_only_once(studio, size, monkeypatch):
+    monkeypatch.setattr(touchosc, "_made", {})
+    steps, phone = [], size == "phone"
+    whole = touchosc.layout(studio.parameters, phone=phone, rest=lambda: steps.append(time.perf_counter()))
+    controls = zlib.decompress(whole).count(b"<node ")
+    assert len(steps) > 2 * controls, "or else the picture would have to wait"
+    made, real = [], touchosc.layout
+    monkeypatch.setattr(touchosc, "layout", lambda *words, **more: made.append(more["phone"]) or real(*words, **more))
+    with ThreadPoolExecutor(3) as phones:
+        files = list(phones.map(lambda _: touchosc.kept(studio.parameters, phone=phone), range(3)))
+    assert made == [phone] and files == [whole] * 3
+    studio.parameters.get("/show/seconds").high = 400.0
+    assert b"<scaleMax>400</scaleMax>" in zlib.decompress(touchosc.kept(studio.parameters, phone=phone)) and len(made) == 2, "the table has changed"
+    assert touchosc.kept(studio.parameters, phone=not phone) != whole and len(made) == 3
 
 
 def test_the_finished_files_are_up_to_date(studio, size):

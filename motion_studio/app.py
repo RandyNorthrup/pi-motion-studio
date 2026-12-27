@@ -22,11 +22,14 @@ import pygame
 from motion_studio.auth import AuthManager
 from motion_studio.engine.render import SCREEN_H as H, SCREEN_W as W
 from motion_studio.gfx import GfxEngine
+from motion_studio.lightshow import media
 from motion_studio.lightshow.desk import Desk
 from motion_studio.lightshow.ears import Ears
+from motion_studio.lightshow.mixer import why_dark
 from motion_studio.lightshow.show import LightShow
 from motion_studio.lightshow.stage import Stage
 from motion_studio.lightshow.sync.hub import Sync
+from motion_studio.net import Net
 from motion_studio.overlays import ConnectCard, Messages
 from motion_studio.studio import Studio
 from motion_studio.web.server import start_studio_server
@@ -34,6 +37,8 @@ from motion_studio.web.server import start_studio_server
 log = logging.getLogger(__name__)
 
 FADE, SLOW_FADE = 0.4, 5.0  # seconds to black and back, for a blackout and for a fade
+FAULTS, AT_ONCE = 3, 2.0    # so many faults of the menus in so many seconds, and they rest until somebody presses something
+FAILED = object()
 
 
 class Pace:
@@ -55,7 +60,7 @@ class Telemetry(threading.Thread):
 
     def __init__(self, studio):
         super().__init__(daemon=True, name="telemetry")
-        self.studio = studio
+        self.studio, self.net = studio, Net()
         self.power = next((p.parent / "in0_lcrit_alarm" for p in Path("/sys/class/hwmon").glob("*/name")
                            if p.read_text(encoding="utf-8").strip() == "rpi_volt"), Path("missing"))
 
@@ -66,16 +71,16 @@ class Telemetry(threading.Thread):
                 self.studio.power_ok = int(self.power.read_text(encoding="utf-8")) == 0
             except (OSError, ValueError):
                 pass  # not a Raspberry Pi
-            self.studio.save()
-            time.sleep(4.0)
+            self.net.part("Saving the settings", self.studio.save)
+            self.studio.unsaved.wait(4.0)
 
 
 class Show:
-    """The visuals, the blackout over them, and what the studio itself has to say on top."""
+    """The visuals, the blackout over them, and what the studio itself has to say on top. If anything of the latter fails, the visuals go on."""
 
-    def __init__(self, studio, gfx, ears):
-        self.studio, self.gfx, self.ears = studio, gfx, ears
-        self.connect, self.messages, self.dark, self.faded = ConnectCard(gfx), Messages(gfx), 0.0, 0.0
+    def __init__(self, studio, gfx, ears, invite=None):
+        self.studio, self.gfx, self.ears, self.net = studio, gfx, ears, Net()
+        self.connect, self.messages, self.dark, self.faded = ConnectCard(gfx, invite), Messages(gfx), 0.0, 0.0
         self.lights = self.stage = self.desk = None
         self._begin()
 
@@ -83,6 +88,7 @@ class Show:
         self.lights = LightShow(self.studio, self.gfx.ren, self.ears)
         self.stage = Stage(self.studio, self.gfx.ren, self.lights, clock=getattr(self.studio, "clock", None))
         self.desk = Desk(self.studio, self.gfx, self.lights)
+        self._faults, self._rests = [], False           # when the desk has failed of late, and whether it rests because of that
         # Everything that exists now stays for long. Later collections skip it.
         gc.unfreeze()
         gc.collect()
@@ -102,15 +108,17 @@ class Show:
         lights = self.lights
         studio.library, studio.problem = lights.library, lights.problem
         gfx.ren.clear()
-        pattern = studio.finder.screen(gfx.ren)
+        if self._rests and self.net.part("The desk", self.desk.wakes):
+            self._rests = False
+        pattern = self.net.part("The picture for a camera", studio.finder.screen, gfx.ren)
         if pattern is not None:     # nothing may cover what the camera looks for
-            self.desk.wait(dt)
+            self._work("The desk", self.desk.wait, dt, now)
             gfx.picture(pattern, W / 2, H / 2, W, H)
             studio.finder.shown()
             return
-        self.desk.update(dt)
+        self._work("The desk", self.desk.update, dt, now)
         if not self.stage.frame(dt):
-            self.messages.loading()
+            self._over("The note about loading", self.messages.loading)
         if studio.brightness < 100:
             gfx.screen((0, 0, 0), 1 - studio.brightness / 100)
         self.dark = min(1.0, max(0.0, self.dark + (dt if studio.blackout else -dt) / FADE))
@@ -118,11 +126,43 @@ class Show:
         light = (1 - self.dark) * (1 - self.faded)
         if light < 1:
             gfx.screen((0, 0, 0), 1 - light)
-        self.desk.draw(dt)
+        if studio.plans.on and not studio.live and not studio.blackout and not studio.fade:
+            self._over("The reason for the dark", lambda: self.messages.why(why_dark(studio.plans.mapping, studio.mix), self.desk.middle))
+        self._work("The menu", self.desk.draw, dt, now)
         if studio.show_qr_overlay:
-            self.connect.draw(studio.first_password)
-        if not studio.live and not studio.blackout and not studio.fade:
-            self.messages.draw(now, studio.toast, "" if lights.now else studio.problem)
+            self._over("The card for phones", self._card)
+        if not studio.live and not studio.blackout and not studio.fade and not self.desk.tells:
+            self._over("The note", self.messages.draw, now, studio.toast, "" if lights.now else studio.problem)
+
+    def _card(self):
+        """The code that brings a phone here."""
+        studio = self.studio
+        if studio.card_page is not None:
+            self.connect.wanted, studio.card_page = studio.card_page, None
+        if studio.card_wish:
+            wish, studio.card_wish = studio.card_wish, 0
+            if not self.connect.turn(wish):
+                self.desk.put_card_away()
+        self.connect.draw(studio.first_password, studio.joined)
+
+    # -- what may fail ----------------------------------------------------------------------------
+    def _over(self, name, draw, *given):
+        """Something that lies over the picture. Returns whether that worked. If it did not, nothing of it is there: half of a menu would be worse."""
+        mark = self.gfx.ren.mark()
+        worked = self.net.part(name, draw, *given, instead=FAILED) is not FAILED
+        if not worked:
+            self.gfx.ren.undo(mark)
+        return worked
+
+    def _work(self, name, act, dt, now):
+        """The part of the desk in this frame. A fault closes what is open. After some of them at once the desk rests, until somebody presses something."""
+        if self._rests or self._over(name, act, dt):
+            return
+        self.net.part("Closing the desk", self.desk.give_up)
+        self._faults = [*(fault for fault in self._faults if now - fault < AT_ONCE), now]
+        if len(self._faults) >= FAULTS:
+            self._faults, self._rests = [], True
+            log.error("the desk rests until somebody presses something")
 
 
 def take_display():
@@ -163,8 +203,9 @@ def main(arguments=None):
     studio.clock, ears.beat = sync.clock, sync.tracker
     if ears.link:
         ears.link.ticks = sync.relay.hear
+    media.tidy()
     server = start_studio_server(studio, auth, port=options.port)
-    show = Show(studio, gfx, ears)
+    show = Show(studio, gfx, ears, auth.invite)
 
     clock, pace = pygame.time.Clock(), Pace()
     # The display sets the pace. Waiting here as well would use up the time that a slow frame needs to catch up.
@@ -177,8 +218,8 @@ def main(arguments=None):
             if event.type == pygame.QUIT or event.type == pygame.KEYDOWN and event.key == pygame.K_q and event.mod & pygame.KMOD_CTRL:
                 studio.running = False
             else:
-                show.desk.inputs.handle(event)
-        sync.tick(now)
+                show.net.part("A device", show.desk.inputs.handle, event)
+        show.net.part("The beat", sync.tick, now)
         show.frame(dt, now)
         gfx.ren.present()
         frames += 1

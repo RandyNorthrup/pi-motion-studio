@@ -34,6 +34,14 @@ function showPlace(box, { entry, passed }) {
   }
 }
 
+/* The same for every setlist that is on the page, while a layer plays it. */
+function showPlaces() {
+  for (const box of all("[data-setlist]", $("map-setlists"))) {
+    const player = plan.mapping.layers.find(({ content }) => content.kind === "setlist" && content.key === box.dataset.setlist);
+    showPlace(box, player && live.layers?.[player.id] || {});
+  }
+}
+
 /* ---------- the list and the editor ---------- */
 function drawSetlists() {
   const { name } = editing;
@@ -42,10 +50,6 @@ function drawSetlists() {
   if (editing.name && !editing.timer && JSON.stringify(editing.setlist) !== JSON.stringify(plan.setlists[editing.name])) editing.setlist = copy(plan.setlists[editing.name]);
   fill($("map-setlists"), JSON.stringify([editing.name, editing.entry, editing.name ? editing.setlist : plan.setlists, live.tempo && Math.round(live.tempo)]),
     () => (editing.name ? setlistEditor(editing.setlist) : setlistList()));
-  if (editing.name) {
-    const player = plan.mapping.layers.find((each) => each.content.kind === "setlist" && each.content.key === editing.name);
-    showPlace($("map-setlists").querySelector(".strip"), player && live.layers?.[player.id] || {});
-  }
 }
 
 function setlistList() {
@@ -57,7 +61,7 @@ function setlistList() {
       const setlist = plan.setlists[name], seconds = setlist.entries.reduce((sum, entry) => sum + secondsOf(entry.length, entry.unit), 0);
       return el("article", { className: "panel stack" },
         el("div", { className: "line" }, el("h3", { textContent: name }), el("span", { textContent: `${setlist.entries.length} ${setlist.entries.length === 1 ? "part" : "parts"}, ${clock(seconds)}` })),
-        el("div", { className: "strip" }, strip(setlist, (i) => { editing.entry = setlist.entries[i].id; openSetlist(name); })),
+        el("div", { className: "strip", data: { setlist: name } }, strip(setlist, (i) => { editing.entry = setlist.entries[i].id; openSetlist(name); })),
         press("Edit", () => openSetlist(name), { key: `edit ${name}` }));
     }),
   ];
@@ -100,7 +104,7 @@ function setlistEditor(setlist) {
   const rename = async (name) => { if (await act("setlist", { name, setlist, old: editing.name })) { editing.name = name; drawMapping(); } };
   return [
     el("div", { className: "line" }, named(editing.name, rename, "setlist name"), press("All setlists", () => { editing.name = ""; editing.entry = ""; drawMapping(); })),
-    el("div", { className: "strip tall" }, strip(setlist, (i) => { editing.entry = setlist.entries[i].id; drawMapping(); }, editing.entry)),
+    el("div", { className: "strip tall", data: { setlist: editing.name } }, strip(setlist, (i) => { editing.entry = setlist.entries[i].id; drawMapping(); }, editing.entry)),
     player ? el("div", { className: "line" }, el("span", { textContent: `${player.name} plays it` }), el("span", {},
       press("Back", () => act("wish", { layer: player.id, what: "back" })), pause(player.id, "editor"), press("Next", () => act("wish", { layer: player.id, what: "next" }))))
       : press("Play it on a layer", () => playOn(editing.name)),

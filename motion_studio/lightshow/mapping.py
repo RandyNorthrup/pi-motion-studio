@@ -8,14 +8,15 @@ frame while a phone is editing the next.
 """
 
 from dataclasses import asdict, dataclass, field, fields, replace
+from functools import cached_property
 import json
 import logging
-import math
-import os
 import threading
 
 from .. import config
-from . import forms, paths
+from . import checks, effects, forms, paths
+from .checks import Mistake
+from .drive import Drive
 from .library import POOLS
 from .shapes import UNIT, area, convex, crossing, pixels, proportion, rectangle
 
@@ -23,76 +24,23 @@ log = logging.getLogger(__name__)
 
 SHAPES = "rectangle", "ellipse", "polygon", "figure", "text"      # a figure is one of the ready shapes of forms.py
 FITS = "window", "cover", "contain", "stretch"  # the zone is a window to the stage, or the picture fills it, lies in it as a whole, or is stretched to its size
-BLENDS = "normal", "add", "screen", "multiply"
+BLENDS = "normal", "add", "screen", "multiply", "lighten", "darken", "subtract", "exclusion"
+SIDES = "", "a", "b"    # of the crossfader
 CONTENTS = "show", "visual", "setlist", "picture", "video", "color", "black"
 CHANGES = "melt", "fade", "cut", "black"        # how one visual of a setlist follows another
 UNITS = "seconds", "bars"
 MOST_LAYERS, MOST_ZONES, MOST_POINTS, MOST_ENTRIES, MOST_PICKS, MOST_SAVED = 12, 32, 32, 200, 200, 200
 FAR = 0.5               # how far outside of the stage a corner may be
 STEPS = 100             # that can be undone
-
-
-class Mistake(ValueError):
-    """Something that somebody has sent makes no sense. The text says what."""
-
-
-# -- reading ----------------------------------------------------------------------------
-def _text(value, most=60):
-    if not isinstance(value, str):
-        raise Mistake("a name has to be text")
-    return "".join(c for c in " ".join(value.split()) if c.isprintable())[:most]
-
-
-def _number(value, low, high, what):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise Mistake(f"{what} has to be a number")
-    return round(min(high, max(low, float(value))), 5)
-
-
-def _one(value, options, what):
-    if value not in options:
-        raise Mistake(f"{what} has to be one of {', '.join(options)}")
-    return value
-
-
-def _yes(value, what):
-    if not isinstance(value, bool):
-        raise Mistake(f"{what} has to be true or false")
-    return value
-
-
-def _id(value):
-    if not (isinstance(value, str) and 0 < len(value) <= 16 and value.isascii() and value.isalnum()):
-        raise Mistake("this has no valid number")
-    return value
-
-
-def _list(value, most, what):
-    if not isinstance(value, (list, tuple)):
-        raise Mistake(f"{what} have to be a list")
-    if len(value) > most:
-        raise Mistake(f"no more than {most} {what} are possible")
-    return value
+EDGE = 0.04             # how far from the edge of the stage something new stands
 
 
 def _points(value, least, most, what):
-    points = tuple((_number(p[0], -FAR, 1 + FAR, "a corner"), _number(p[1], -FAR, 1 + FAR, "a corner")) if isinstance(p, (list, tuple)) and len(p) == 2
-                   else _list(None, 0, what) for p in _list(value, most, what))
+    points = tuple((checks.number(p[0], -FAR, 1 + FAR, "a corner"), checks.number(p[1], -FAR, 1 + FAR, "a corner")) if isinstance(p, (list, tuple)) and len(p) == 2
+                   else checks.list_of(None, 0, what) for p in checks.list_of(value, most, what))
     if len(points) < least:
         raise Mistake(f"{what} need at least {least} corners")
     return points
-
-
-def _table(value, what):
-    if not isinstance(value, dict):
-        raise Mistake(f"{what} cannot be read")
-    return value
-
-
-def _unique(things, what):
-    if len({thing.id for thing in things}) != len(things):
-        raise Mistake(f"two {what} have the same number")
-    return things
 
 
 # -- the parts of a mapping -----------------------------------------------------------------
@@ -107,16 +55,16 @@ class Content:
 
     @classmethod
     def read(cls, data):
-        data = _table(data, "the content of a layer")
-        kind = _one(data.get("kind", "show"), CONTENTS, "the content")
-        key, color = _text(data.get("key", ""), 80), _list(data.get("color", (255, 255, 255)), 3, "colors")
+        data = checks.table(data, "the content of a layer")
+        kind = checks.one(data.get("kind", "show"), CONTENTS, "the content")
+        key, color = checks.text(data.get("key", ""), 80), checks.list_of(data.get("color", (255, 255, 255)), 3, "colors")
         if kind in ("visual", "setlist", "picture", "video") and not key:
             raise Mistake("choose what this layer shows")
         if kind in ("picture", "video") and (key.startswith(".") or "/" in key or "\\" in key):
             raise Mistake("there is no such file")
         if len(color) != 3:
             raise Mistake("a color has three numbers")
-        return cls(kind, key, _text(data.get("name", ""), 120), tuple(int(_number(c, 0, 255, "a color")) for c in color))
+        return cls(kind, key, checks.text(data.get("name", ""), 120), tuple(int(checks.number(c, 0, 255, "a color")) for c in color))
 
 
 @dataclass(frozen=True)
@@ -127,12 +75,16 @@ class Layer:
     on: bool = True
     opacity: float = 1.0
     blend: str = "normal"
+    side: str = ""                  # of the crossfader. Without one it is always there
+    move: Drive | None = None       # what moves the opacity
+    effects: tuple = ()
 
     @classmethod
     def read(cls, data):
-        data = _table(data, "a layer")
-        return cls(_id(data.get("id")), _text(data.get("name", "")) or "Layer", Content.read(data.get("content", {})), _yes(data.get("on", True), "on"),
-                   _number(data.get("opacity", 1.0), 0, 1, "the opacity"), _one(data.get("blend", "normal"), BLENDS, "the blend"))
+        data = checks.table(data, "a layer")
+        return cls(checks.id_of(data.get("id")), checks.text(data.get("name", "")) or "Layer", Content.read(data.get("content", {})), checks.yes(data.get("on", True), "on"),
+                   checks.number(data.get("opacity", 1.0), 0, 1, "the opacity"), checks.one(data.get("blend", "normal"), BLENDS, "the blend"),
+                   checks.one(data.get("side", ""), SIDES, "the side"), Drive.read(data["move"]) if data.get("move") else None, effects.read_all(data.get("effects")))
 
 
 @dataclass(frozen=True)
@@ -165,10 +117,10 @@ class Zone:
 
     @classmethod
     def read(cls, data, layers=None):
-        data = _table(data, "a zone")
-        shape = _one(data.get("shape", "rectangle"), SHAPES, "the shape")
-        figure = _one(data.get("figure"), tuple(forms.FIGURES), "the ready shape") if shape == "figure" else ""
-        text = _text(data.get("text", ""), forms.MOST_LETTERS).strip() if shape == "text" else ""
+        data = checks.table(data, "a zone")
+        shape = checks.one(data.get("shape", "rectangle"), SHAPES, "the shape")
+        figure = checks.one(data.get("figure"), tuple(forms.FIGURES), "the ready shape") if shape == "figure" else ""
+        text = checks.text(data.get("text", ""), forms.MOST_LETTERS).strip() if shape == "text" else ""
         if shape == "text" and not text:
             raise Mistake("type some letters or a number")
         if forms.missing(text):
@@ -184,14 +136,14 @@ class Zone:
         if shape == "polygon" and (abs(area(points)) < 1e-5 or crossing(points)):
             raise Mistake("the outline crosses itself")
         turn = data.get("turn", 0)
-        shown = tuple(dict.fromkeys(_id(number) for number in _list(data.get("layers", ()), MOST_LAYERS, "layers")))
-        return cls(_id(data.get("id")), _text(data.get("name", "")) or "Zone", shape, points, frame or None,
-                   shown if layers is None else tuple(number for number in shown if number in layers), _one(data.get("fit", "window"), FITS, "the fit"),
-                   turn if type(turn) is int and 0 <= turn < 4 else 0, _yes(data.get("flip", False), "flip"), _number(data.get("soft", 0.0), 0, 1, "the soft edge"),
-                   _yes(data.get("outside", False), "outside"), _yes(data.get("on", True), "on"), _number(data.get("opacity", 1.0), 0, 1, "the opacity"),
-                   figure, text, path, _one(data.get("way", "loop"), paths.WAYS, "the way"), _yes(data.get("curved", True), "curved"),
-                   _one(data.get("facing", "still"), paths.FACINGS, "the facing"), _number(data.get("lap", 8.0), 0.25, 600, "the time"),
-                   _one(data.get("lap_unit", "seconds"), UNITS, "the unit"), _number(data.get("lead", 0.0), 0, 1, "the start"), _yes(data.get("moves", True), "moves"))
+        shown = tuple(dict.fromkeys(checks.id_of(number) for number in checks.list_of(data.get("layers", ()), MOST_LAYERS, "layers")))
+        return cls(checks.id_of(data.get("id")), checks.text(data.get("name", "")) or "Zone", shape, points, frame or None,
+                   shown if layers is None else tuple(number for number in shown if number in layers), checks.one(data.get("fit", "window"), FITS, "the fit"),
+                   turn if type(turn) is int and 0 <= turn < 4 else 0, checks.yes(data.get("flip", False), "flip"), checks.number(data.get("soft", 0.0), 0, 1, "the soft edge"),
+                   checks.yes(data.get("outside", False), "outside"), checks.yes(data.get("on", True), "on"), checks.number(data.get("opacity", 1.0), 0, 1, "the opacity"),
+                   figure, text, path, checks.one(data.get("way", "loop"), paths.WAYS, "the way"), checks.yes(data.get("curved", True), "curved"),
+                   checks.one(data.get("facing", "still"), paths.FACINGS, "the facing"), checks.number(data.get("lap", 8.0), 0.25, 600, "the time"),
+                   checks.one(data.get("lap_unit", "seconds"), UNITS, "the unit"), checks.number(data.get("lead", 0.0), 0, 1, "the start"), checks.yes(data.get("moves", True), "moves"))
 
     @property
     def travels(self):
@@ -204,19 +156,25 @@ class Zone:
         return self.shape == "rectangle" and self.points == UNIT and not self.outside
 
 
+WHOLE = Zone("z1", "Everything", layers=("l1",))        # what there is at first
+ONLY_SHAPES = "Light only falls on your shapes now. Undo brings the whole picture back."
+
+
 @dataclass(frozen=True)
 class Mapping:
-    """``layers`` begins with the lowest one."""
+    """``layers`` begins with the lowest one. ``effects`` are those of everything, also while the show has the whole projection."""
 
     layers: tuple = (Layer("l1", "Show"),)
-    zones: tuple = (Zone("z1", "Everything", layers=("l1",)),)
+    zones: tuple = (WHOLE,)
+    effects: tuple = ()
 
     @classmethod
     def read(cls, data):
-        data = _table(data, "the mapping")
-        layers = _unique(tuple(map(Layer.read, _list(data.get("layers", ()), MOST_LAYERS, "layers"))), "layers")
+        data = checks.table(data, "the mapping")
+        layers = checks.unique(tuple(map(Layer.read, checks.list_of(data.get("layers", ()), MOST_LAYERS, "layers"))), "layers")
         numbers = {layer.id for layer in layers}
-        return cls(layers, _unique(tuple(Zone.read(zone, numbers) for zone in _list(data.get("zones", ()), MOST_ZONES, "zones")), "zones"))
+        return cls(layers, checks.unique(tuple(Zone.read(zone, numbers) for zone in checks.list_of(data.get("zones", ()), MOST_ZONES, "zones")), "zones"),
+                   effects.read_all(data.get("effects")))
 
     def layer(self, number):
         return next((layer for layer in self.layers if layer.id == number), None)
@@ -224,11 +182,50 @@ class Mapping:
     def zone(self, number):
         return next((zone for zone in self.zones if zone.id == number), None)
 
+    @property
+    def kept(self):
+        """The zones that stay when somebody adds a shape. The one from the beginning goes, as long as it is alone and nobody has changed it:
+        it covers everything, so a shape that shows the same could not be seen. The page does so too, see ``untouched`` in mapping.js."""
+        return () if self.zones == (WHOLE,) else self.zones
+
+    @cached_property
+    def _chains(self):
+        everything = [(("all", effect.id), effect) for effect in self.effects]
+        own = {layer.id: effects.Chain.of([*((("layer", effect.id), effect) for effect in layer.effects), *everything]) for layer in self.layers}
+        return {"": effects.Chain.of(everything), **own}
+
+    def chain(self, layer=""):
+        """The effects of a layer and then those of everything, or only these without a ``layer``, see ``effects.Chain``."""
+        return self._chains[layer]
+
+    def without_effects(self):
+        """No effects, no sides of the crossfader, and nothing that moves a fader by itself."""
+        return replace(self, layers=tuple(replace(layer, effects=(), side="", move=None) for layer in self.layers), effects=())
+
+    def with_effects(self, layer, chain):
+        """Other effects for a layer, or for everything with ``""``."""
+        return self.with_layer(layer, effects=chain) if layer else replace(self, effects=chain)
+
+    def effects_of(self, layer):
+        """The effects of a layer, or of everything for ``""``."""
+        if not layer:
+            return self.effects
+        there = self.layer(layer)
+        if there is None:
+            raise Mistake("somebody has deleted this")
+        return there.effects
+
     def with_layer(self, number, **changes):
         return replace(self, layers=tuple(replace(layer, **changes) if layer.id == number else layer for layer in self.layers))
 
     def with_zone(self, number, **changes):
         return replace(self, zones=tuple(replace(zone, **changes) if zone.id == number else zone for zone in self.zones))
+
+
+def covers(layer, zone):
+    """Whether nothing of what is below a layer can be seen in a zone."""
+    return (layer.blend == "normal" and layer.opacity >= 1 and layer.move is None and layer.content.kind != "picture" and zone.fit != "contain"
+            and not any(effect.works and effects.KINDS[effect.kind].clear for effect in layer.effects))
 
 
 def at_first(thing, *names):
@@ -269,8 +266,30 @@ def sent(mapping, number, kind):
     if not kind:
         return mapping.with_zone(number, path=())
     middle = [sum(place) / len(zone.points) for place in zip(*zone.points, strict=True)]
-    path, way, curved = paths.ready(_one(kind, tuple(paths.READY), "the path"), middle)
+    half = [max(abs(value - at) for value in place) for place, at in zip(zip(*zone.points, strict=True), middle, strict=True)]
+    path, way, curved = paths.ready(checks.one(kind, tuple(paths.READY), "the path"), middle, half)
     return mapping.with_zone(number, path=path, way=way, curved=curved, moves=True)
+
+
+def adjusted(mapping, edits):
+    """A mapping with other settings of some zones and layers, or None if the ``edits`` are more than that. See ``edited``.
+
+    This is what somebody sends many times a second while dragging a shape or a fader, so only what has a new setting is read again.
+    """
+    if not isinstance(edits, list) or not 0 < len(edits) <= 200:
+        return None
+    for edit in edits:
+        if not isinstance(edit, dict) or edit.get("do", "set") != "set" or not isinstance(edit.get("value"), dict) or edit.get("part") not in ("zones", "layers"):
+            return None
+        part = edit["part"]
+        things = getattr(mapping, part)
+        before = next((thing for thing in things if thing.id == edit.get("id")), None)
+        if before is None:
+            raise Mistake("somebody has deleted this")
+        data = {**asdict(before), **edit["value"], "id": before.id}
+        after = Zone.read(data, {layer.id for layer in mapping.layers}) if part == "zones" else Layer.read(data)
+        mapping = replace(mapping, **{part: tuple(after if thing is before else thing for thing in things)})
+    return mapping
 
 
 def reformed(mapping, number, facts):
@@ -295,27 +314,40 @@ def reformed(mapping, number, facts):
     return replace(mapping, zones=tuple(fresh if each.id == number else each for each in mapping.zones))
 
 
+def stand_free(points, zones):
+    """The points of something new, moved to where it covers the ``zones`` the least. If it covers none, it stays where it is."""
+    def box(points):
+        return [edge(place) for edge in (min, max) for place in zip(*points, strict=True)]
+    (left, top, right, bottom), others = box(points), [box(zone.points) for zone in zones]
+
+    def covers(way):
+        x, y = way
+        much = sum(max(0.0, min(end, right + x) - max(begin, left + x)) * max(0.0, min(low, bottom + y) - max(high, top + y)) for begin, high, end, low in others)
+        return round(much, 2), abs(x) + abs(y)
+    ways = [[EDGE - low + (1 - 2 * EDGE - high + low) * part / 8 for part in range(9)] for low, high in ((left, right), (top, bottom))]
+    x, y = min(((0.0, 0.0), *((x, y) for x in ways[0] for y in ways[1])), key=covers)
+    return tuple((round(a + x, 5), round(b + y, 5)) for a, b in points)
+
+
 def with_form(mapping, facts, beside=None):
     """(a mapping with one more zone that is a ready shape or a text, its number). ``facts`` are its ``shape`` and ``figure`` or ``text``.
 
-    It shows what the zone ``beside`` shows. A letter comes next to the letter before. All of the picture lies in it,
+    It shows what the zone ``beside`` shows, if that is anything. A letter comes next to the letter before. All of the picture lies in it,
     because the part of a large one that is behind a letter may well be dark.
     """
-    zones, before = mapping.zones, mapping.zone(beside)
+    zones, before = mapping.kept, mapping.zone(beside)
     if facts.get("shape") not in ("figure", "text"):
         facts = {**facts, "points": forms.corners(1.5)}
-    if len(zones) == 1 and zones[0].covers:
-        zones = ()          # it would show the same all around
     if len(zones) >= MOST_ZONES:
         raise Mistake(f"there is room for {MOST_ZONES} zones")
-    number = fresh_id("z", {zone.id for zone in mapping.zones})
-    shown = before.layers if before else tuple(layer.id for layer in mapping.layers[:1])
+    number = fresh_id("z", {zone.id for zone in zones})
+    shown = before and before.layers or tuple(layer.id for layer in mapping.layers[:1])
     name = forms.FIGURES.get(facts.get("figure"), "") or str(facts.get("text", "")) or f"{str(facts.get('shape')).title()} {number[1:]}"
-    fresh, step = Zone.read({"id": number, "name": name[:40], "layers": shown, "fit": "cover" if facts.get("shape") in ("figure", "text") else "window", **facts}), len(zones) % 6 * 0.03
+    fresh = Zone.read({"id": number, "name": name[:40], "layers": shown, "fit": "cover" if facts.get("shape") in ("figure", "text") else "window", **facts})
     if fresh.shape not in ("figure", "text"):
-        return replace(mapping, zones=(*zones, replace(fresh, points=tuple((x + step, y + step) for x, y in fresh.points)))), number
+        return replace(mapping, zones=(*zones, replace(fresh, points=stand_free(fresh.points, zones)))), number
     points = before and before.shape == fresh.shape == "text" and forms.beside(before.text, before.points, fresh.text)
-    return replace(mapping, zones=(*zones, replace(fresh, points=points or forms.corners(forms.outline(fresh)[1], (0.5 + step, 0.42 + step))))), number
+    return replace(mapping, zones=(*zones, replace(fresh, points=points or stand_free(forms.corners(forms.outline(fresh)[1], (0.5, 0.42)), zones)))), number
 
 
 # -- setlists -------------------------------------------------------------------------------
@@ -338,19 +370,19 @@ class Entry:
 
     @classmethod
     def read(cls, data):
-        data = _table(data, "an entry")
-        kind = _one(data.get("kind", "visual"), ("visual", "shuffle"), "the entry")
-        key, pool = _text(data.get("key", ""), 80), _one(data.get("pool", "best"), (*POOLS, "picks"), "the pool")
-        picks = tuple((_text(pick[0], 80), _text(pick[1], 120)) if isinstance(pick, (list, tuple)) and len(pick) == 2 else _list(None, 0, "visuals")
-                      for pick in _list(data.get("picks", ()), MOST_PICKS, "visuals"))
+        data = checks.table(data, "an entry")
+        kind = checks.one(data.get("kind", "visual"), ("visual", "shuffle"), "the entry")
+        key, pool = checks.text(data.get("key", ""), 80), checks.one(data.get("pool", "best"), (*POOLS, "picks"), "the pool")
+        picks = tuple((checks.text(pick[0], 80), checks.text(pick[1], 120)) if isinstance(pick, (list, tuple)) and len(pick) == 2 else checks.list_of(None, 0, "visuals")
+                      for pick in checks.list_of(data.get("picks", ()), MOST_PICKS, "visuals"))
         if kind == "visual" and not key:
             raise Mistake("choose a visual for the entry")
         if kind == "shuffle" and pool == "picks" and not picks:
             raise Mistake("choose some visuals to shuffle")
-        unit = _one(data.get("unit", "seconds"), UNITS, "the unit")
-        return cls(_id(data.get("id")), kind, key, _text(data.get("name", ""), 120), pool, picks, _number(data.get("every", 0), 0, 3600, "the time of a visual"),
-                   _number(data.get("length", 30), 1, 36000, "the length"), unit, _yes(data.get("hold", False), "hold"),
-                   _one(data.get("change", "melt"), CHANGES, "the transition"), _number(data.get("change_seconds", 2.5), 0.1, 20, "the transition"))
+        unit = checks.one(data.get("unit", "seconds"), UNITS, "the unit")
+        return cls(checks.id_of(data.get("id")), kind, key, checks.text(data.get("name", ""), 120), pool, picks, checks.number(data.get("every", 0), 0, 3600, "the time of a visual"),
+                   checks.number(data.get("length", 30), 1, 36000, "the length"), unit, checks.yes(data.get("hold", False), "hold"),
+                   checks.one(data.get("change", "melt"), CHANGES, "the transition"), checks.number(data.get("change_seconds", 2.5), 0.1, 20, "the transition"))
 
 
 @dataclass(frozen=True)
@@ -360,12 +392,17 @@ class Setlist:
 
     @classmethod
     def read(cls, data):
-        data = _table(data, "the setlist")
-        return cls(_unique(tuple(map(Entry.read, _list(data.get("entries", ()), MOST_ENTRIES, "entries"))), "entries"),
-                   _one(data.get("end", "loop"), ("loop", "stop"), "the end"))
+        data = checks.table(data, "the setlist")
+        return cls(checks.unique(tuple(map(Entry.read, checks.list_of(data.get("entries", ()), MOST_ENTRIES, "entries"))), "entries"),
+                   checks.one(data.get("end", "loop"), ("loop", "stop"), "the end"))
 
 
 # -- the file -------------------------------------------------------------------------------
+def _facts(thing):
+    """A zone, a layer or anything else from here as a table, for the file."""
+    return {each.name: getattr(thing, each.name) for each in fields(thing)}
+
+
 @dataclass
 class _Past:
     """What can be undone. Edits that belong to one movement of a hand are one step."""
@@ -389,6 +426,7 @@ class Plans:
         self.mapping, self.on, self.name = Mapping(), False, ""
         self.saved, self.setlists = {}, {}
         self.revision, self._past, self._dirty = 1, _Past(), False
+        self._whole = []        # what undo and redo also bring back, for a mapping that was exchanged: (the mapping, whether it was on, its name)
         self._read()
 
     # -- reading and writing ----------------------------------------------------------------
@@ -415,7 +453,7 @@ class Plans:
         """Everything of a table that makes sense."""
         for name, value in (table if isinstance(table, dict) else {}).items():
             try:
-                yield _text(name), read(value)
+                yield checks.text(name), read(value)
             except Mistake as error:
                 log.warning("left out %s of the mappings: %s", name, error)
 
@@ -425,17 +463,9 @@ class Plans:
             if not self._dirty:
                 return
             self._dirty = False
-            data = {"on": self.on, "name": self.name, "now": asdict(self.mapping), "saved": {name: asdict(mapping) for name, mapping in self.saved.items()},
-                    "setlists": {name: asdict(setlist) for name, setlist in self.setlists.items()}}
-        fresh = self.path.with_suffix(".new")
-        try:
-            with fresh.open("w", encoding="utf-8") as file:
-                json.dump(data, file, separators=(",", ":"))
-                file.flush()
-                os.fsync(file.fileno())
-            fresh.replace(self.path)
-        except OSError as error:
-            log.warning("cannot save the mappings: %s", error)
+            data = {"on": self.on, "name": self.name, "now": self.mapping, "saved": self.saved, "setlists": self.setlists}
+        if not config.write(self.path, json.dumps(data, default=_facts, separators=(",", ":"))):
+            self._dirty = True
 
     def _changed(self):
         self.revision += 1
@@ -448,6 +478,16 @@ class Plans:
                 self.on = on
                 self._changed()
 
+    @property
+    def show_is_on(self):
+        """Whether the show can be seen. Without a mapping it has the whole projection, and otherwise a zone has to show its layer, with none on top that covers it."""
+        return not self.on or any(zone.on and self._has_show(zone) for zone in self.mapping.zones)
+
+    def _has_show(self, zone):
+        shown = [layer for layer in self.mapping.layers if layer.on and layer.id in zone.layers]
+        lowest = max((place for place, layer in enumerate(shown) if not layer.side and covers(layer, zone)), default=0)
+        return any(layer.content.kind == "show" for layer in shown[lowest:])
+
     def change(self, mapping, gesture=""):
         """Go on with another mapping. Changes with the same ``gesture`` are undone together."""
         with self.lock:
@@ -456,11 +496,35 @@ class Plans:
                 self.mapping = mapping
                 self._changed()
 
+    def exchange(self, mapping, gesture):
+        """Another mapping instead of this one, and switched on. Undo also brings back the name, and whether the mapping was on."""
+        with self.lock:
+            if not self.exchanged(gesture):
+                self._whole = [*self._whole[-9:], (self.mapping, self.on, self.name)]
+            self.change(mapping, gesture)
+            self.name = ""
+            self.switch(True)
+
+    def exchanged(self, gesture):
+        """Whether the last step was an exchange with this gesture."""
+        return bool(self._past.before) and self._past.gesture == gesture
+
+    def played(self):
+        """The names of the setlists in all mappings, also in those that undo and redo bring back."""
+        with self.lock:
+            return {layer.content.key for mapping in (self.mapping, *self.saved.values(), *self._past.before, *self._past.after) for layer in mapping.layers if layer.content.kind == "setlist"}
+
     def start_over(self):
         """One zone with the show, as in the beginning. Everything that was saved stays, and undo brings back what was there."""
         with self.lock:
             self.change(Mapping())
             self.name = ""
+
+    @property
+    def again(self):
+        """The mapping that a redo would bring, or None."""
+        after = self._past.after
+        return after[-1] if after else None
 
     def undo(self, back=True):
         """Take back the last step, or with ``back=False`` the last undo. Returns whether there was one."""
@@ -469,14 +533,27 @@ class Plans:
             if not source:
                 return False
             target.append(self.mapping)
-            self.mapping, self._past.gesture = source.pop(), ""
+            left, self.mapping, self._past.gesture = self.mapping, source.pop(), ""
+            whole = next((whole for whole in self._whole if whole[0] is self.mapping), None)
+            if whole:
+                self._whole = [*(each for each in self._whole if each is not whole), (left, self.on, self.name)]
+                _, self.on, self.name = whole
             self._changed()
             return True
 
     # -- by name ----------------------------------------------------------------------------------
+    def take_back(self, gesture):
+        """End this gesture as if it had never been, if it is still the last one. There is nothing to undo or to redo after that."""
+        with self.lock:
+            if not gesture or self._past.gesture != gesture or not self._past.before:
+                return False
+            self.mapping, self._past.gesture = self._past.before.pop(), ""
+            self._changed()
+            return True
+
     @staticmethod
     def _named(name, table):
-        name = _text(name)
+        name = checks.text(name)
         if not name:
             raise Mistake("this needs a name")
         if name not in table and len(table) >= MOST_SAVED:
@@ -523,14 +600,18 @@ class Plans:
             self._changed()
 
     # -- reports --------------------------------------------------------------------------------------
+    def state(self):
+        """What changes with every step, for the controls. This is short enough for a knob that somebody is turning."""
+        with self.lock:
+            return {"revision": self.revision, "on": self.on, "name": self.name, "changed": bool(self.name) and self.saved.get(self.name) != self.mapping,
+                    "undo": bool(self._past.before), "redo": bool(self._past.after)}
+
     def report(self):
         """Everything, for the controls."""
         with self.lock:
             return {
-                "revision": self.revision, "on": self.on, "name": self.name, "mapping": asdict(self.mapping), "saved": sorted(self.saved, key=str.lower),
-                "changed": bool(self.name) and self.saved.get(self.name) != self.mapping,
+                **self.state(), "mapping": asdict(self.mapping), "saved": sorted(self.saved, key=str.lower),
                 "setlists": {name: asdict(self.setlists[name]) for name in sorted(self.setlists, key=str.lower)},
-                "undo": bool(self._past.before), "redo": bool(self._past.after),
             }
 
 
@@ -539,12 +620,12 @@ def edited(mapping, edits):
 
     Each change touches only what it names, so that several people and faders can work at the same time.
     """
-    data = {"layers": [asdict(layer) for layer in mapping.layers], "zones": [asdict(zone) for zone in mapping.zones]}
-    for edit in _list(edits, 200, "changes"):
-        edit = _table(edit, "a change")
-        part, do = _one(edit.get("part"), ("layers", "zones"), "the part"), _one(edit.get("do", "set"), ("set", "add", "move", "delete"), "the change")
+    data = {"layers": [asdict(layer) for layer in mapping.layers], "zones": [asdict(zone) for zone in mapping.zones], "effects": [asdict(effect) for effect in mapping.effects]}
+    for edit in checks.list_of(edits, 200, "changes"):
+        edit = checks.table(edit, "a change")
+        part, do = checks.one(edit.get("part"), ("layers", "zones"), "the part"), checks.one(edit.get("do", "set"), ("set", "add", "move", "delete"), "the change")
         things, number = data[part], edit.get("id")
-        value, to = _table(edit.get("value", {}), "the value"), edit.get("to", len(things))
+        value, to = checks.table(edit.get("value", {}), "the value"), edit.get("to", len(things))
         at = next((place for place, thing in enumerate(things) if thing["id"] == number), None)
         if type(to) is not int:
             raise Mistake("the place must be a number")
@@ -559,6 +640,46 @@ def edited(mapping, edits):
         else:
             things[at] = {**things[at], **value, "id": number}
     return Mapping.read(data)
+
+
+def rewired(mapping, layer, do, facts):
+    """A mapping after a change to the effects of a layer, or to those of everything for ``layer`` ``""``: (the mapping, the effect or "").
+
+    ``do`` is "add" with a ``kind``, "set" with what changes, "turn" with ``turns``, which are pairs of the number of a knob and where it goes,
+    "drive" with a ``knob`` and what moves it, "delete", "move" with ``to``, or "clear".
+    """
+    chain = list(mapping.effects_of(layer))
+    checks.one(do, ("add", "set", "turn", "drive", "delete", "move", "clear"), "the change")
+    number = facts.get("id")
+    at = next((place for place, effect in enumerate(chain) if effect.id == number), None)
+    if do == "clear":
+        return mapping.with_effects(layer, ()), ""
+    if do == "add":
+        if len(chain) >= effects.MOST:
+            raise Mistake(f"there is room for {effects.MOST} effects. Remove one that you do not need")
+        number = fresh_id("e", {effect.id for effect in chain})
+        chain.append(effects.Effect.read({**checks.table(facts.get("value", {}), "the effect"), "id": number, "kind": facts.get("kind")}))
+    elif at is None:
+        raise Mistake("somebody has deleted this")
+    elif do == "delete":
+        del chain[at]
+    elif do == "turn":
+        for turn in checks.list_of(facts.get("turns"), effects.KNOBS + 1, "knobs"):
+            chain[at] = chain[at].turned(*checks.pair(turn, "a knob"))
+    elif do == "drive":
+        chain[at] = chain[at].driven(facts.get("knob"), facts.get("drive"))
+    elif do == "move":
+        to = facts.get("to")
+        if type(to) is not int:
+            raise Mistake("the place must be a number")
+        chain.insert(max(0, to), chain.pop(at))
+    else:
+        there = asdict(chain[at])
+        value = checks.table(facts.get("value", {}), "the value")
+        kind = value.get("kind", there["kind"])
+        start = there if kind == there["kind"] else {"on": there["on"], "amount": there["amount"]}
+        chain[at] = effects.Effect.read({**start, **value, "id": number, "kind": kind})
+    return mapping.with_effects(layer, tuple(chain)), number
 
 
 def fresh_id(letter, taken):
