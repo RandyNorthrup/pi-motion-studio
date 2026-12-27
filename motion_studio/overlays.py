@@ -44,9 +44,9 @@ class ConnectCard:
 
     LOOK = 2.0  # seconds between two looks at the network, while the card is shown. They take longer than a frame, so another thread does it
 
-    def __init__(self, gfx):
-        self.gfx = gfx
-        self.wifi, self.address, self.codes = None, "", []
+    def __init__(self, gfx, invite=None):
+        self.gfx, self.invite = gfx, invite     # ``invite`` gives the word that signs in the device that reads the code
+        self.wifi, self.address, self.codes, self._word = None, "", [], ""
         self._looked, self._drawn, self.current = -1e9, -1e9, False
         self.wide = 940
         self.picture, self.shown = None, None
@@ -61,11 +61,12 @@ class ConnectCard:
             self._asked.clear()
             try:
                 wifi = load_wifi_info()
-                other = other_way(wifi)
-                texts = [f"http://{other[1]}"] if other else []
+                other, word = other_way(wifi), self.invite() if self.invite else ""
+                into = f"/?in={word}" if word else ""
+                texts = [f"http://{other[1]}{into}"] if other else []
                 if wifi.get("ap_enabled"):
                     texts.append(build_wifi_qr_payload(wifi["ssid"], wifi.get("password", "")))
-                self._found.append((wifi, [make_qr_matrix(text) for text in (*texts, portal_address(wifi))]))
+                self._found.append((wifi, word, [make_qr_matrix(text) for text in (*texts, portal_address(wifi).rstrip("/") + into)]))
             except Exception:  # the card stays as it is, and the next look tries again
                 log.exception("cannot look at the network")
 
@@ -81,9 +82,9 @@ class ConnectCard:
             self._asked.set()
         if not self._found:
             return
-        self.current, (wifi, codes) = True, self._found.pop()
-        if wifi != self.wifi:
-            self.wifi = wifi
+        self.current, (wifi, word, codes) = True, self._found.pop()
+        if (wifi, word) != (self.wifi, self._word):
+            self.wifi, self._word = wifi, word
             self.address, self.shown, self.wide = portal_address(self.wifi), None, 1180 if other_way(self.wifi) else 940
             self.codes = [code_texture(self.gfx.ren, modules) for modules in codes]
 
@@ -104,7 +105,7 @@ class ConnectCard:
     def _paint(self, first_password):
         gfx, left = self.gfx, W / 2 - self.wide / 2 + 40
         gfx.plate(W / 2, H / 2, self.wide, 600, PANEL, 1.0, 10)
-        gfx.text("Connect a phone or a laptop", left, 104, 40, align=0.0)
+        gfx.text("Connect a phone, a tablet or a laptop", left, 104, 40, align=0.0)
         hotspot = self.wifi.get("ap_enabled")
         password, other = self.wifi.get("password", ""), other_way(self.wifi)
         steps = [("1  Join the Wi-Fi", self.wifi["ssid"], f"Password  {password}" if password else "")] if hotspot else []
@@ -135,7 +136,7 @@ class ConnectCard:
             gfx.text("Password for the controls", left, 602, 26, SOFT, align=0.0)
             gfx.text(first_password, W / 2 + 20, 602, 40, AMBER, align=0.0)
         else:
-            gfx.text("The controls open by themselves after joining." if hotspot else "Any device in the same network can open them.", left, 602, 26, SOFT, align=0.0)
+            gfx.text("Point the camera at the code. It signs in one device, without the password.", left, 602, 26, SOFT, align=0.0, fit=self.wide - 80)
 
 
 class Messages:

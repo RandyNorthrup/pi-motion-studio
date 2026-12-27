@@ -262,6 +262,22 @@ def test_codes_are_made_beside_the_show(gfx, monkeypatch):
     assert card.current and card.wifi["ssid"] == "Studio"
 
 
+def test_the_code_signs_in_one_device_and_then_there_is_a_new_one(gfx, monkeypatch):
+    seen, words, real = [], ["first"], overlays.make_qr_matrix
+    monkeypatch.setattr(overlays, "load_wifi_info", lambda: {"ap_enabled": False, "eth_url": "http://10.0.0.2:8080", "addresses": []})
+    monkeypatch.setattr(overlays, "make_qr_matrix", lambda text: seen.append(text) or real(text))
+    card = ConnectCard(gfx, lambda: words[-1])
+    card.LOOK = 0.05
+    assert follow(card, "http://10.0.0.2:8080") and set(seen) == {"http://10.0.0.2:8080/?in=first"}
+    first = card.codes
+    words.append("second")
+    until = time.monotonic() + 5
+    while card.codes is first and time.monotonic() < until:
+        card.draw()
+        time.sleep(0.01)
+    assert card.codes is not first and seen[-1] == "http://10.0.0.2:8080/?in=second"
+
+
 def test_a_shader_only_gets_the_values_that_are_new(gfx):
     """Each of them is a call to the driver, and there may be hundreds in a frame."""
     ren = gfx.ren

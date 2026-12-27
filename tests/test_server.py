@@ -516,6 +516,29 @@ def test_a_visual_has_a_picture_under_its_key(artist):
     assert artist.get("/light/key/nothing.jpg").code == 404
 
 
+def test_the_code_on_the_projection_signs_in_one_device(studio, auth, phone):
+    studio.first_password, studio.show_qr_overlay = "ABCD-EFGHJ", True
+    word, tablet = auth.invite(), phone()
+    assert word == auth.invite() and len(word) >= 12, "it stays the same while nobody has used it"
+    assert tablet.post("/api/link", {"word": "something"}).code == 401 and studio.show_qr_overlay
+    answer = tablet.post("/api/link", {"word": word})
+    assert answer.code == 200 and answer.json["signed_in"] and not studio.show_qr_overlay and not studio.first_password
+    tablet.token = answer.json["csrf"]
+    assert tablet.get("/api/status").code == 200 and tablet.post("/api/config", {"blackout": True}).code == 200 and studio.blackout
+    assert phone().post("/api/link", {"word": word}).code == 401, "it is good for one device"
+    assert auth.invite() != word
+
+
+def test_a_code_is_good_only_while_it_is_shown_and_cannot_be_guessed(auth, phone, monkeypatch):
+    word = auth.invite()
+    assert not auth.accept("", "10.0.0.7")[0]
+    monkeypatch.setattr(auth, "_invited", time.monotonic() - 1)
+    assert not auth.accept(word, "10.0.0.8")[0] and auth.invite() != word
+    codes = [phone().post("/api/link", {"word": f"guess {number}"}).code for number in range(8)]
+    assert codes[0] == 401 and codes[-1] == 429
+    assert phone().post("/api/link", {"word": auth.invite()}).code == 429
+
+
 # -- the beat, and OSC ----------------------------------------------------------------------------
 @pytest.fixture()
 def synced(studio):

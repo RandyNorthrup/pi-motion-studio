@@ -258,6 +258,16 @@ class Handler(BaseHTTPRequestHandler):
             self.studio.first_password, self.studio.show_qr_overlay = "", False
         self._signed_in()
 
+    def post_link(self, data):
+        """Somebody has read the code on the projection. That is as good as the password."""
+        good, message = self.auth.accept(str(data.get("word", "")), self.client)
+        if not good:
+            self.refuse(429 if "wait" in message else 401, message)
+            return
+        self.studio.first_password, self.studio.show_qr_overlay = "", False
+        self.studio.set_toast("Connected. The device can control the show now.", "good", 4.0)
+        self._signed_in()
+
     def post_logout(self, _data):
         self.json({"ok": True}, headers=[("Set-Cookie", f"{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")])
 
@@ -369,7 +379,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/touchosc": (get_touchosc, False),
     }
     POST = {
-        "/api/login": (post_login, True), "/api/logout": (post_logout, True), "/api/password": (post_password, False),
+        "/api/login": (post_login, True), "/api/link": (post_link, True), "/api/logout": (post_logout, True), "/api/password": (post_password, False),
         "/api/config": (post_config, False), "/api/reset": (post_reset, False), "/api/lights": (post_lights, False), "/api/audio": (post_audio, False), "/api/home": (post_home, False),
         "/api/mapping": (mapping.post_mapping, False),
         "/api/sync": (post_sync, False),

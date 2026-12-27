@@ -63,7 +63,7 @@ async function post(path, data = {}) {
   }
   const result = await answer.json().catch(() => ({}));
   if (answer.ok) return result;
-  if (answer.status === 401 && path !== "/api/login") signedOut();
+  if (answer.status === 401 && path !== "/api/login" && path !== "/api/link") signedOut();
   return { error: result.error || "That did not work" };
 }
 
@@ -109,9 +109,17 @@ function signedOut() {
   $("studio").hidden = true;
 }
 
+let word = new URLSearchParams(location.search).get("in");       // from the code on the projection
+if (word) history.replaceState(null, "", "/");
+
 async function start() {
   try {
-    const me = await get("/api/me");
+    let me = await get("/api/me");
+    if (word && !me.signed_in) {
+      me = await post("/api/link", { word });
+      word = "";
+      if (me.error) toast(me.error);
+    }
     if (me.signed_in) enter(me.csrf); else signedOut();
   } catch {
     toast("Connecting to the studio…");
