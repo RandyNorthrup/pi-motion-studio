@@ -1,0 +1,218 @@
+"""What somebody has set at the sound mixer. It is kept by the name of each device, so everything is as before when it is plugged in again.
+
+What moves the picture is either found by itself (``auto``), or as somebody has switched it on. The numbers are the ones that people see: decibels, hertz and percent.
+"""
+
+import threading
+
+from ..settings import Choice, Number, Switch
+
+PLACES = 8                      # channels at the mixer. A device keeps its place, so that a fader keeps its meaning.
+OFF = -60                       # dB. A fader at its lower end is silent
+SIDES = "both", "mixed", "left", "right", "swapped"
+STRIP = {
+    "level": Number(0, OFF, 10), "gain": Number(0, -20, 40), "mute": Switch(False), "solo": Switch(False, keep=False), "picture": Switch(False), "speaker": Switch(False),
+    "pan": Number(0, -100, 100), "side": Choice("both", SIDES),
+    "low_cut": Number(0, 0, 400), "bass": Number(0, -15, 15), "middle": Number(0, -15, 15), "middle_at": Number(1000, 200, 6000), "treble": Number(0, -15, 15),
+    "even": Number(0, 0, 100), "gate": Number(-80, -80, -20), "voice": Switch(False),
+}
+WAY = {"level": Number(0, OFF, 10), "mute": Switch(False), "side": Choice("both", SIDES[:4]), "late": Number(0, 0, 500)}
+MASTER = Number(0, OFF, 10)
+TOGETHER = "pipewire", "pipewire:NODE=pi_home_both"     # outputs that are made of others. One of these with one of its parts would be an echo
+MOST_KNOWN = 40                 # devices whose settings are kept
+
+
+def times(level):
+    """How much louder that many decibels are."""
+    return 0.0 if level <= OFF else 10 ** (level / 20)
+
+
+def _read(table, changes):
+    """The changes as they are allowed. Raises ValueError."""
+    good = {}
+    for name, value in changes.items():
+        if name not in table:
+            raise ValueError(f"{name} is unknown")
+        try:
+            good[name] = table[name].read(value)
+        except (TypeError, OverflowError) as error:
+            raise ValueError(f"{name}: {error}") from error
+    return good
+
+
+def _kept(table, saved):
+    """What a settings file has for one device. It may have been changed by hand."""
+    good = {}
+    for name, value in saved.items() if isinstance(saved, dict) else ():
+        try:
+            good |= _read(table, {name: value}) if name in table and table[name].keep else {}
+        except ValueError:
+            continue
+    return good
+
+
+class Sounds:
+    """``changed`` is called after each change, with what cannot wait until the next look."""
+
+    def __init__(self, saved=None, *, input="", speaker=""):  # noqa: A002
+        """``input`` and ``speaker`` are how that was kept before there was a mixer."""
+        saved = saved if isinstance(saved, dict) else {}
+        self.lock, self.dirty, self.changed = threading.RLock(), False, lambda: None
+        self.auto = saved.get("auto", not input) is not False
+        self.places = [str(one) for one in saved.get("places", ())][:PLACES] if isinstance(saved.get("places"), list) else []
+        self.names = {str(key): str(name)[:60] for key, name in (saved.get("names") or {}).items()} if isinstance(saved.get("names"), dict) else {}
+        strips, ways = (saved.get(name) if isinstance(saved.get(name), dict) else {} for name in ("strips", "ways"))
+        self._strips = {str(key): _kept(STRIP, one) for key, one in strips.items()}
+        self._ways = {str(key): _kept(WAY, one) for key, one in ways.items()}
+        if input:
+            self._strips.setdefault(input, {})["picture"] = True
+        out = saved.get("out", [] if speaker == "off" else [speaker] if speaker else None)
+        self.out = [str(one) for one in out] if isinstance(out, list) else None     # the outputs that are on, or None for the usual one
+        try:
+            self.master = MASTER.read(saved.get("master", MASTER.default))
+        except (TypeError, ValueError, OverflowError):
+            self.master = MASTER.default
+
+    def saved(self):
+        with self.lock:
+            self.dirty = False
+            known = [*filter(None, self.places), *(key for key in reversed(self._strips) if key not in self.places)][:MOST_KNOWN]
+            return {
+                "auto": self.auto, "places": list(self.places), "names": {key: self.names[key] for key in known if key in self.names}, "out": self.out, "master": self.master,
+                "strips": {key: kept for key in known if (kept := {name: value for name, value in self._strips.get(key, {}).items() if STRIP[name].keep})},
+                "ways": {key: dict(one) for key, one in list(self._ways.items())[-MOST_KNOWN:]},
+            }
+
+    def _say(self):
+        self.dirty = True
+        self.changed()
+
+    # -- inputs ---------------------------------------------------------------------------
+    @staticmethod
+    def first(number):
+        """What a new device begins with. A phone is silent while it plays to a speaker, so its music has to come out of here."""
+        return {name: setting.default for name, setting in STRIP.items()} | {"speaker": number.startswith("phone:")}
+
+    def strip(self, number):
+        with self.lock:
+            return self.first(number) | self._strips.get(number, {})
+
+    def set(self, number, **changes):
+        """Change something of an input. Raises ValueError."""
+        changes = _read(STRIP, changes)
+        if number == "inside" and changes.get("speaker"):
+            raise ValueError("this comes out of the speakers already")
+        with self.lock:
+            first, own = self.first(number), self._strips.setdefault(number, {})
+            for name, value in changes.items():
+                if value == first[name]:
+                    own.pop(name, None)
+                else:
+                    own[name] = value
+            self._say()
+
+    def place(self, number, name="", there=()):
+        """The place of an input. A new one gets a free place, or the one of a device that is not ``there``. None if all are taken."""
+        with self.lock:
+            if name and self.names.get(number) != name:
+                self.names[number] = name
+                self.dirty = True
+            if number in self.places:
+                return self.places.index(number)
+            free = next((at for at, one in enumerate(self.places) if not one), len(self.places))
+            if free == PLACES:
+                free = next((at for at, one in enumerate(self.places) if one not in there), PLACES)
+            if free == PLACES:
+                return None
+            self.places[free:free + 1] = [number]
+            self._say()
+            return self.places.index(number)
+
+    def forget(self, number):
+        """Take a device that is not there from the mixer, with everything that has been set for it."""
+        with self.lock:
+            self.names.pop(number, None)
+            self._strips.pop(number, None)
+            if number in self.places:       # the others keep their places
+                self.places[self.places.index(number)] = ""
+                while self.places and not self.places[-1]:
+                    self.places.pop()
+            self._say()
+
+    # -- what moves the picture --------------------------------------------------------------
+    def listen(self, *numbers):
+        """Let only these move the picture, or whatever is best if there are none."""
+        with self.lock:
+            self.auto = not numbers
+            for number in {*self._strips, *numbers}:
+                self._strips.setdefault(number, {}).pop("picture", None)
+                if number in numbers:
+                    self._strips[number]["picture"] = True
+            self._say()
+
+    def show(self, number, on, now=()):
+        """Let one more move the picture, or one less. ``now``: which do so while nobody has chosen."""
+        with self.lock:
+            if self.auto:
+                self.listen(*now)
+                self.auto = False
+            self.set(number, picture=on)
+
+    @property
+    def chosen(self):
+        """The inputs that somebody has switched on for the picture."""
+        with self.lock:
+            return [] if self.auto else [number for number, one in self._strips.items() if one.get("picture")]
+
+    # -- outputs ---------------------------------------------------------------------------------
+    def way(self, device):
+        with self.lock:
+            return {name: setting.default for name, setting in WAY.items()} | self._ways.get(device, {})
+
+    def set_way(self, device, **changes):
+        """Change something of an output. Raises ValueError."""
+        changes = _read(WAY, changes)
+        with self.lock:
+            own = self._ways.setdefault(device, {})
+            for name, value in changes.items():
+                if value == WAY[name].default:
+                    own.pop(name, None)
+                else:
+                    own[name] = value
+            if not own:
+                self._ways.pop(device)
+            self._say()
+
+    def outputs(self, devices):
+        """The devices that play, of those that are there. Somebody who has chosen one that is gone gets the usual one."""
+        with self.lock:
+            if self.out == []:
+                return []
+            return [device for device in self.out or () if device in devices] or list(devices[:1])
+
+    def play_to(self, *devices):
+        """Only at these outputs. Without any it is silent. ``None`` means the usual one."""
+        with self.lock:
+            self.out = None if devices == (None,) else list(devices)
+            self._say()
+
+    def switch(self, device, on, devices):
+        """One more output, or one less."""
+        with self.lock:
+            now = [one for one in self.outputs(devices) if one != device]
+            if on:
+                now = [device] if device in TOGETHER else [one for one in now if one not in TOGETHER] + [device]
+            self.play_to(*now)
+
+    def set_master(self, level):
+        with self.lock:
+            self.master = MASTER.read(level)
+            self._say()
+
+    def reset(self):
+        """Everything as in the beginning. The devices keep their places."""
+        with self.lock:
+            self.auto, self.out, self.master = True, None, MASTER.default
+            self._strips.clear()
+            self._ways.clear()
+            self._say()

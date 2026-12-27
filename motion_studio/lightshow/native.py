@@ -56,19 +56,19 @@ def _compiler():
     return found
 
 
-def build():
+def build(path=SOURCE, name="lightshow"):
     """The path of the library for this computer. Builds it first if it is not there."""
-    source = SOURCE.read_bytes()
+    source = path.read_bytes()
     version = hashlib.sha256(source + platform.machine().encode()).hexdigest()[:16]
-    library = CACHE / f"lightshow-{version}{'.dll' if sys.platform == 'win32' else '.so'}"
+    library = CACHE / f"{name}-{version}{'.dll' if sys.platform == 'win32' else '.so'}"
     if library.is_file():
         return library
     CACHE.mkdir(parents=True, exist_ok=True)
     fresh = library.with_name(f"{os.getpid()}-{library.name}")
-    command = [_compiler(), "-O3", "-funsafe-math-optimizations", "-fno-math-errno", "-shared", str(SOURCE), "-o", str(fresh)]
+    command = [_compiler(), "-O3", "-funsafe-math-optimizations", "-fno-math-errno", "-shared", str(path), "-o", str(fresh)]
     if sys.platform != "win32":
-        command += ["-fPIC", "-fvisibility=hidden", "-lm"]
-    log.info("building the light show engine")
+        command += ["-fPIC", "-fvisibility=hidden", "-pthread", "-lm"]
+    log.info("building %s", path.name)
     # First for exactly this processor, then for any of its kind.
     for special in (["-mcpu=native"] if platform.machine().startswith(("arm", "aarch64")) else ["-march=native"]), []:
         done = subprocess.run(command + special, capture_output=True, text=True, timeout=300, check=False)
@@ -77,13 +77,13 @@ def build():
                 fresh.replace(library)
             except OSError:  # a virus scanner looks at it, or another program was quicker
                 return library if library.is_file() else fresh
-            for old in CACHE.glob(f"lightshow-*{library.suffix}"):
+            for old in CACHE.glob(f"{name}-*{library.suffix}"):
                 if old != library:
                     with contextlib.suppress(OSError):  # another program may still use it
                         old.unlink()
             return library
     fresh.unlink(missing_ok=True)
-    raise EngineError(f"cannot build the light show engine: {done.stderr.strip()[-500:]}")
+    raise EngineError(f"cannot build {path.name}: {done.stderr.strip()[-500:]}")
 
 
 class Sheet:

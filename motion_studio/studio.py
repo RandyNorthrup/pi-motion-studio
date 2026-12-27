@@ -1,7 +1,6 @@
 """The shared state of the studio, and the table of everything that can be set."""
 
 from collections import deque
-from dataclasses import dataclass
 import os
 import secrets
 import threading
@@ -15,42 +14,9 @@ from .lightshow.finder import Finder
 from .lightshow.mapping import CHANGES, Plans
 from .lightshow.parameters import controls
 from .lightshow.shows.start import ReadyShows
+from .lightshow.sounds import Sounds
 from .lightshow.sync.clock import KINDS
-
-
-@dataclass(frozen=True)
-class Choice:
-    default: str
-    options: tuple
-    keep: bool = True
-
-    def read(self, value):
-        if value not in self.options:
-            raise ValueError(f"must be one of {', '.join(self.options)}")
-        return value
-
-
-@dataclass(frozen=True)
-class Number:
-    default: int
-    low: int
-    high: int
-    keep: bool = True
-
-    def read(self, value):
-        value = type(self.default)(value)
-        return max(self.low, min(self.high, value))
-
-
-@dataclass(frozen=True)
-class Switch:
-    default: bool
-    keep: bool = True
-
-    def read(self, value):
-        if not isinstance(value, bool):
-            raise ValueError("must be true or false")
-        return value
+from .settings import Choice, Number, Switch
 
 
 SETTINGS = {
@@ -106,8 +72,8 @@ class Studio:
             setattr(self, name, value)
         self._dirty, self._entries, self.unsaved = False, {}, threading.Event()     # the settings have changed, other entries for the file, and those cannot wait
 
-        # What the show listens to and where the music of a phone comes out, or "" for the best, and the computers that may send their sound.
-        self.input, self.speaker = str(saved.get("input", "")), str(saved.get("speaker", ""))
+        # What is set at the sound mixer, and the computers that may send their sound.
+        self.sounds = Sounds(saved.get("sound"), input=str(saved.get("input", "")), speaker=str(saved.get("speaker", "")))
         self.computers = {str(key): str(name) for key, name in _table(saved.get("computers")).items()}
         self.identity = self._identity(saved)
         self.show_key = str(saved.get("show_key", ""))  # of the visual that was on last, to go on with it after a restart
@@ -170,8 +136,7 @@ class Studio:
         if not names:
             with self.plans.lock:
                 self.plans.change(self.plans.mapping.without_effects())
-            self.choose_input("")
-            self.choose_speaker("")
+            self.sounds.reset()
 
     def stay(self):
         """Somebody has chosen a visual, so it stays until they choose something else."""
@@ -196,21 +161,34 @@ class Studio:
             config.update(identity=identity.hex())
         return identity
 
+    @property
+    def input(self):
+        """What somebody has chosen for the picture, or "" for the best."""
+        return next(iter(self.sounds.chosen), "")
+
+    @property
+    def speaker(self):
+        """Where the sound comes out: a device, "off", or "" for the usual one."""
+        return "off" if self.sounds.out == [] else next(iter(self.sounds.out or ()), "")
+
     def choose_input(self, number, name=""):
-        """Listen to this one, or to the best for "". While it is not there, the best takes its place."""
-        with self.lock:
-            self.input = number
-            if number.startswith("computer:"):  # from now on it may take part without being chosen again
+        """Listen to this one alone, or to the best for "". While it is not there, the best takes its place."""
+        self.know(number, name)
+        self.sounds.listen(*filter(None, [number]))
+
+    def know(self, number, name):
+        """From now on this computer may take part without being chosen again."""
+        if number.startswith("computer:"):
+            with self.lock:
                 self.computers.pop(number, None)
                 self.computers[number] = name
                 for old in list(self.computers)[:-MOST_COMPUTERS]:
                     del self.computers[old]
-            self._keep(input=number, computers=dict(self.computers))
+                self._keep(computers=dict(self.computers))
 
     def choose_speaker(self, device):
-        with self.lock:
-            self.speaker = device
-            self._keep(speaker=device)
+        """Only this one, "off", or "" for the usual one."""
+        self.sounds.play_to(*[] if device == "off" else [device or None])
 
     def keep_paired(self, addresses):
         """The devices that may move the show over OSC."""
@@ -233,6 +211,8 @@ class Studio:
             if self._dirty:
                 self._dirty = False
                 entries |= {"settings": {name: getattr(self, name) for name, setting in SETTINGS.items() if setting.keep}, "show_key": self.show_key, "edition": 2}
+        if self.sounds.dirty:
+            entries["sound"] = self.sounds.saved()
         if entries:
             config.update(**entries)
 
