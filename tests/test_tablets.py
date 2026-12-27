@@ -184,6 +184,31 @@ def test_corners_follow_when_something_is_moved_elsewhere(studio, tablet):
     assert tablet.told("/zone/3/points") == []
 
 
+def test_a_finger_switches_the_mapping_on_unless_this_tablet_has_switched_it_off(studio, tablet):
+    plans, other = studio.plans, Device(studio, "iPhone")
+    other.send("/mapping/on", 0)
+    tablet.touch(f1=(320, 320))
+    assert not plans.on, "nothing has moved yet"
+    tablet.drag(f1=(420, 320))
+    assert plans.on
+    tablet.send("/mapping/on", 0)
+    tablet.drag(f1=(460, 320))
+    tablet.touch(f1=None)
+    tablet.touch(f2=(900, 300))
+    before = plans.mapping
+    tablet.drag(f2=(900, 360))
+    assert not plans.on and plans.mapping != before
+    other.touch(f1=(900, 360))
+    other.drag(f1=(900, 300))
+    assert not plans.on, "both have switched it off"
+    other.send("/mapping/on", 1)
+    plans.switch(False)
+    other.touch(f1=None)
+    other.touch(f1=(900, 300))
+    other.drag(f1=(900, 360))
+    assert plans.on
+
+
 def test_without_a_mapping_nobody_listens_to_fingers(studio):
     server = Osc(None, studio.parameters, None, mode="open")
     server.read(message(FINGERS, 1, 1, REACH, 1, 0.5, 0.5), "10.0.0.5", 9000, 1.0)

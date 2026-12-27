@@ -10,9 +10,9 @@ import math
 import time
 
 from ..engine.render import SCREEN_H as H, SCREEN_W as W
-from .grasp import Grasp
+from .grasp import Grasp, Sight
 
-FINGERS, CHOSEN = "/map/fingers", "/map/chosen"
+FINGERS, CHOSEN, SWITCH = "/map/fingers", "/map/chosen", "/mapping/on"
 MOST_FINGERS = 10
 LOST = 1.0                      # seconds without a word until all fingers of a device are taken for gone. The layout speaks four times a second
 OFTEN = 0.012                   # seconds between two changes for one device. Newer screens look for fingers more often than the projection has pictures
@@ -26,7 +26,7 @@ def points_of(zones, most):
 
 class _Tablet:
     def __init__(self, plans, name):
-        self.grasp = Grasp(plans, name)
+        self.grasp, self.sight = Grasp(plans, name), Sight(plans)
         self.zone, self.said = "", 0        # what is chosen on it, and the number in its last message
         self.order, self.heard, self.moved = 0, -LOST, -OFTEN
         self.corner = None
@@ -40,13 +40,16 @@ class Tablets:
 
     def hear(self, name, address, values, now):
         """A message of a device. Returns what it has to know at once, as [(address, *values)], or None if this is not about fingers."""
-        if address not in (FINGERS, CHOSEN):
+        if address not in (FINGERS, CHOSEN, SWITCH):
             return None
         if not all(isinstance(value, (int, float)) and math.isfinite(value) for value in values):
-            return []
+            return None if address == SWITCH else []
         tablet = self.known.get(name)
         if tablet is None:
             tablet = self.known[name] = _Tablet(self.plans, f"of {name}")
+        if address == SWITCH:       # the table of parameters does what it says
+            tablet.sight.stays_off = tablet.sight.stays_off if not values else not values[0]
+            return None
         if address == CHOSEN:
             self._choose(tablet, int(values[0]) if values else 0)
             self._mark(tablet)
@@ -81,7 +84,7 @@ class Tablets:
 
     def _feel(self, tablet, fingers, now):
         """Every finger has something of its own in its hand, see ``grasp``."""
-        grasp, known = tablet.grasp, tablet.grasp.hands.fingers
+        grasp, known, before = tablet.grasp, tablet.grasp.hands.fingers, self.plans.mapping
         fresh, gone = [number for number in fingers if number not in known], [number for number in known if number not in fingers]
         for number in known:
             if number in fingers:
@@ -98,6 +101,8 @@ class Tablets:
         if fresh or gone or now - tablet.moved >= OFTEN:
             tablet.moved = now
             grasp.apply()
+        if self.plans.mapping is not before:
+            tablet.sight.changed(grasp.gesture)
         self._mark(tablet)
         return self._answer(tablet)
 

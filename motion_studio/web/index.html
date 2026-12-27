@@ -107,12 +107,12 @@
 
     <section data-page="mapping" class="mapping">
       <div class="map-bar">
-        <div id="map-on" class="choice" role="group" aria-label="Mapping"><button data-on="false">Whole</button><button data-on="true">Zones</button></div>
+        <div id="map-on" class="choice" role="group" aria-label="Mapping"><button data-on="false">Mapping off</button><button data-on="true">Mapping on</button></div>
         <button id="map-undo">Undo</button><button id="map-redo">Redo</button>
         <button id="map-saved">Save or load</button><button id="map-find">Find shapes</button>
         <div class="map-load"><span>Load</span><div class="meter" aria-hidden="true"><i id="map-load"></i></div><b id="map-percent"></b></div>
       </div>
-      <p id="map-off" class="problem" hidden>The projection shows one visual on the whole surface. Press Zones to use this mapping.</p>
+      <p id="map-off" class="problem" hidden>The mapping is off: the projection shows one visual on the whole surface. Press Mapping on to see your zones.</p>
       <p id="map-crowded" class="problem" role="status" hidden>These layers are more than the Raspberry Pi can move in time. They are already as small as they can be. Turn one off, or let it show a picture or a color.</p>
       <div class="map-stage" data-eye>
         <svg id="map-canvas" tabindex="0" role="application" aria-label="Zones on the projection. Arrow keys move the chosen zone or corner."></svg>
@@ -120,7 +120,7 @@
           <button id="map-zoom">Zoom</button>
           <button id="map-figure" aria-label="Add a ready shape">+ Shape</button><button id="map-text" aria-label="Add letters or a number">+ Text</button>
           <button data-add-zone="rectangle" aria-label="Add a rectangle">+ Rectangle</button><button data-add-zone="ellipse" aria-label="Add an ellipse">+ Ellipse</button><button data-add-zone="polygon" aria-label="Add a polygon">+ Polygon</button>
-          <button id="map-snap" aria-pressed="true">Snap</button><button id="map-room" aria-pressed="true" hidden>Room</button>
+          <button id="map-snap" aria-pressed="true">Snap</button><button id="map-outlines" aria-pressed="false">Outlines on the wall</button><button id="map-room" aria-pressed="true" hidden>Room</button>
         </div>
       </div>
       <div class="map-side">
@@ -132,7 +132,7 @@
     </section>
 
     <section data-page="effects" class="effects">
-      <div id="fx-off" class="problem line" hidden><span>The projection shows one visual on the whole surface, so only the effects of everything work. Layers and the crossfader need Zones.</span><button id="fx-zones">Turn on Zones</button></div>
+      <div id="fx-off" class="problem line" hidden><span>The mapping is off: the projection shows one visual on the whole surface, so only the effects of everything work. Layers and the crossfader need the mapping.</span><button id="fx-zones">Mapping on</button></div>
       <div class="screen only-eye" data-eye></div>
       <div class="panel stack fx-cross">
         <div class="line"><h3>Crossfader</h3><span id="fx-sides"></span></div>

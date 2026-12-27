@@ -234,7 +234,7 @@ class Desk:
                 studio.set_toast("Hidden. The controls can bring it back.")
         elif what == "map":
             if not studio.live:     # the audience must not see the lines of the editor
-                studio.plans.switch(True)
+                self.map.sight.switch(True)
                 self._show(what)
         elif what == "effects":
             if not studio.live:
@@ -713,7 +713,7 @@ class Desk:
             {"bar": self._draw_bar, "list": self._draw_list, "help": self._draw_help, "map": self.map.draw, "keys": self._draw_keys,
              "sound": self.sound.draw, "shapes": self.shapes.draw, "effects": self.effects.draw, "ready": self.ready.draw}[self.open](self.shown)
         pointing = self.studio.pointing
-        if pointing and not self.open and not self.studio.live and self.studio.plans.on:
+        if pointing and self.studio.outlines and not self.open and not self.studio.live and self.studio.plans.on:
             left = pointing[2] - monotonic()
             if left > 0:
                 self.map.mark(*pointing[:2], min(1.0, left * 3))

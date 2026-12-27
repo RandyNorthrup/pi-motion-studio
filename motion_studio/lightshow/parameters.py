@@ -160,6 +160,7 @@ def controls(studio):
 
     # The mapping
     add("/mapping/on", "bool", "Mapping", lambda: plans.on, plans.switch)
+    setting("/mapping/outlines", "bool", "Outlines on the wall", "outlines")
     press("/mapping/undo", "Undo", plans.undo)
     press("/mapping/redo", "Redo", lambda: plans.undo(back=False))
     for number in range(SCENES):

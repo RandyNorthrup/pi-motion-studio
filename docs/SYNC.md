@@ -100,7 +100,7 @@ Colors mean something: amber is a level or a choice, green is on, red makes the 
 
 Faders and buttons follow the studio, whoever moves them. A fader moves with the finger and does not jump to it. If the studio is out of reach for a few seconds, the layout says so and what to do, and catches up by itself as soon as it is back. Several tablets and phones may take part at the same time.
 
-On **Zones**, **Shapes**, tap a zone to choose it, or go through them with the arrows. One finger moves it, or one of its corners. Several fingers move several corners at once, and two fingers on a zone move, turn and size it. Each finger has something of its own, so two people can work on two zones. **Undo** takes back a whole gesture. The points follow when somebody moves the zone elsewhere.
+On **Zones**, **Shapes**, tap a zone to choose it, or go through them with the arrows. One finger moves it, or one of its corners. Several fingers move several corners at once, and two fingers on a zone move, turn and size it. Each finger has something of its own, so two people can work on two zones. **Undo** takes back a whole gesture. If the mapping is off, the first change switches it on, unless you have switched it off on this device. The points follow when somebody moves the zone elsewhere.
 
 Favorites come in the order in which you have chosen them, so each keeps its place. Setting up stays in the controls: new zones, layers, effects and setlists, files, audio inputs and the filter for strobes.
 

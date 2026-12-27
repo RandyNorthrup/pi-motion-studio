@@ -61,6 +61,7 @@ SETTINGS = {
     "show_sensitivity": Number(100, 25, 400),
     "show_calm": Switch(True),
     "live": Switch(False),                      # nothing but the show appears on the projection
+    "outlines": Switch(False),                  # whether the projection marks the zone that somebody changes on a page or a tablet
     "blackout": Switch(False, keep=False),
     "fade": Switch(False, keep=False),          # to black as well, but slowly
     "brightness": Number(100, 0, 100, keep=False),  # of the whole projection, in percent

@@ -10,6 +10,13 @@
 .map-load span { color: var(--soft); }
 .map-load .meter { background: var(--key); }
 
+/* the live picture of the projection, behind the shapes */
+.map-stage > :is(#map-canvas, .map-tools) { position: relative; }
+.map-stage > #eye { position: absolute; top: 0; aspect-ratio: 16 / 9; width: calc(100% * 1280 / 1368 * var(--view-k)); left: calc(100% * var(--view-k) * (44 / 1368 - var(--view-x))); margin-top: calc(100% * var(--view-k) * (44 - 808 * var(--view-y)) / 1368); }
+.map-stage > .map-tools { background: var(--panel); }
+.seeing .map-scene :is(.ground, .grid) { fill: transparent; stroke-opacity: .4; }
+.seeing .map-scene .zone image { display: none; }
+
 /* the canvas */
 .map-stage { position: relative; background: var(--panel); border-radius: 8px; overflow: hidden; -webkit-touch-callout: none; }
 .map-loupe { position: absolute; left: 0; top: 0; box-sizing: border-box; width: 116px; height: 116px; background: #000; border: 3px solid var(--bone); border-radius: 50%; overflow: hidden; pointer-events: none; }
@@ -120,8 +127,9 @@ input[type=color] { width: 120px !important; padding: 4px !important; }
 @media (min-width: 1000px), (min-width: 660px) and (max-height: 500px) {
   .mapping { grid-template-columns: minmax(0, 1fr) 420px; }
   .map-bar, .mapping > .problem { grid-column: 1 / -1; }
-  .map-bar { grid-template-columns: 190px auto auto auto auto minmax(200px, 1fr); }
+  .map-bar { grid-template-columns: auto auto auto auto auto minmax(200px, 1fr); }
   #map-on, .map-load { grid-column: auto; }
+  #map-on button { white-space: nowrap; }
   .map-load { max-width: 380px; justify-self: end; width: 100%; }
   .map-stage { position: sticky; top: 12px; }
   .map-tools button { flex: 0 1 auto; }
@@ -130,7 +138,7 @@ input[type=color] { width: 120px !important; padding: 4px !important; }
 }
 @media (min-width: 660px) and (max-width: 999px) and (max-height: 500px) {
   .mapping { grid-template-columns: minmax(0, 1fr) 320px; }
-  .map-bar { grid-template-columns: 150px auto auto minmax(90px, auto) auto minmax(90px, 1fr); }
+  .map-bar { grid-template-columns: auto auto auto minmax(90px, auto) auto minmax(70px, 1fr); }
   .map-bar button { padding: 4px 10px; min-height: 44px; }
   .map-load { grid-template-columns: 1fr 3em; }
   .map-load span { display: none; }

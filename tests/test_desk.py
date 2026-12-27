@@ -565,6 +565,7 @@ def test_the_audience_never_sees_the_editor(stage, player):
     player.type("m")
     desk.do("map")
     assert not desk.open
+    studio.apply({"outlines": True})
     studio.pointing = ("z1", 0, time.monotonic() + 5)
     drawn = []
     desk.map.mark = lambda *what: drawn.append(what)
@@ -573,6 +574,10 @@ def test_the_audience_never_sees_the_editor(stage, player):
     studio.apply({"live": False})
     stage.run(0.1)
     assert drawn[0][:2] == ("z1", 0)
+    studio.reset("outlines")
+    drawn.clear()
+    stage.run(0.1)
+    assert not drawn, "outlines only appear on the wall if somebody wants them there"
 
 
 @pytest.fixture()
