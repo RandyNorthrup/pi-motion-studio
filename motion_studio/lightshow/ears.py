@@ -190,8 +190,7 @@ class Ears:
         """The speakers are only open while something comes out of them, so that others can have them."""
         if self._clicking or any(self.sounds.channel(number)["speaker"] for number in self._lines):
             self._used = now
-        devices = [device for device, _ in self.speakers]
-        wanted = self.sounds.outputs(devices)[:OUTPUTS] if self._used and now - self._used < LINGER else []
+        wanted = self.sounds.outputs(self.speakers)[:OUTPUTS] if self._used and now - self._used < LINGER else []
         for line in list(self._players.values()):
             over = self.mixer.played[line.place].over
             if over or line.id not in wanted:
@@ -281,7 +280,7 @@ class Ears:
 
     def test(self, device=""):
         """Play two notes at an output, or at the first one that is on. Returns whether that worked."""
-        device = device or next(iter(self.sounds.outputs([device for device, _ in self.speakers])), "")
+        device = device or next(iter(self.sounds.outputs(self.speakers)), "")
         return bool(device) and play_test(device)
 
     def click(self, on):
@@ -327,8 +326,8 @@ class Ears:
 
     def outputs(self):
         with self._lock:
-            on = self.sounds.outputs([device for device, _ in self.speakers])
-            return [{"id": device, "name": name, "on": device in on, "open": device in self._players, "failed": self.failed(device), **self.sounds.way(device)} for device, name in self.speakers]
+            on = self.sounds.outputs(self.speakers)
+            return [{"id": device, "name": name, "on": device in on, "open": device in self._players, "failed": self.failed(device), **self.sounds.way(device)} for device, name, _ in self.speakers]
 
     def meters(self):
         """What moves all the time: [left, right, how much the compressor holds it back, how often it was too loud] for each input and output, and the sum."""
@@ -345,7 +344,7 @@ class Ears:
         return {
             "now": self.source.input._asdict() if self.source else None, "auto": self.sounds.auto, "wanted": studio.input,
             "strangers": [{"id": sound.id, "name": sound.name} for sound in self.found if sound.kind == "computer" and sound.id not in studio.computers],
-            "channels": self.channels(), "outputs": self.outputs(), "master": self.sounds.master, "clicks": self._clicking,
+            "channels": self.channels(), "outputs": self.outputs(), "usual": self.sounds.out is None, "master": self.sounds.master, "clicks": self._clicking,
             "bluetooth": bool(bluetooth and bluetooth.ready), "visible": bluetooth.visible if bluetooth else 0,
             "phones": [{"id": address, "name": name, "on": on} for address, name, on in (bluetooth.paired if bluetooth else ())],
         }

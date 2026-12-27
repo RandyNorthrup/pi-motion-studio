@@ -31,7 +31,7 @@ class Meter(C.Structure):
     """What the mixer has measured, see sound.c."""
 
     _fields_ = [("peak", C.c_float * 2), ("loud", C.c_float), ("held", C.c_float), ("clips", C.c_int32), ("heard", C.c_int32), ("stock", C.c_int32), ("gaps", C.c_int32),
-                ("quiet", C.c_float), ("over", C.c_int32), ("deaf", C.c_float), ("lively", C.c_float)]
+                ("quiet", C.c_float), ("over", C.c_int32), ("deaf", C.c_float), ("lively", C.c_float), ("wanted", C.c_int32), ("late", C.c_int32)]
 
 
 def _load():

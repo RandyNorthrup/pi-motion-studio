@@ -40,12 +40,12 @@ from motion_studio.app import Show
 from motion_studio.auth import AuthManager
 from motion_studio.gfx import GfxEngine
 from motion_studio.lightshow import finder, inputs, library, media, shows
-from motion_studio.lightshow.ears import Ears, Music
+from motion_studio.lightshow.ears import Ears
 from motion_studio.lightshow.mapdesk import LAYERS, MAPPING, MOVEMENT, ZONES
-from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.sync.hub import Sync
 from motion_studio.studio import Studio
 from motion_studio.web import mapping as actions, server as web
+from band import LINE, Band
 from stagehand import Pad, Player
 from test_finder import Room
 
@@ -57,19 +57,6 @@ SHAPES = ("figure", "star", WAVES), ("text", "D", SCALES), ("text", "J", GOLD), 
 EDITOR = (0.4, 0.14, 0.2, 0.36), (0.05, 0.12, 0.12, 0.4), (0.19, 0.12, 0.1, 0.4), (0.76, 0.14, 0.18, 0.32)     # where they stand: above the strip of the editor,
 PARADE = (0.24, 0.1, 0.16, 0.28), (0.06, 0.44, 0.2, 0.48), (0.29, 0.44, 0.16, 0.48), (0.71, 0.1, 0.16, 0.28)    # and all over the projection
 PASSWORD = "blue-lamp-7"        # noqa: S105  # an invented one, for the picture of the first start
-SOUNDS = [Input("line", "USB Audio Interface", "line"), Input("webcam", "HD Webcam", "camera"), Input("pc", "DJ-LAPTOP", "computer")]
-
-
-class Cable:
-    """An audio input that made-up music comes out of."""
-
-    works, heard, ahead = True, True, None
-
-    def __init__(self, sound):
-        self.music = Music()
-        self.input, self.listen, self.close = sound, lambda dt, _ago=0.0: self.music.listen(dt), lambda: None
-
-
 class Scene:
     """A running studio with invented things around it."""
 
@@ -85,12 +72,10 @@ class Scene:
         web.load_wifi_info = overlays.load_wifi_info = lambda: dict(WIFI)
         self.gfx = GfxEngine(hidden=True, vsync=False)
         self.studio = Studio()
-        self.studio.computers["pc"] = "DJ-LAPTOP"
         self.studio.home, self.studio.temperature, self.studio.power_ok = True, "52.1 °C", True
         self.studio.ears = Ears(self.studio, invent=True)
-        self.studio.ears.found, self.studio.ears.source = list(SOUNDS), Cable(SOUNDS[0])
-        self.studio.ears.link = SimpleNamespace(chosen="", close=lambda: None)
-        self.studio.ears.speakers = [("jack", "Headphones"), ("hdmi", "HDMI")]
+        self.studio.choose_input(LINE.id)
+        self.band = Band(self.studio.ears)
         self.studio.sync = Sync(self.studio, network=False)
         self.studio.clock = self.studio.sync.clock
         self.show, self.now = Show(self.studio, self.gfx, self.studio.ears), time.monotonic()
@@ -104,6 +89,7 @@ class Scene:
     def run(self, seconds, until=None):
         for _ in range(round(seconds * 60)):
             self.now += 1 / 60
+            self.band.play(1 / 60)
             self.show.frame(1 / 60, self.now)
             self.gfx.ren.present()
             if until and until():
@@ -142,6 +128,7 @@ class Scene:
         frames = []
         for number in range(round(seconds * 60)):
             self.now += 1 / 60
+            self.band.play(1 / 60)
             self.show.frame(1 / 60, self.now)
             if number % every == 0:
                 whole = self.picture()
@@ -332,7 +319,6 @@ def projection(scene):
     desk.open = ""
 
     studio.ears.bluetooth = SimpleNamespace(ready=True, visible=0, paired=[("AA", "Alex's phone", True), ("BB", "Tablet", False)], close=lambda: None, show=lambda _on: True, forget=lambda _a: True)
-    studio.input = "line"
     desk.do("sound")
     snap("sound")
     press("GUIDE")

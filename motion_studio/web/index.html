@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/effects.css">
 <link rel="stylesheet" href="/sync.css">
 <link rel="stylesheet" href="/shows.css">
+<link rel="stylesheet" href="/sound.css">
 <link rel="stylesheet" href="/help.css">
 </head>
 <body data-tab="show">
@@ -29,7 +30,7 @@
   <header class="top">
     <h1>Motion Studio</h1>
     <nav id="tabs" aria-label="Sections">
-      <button data-tab="show">Show</button><button data-tab="library">Library</button><button data-tab="mapping">Mapping</button><button data-tab="effects">Effects</button><button data-tab="system">System</button>
+      <button data-tab="show">Show</button><button data-tab="library">Library</button><button data-tab="mapping">Mapping</button><button data-tab="effects">Effects</button><button data-tab="sound">Sound</button><button data-tab="system">System</button>
     </nav>
     <button id="help">Help</button>
   </header>
@@ -57,6 +58,7 @@
       <div class="panel stack">
         <div class="line"><h3>Audio in</h3><span id="ear"></span></div>
         <div class="meter" aria-hidden="true"><i id="level"></i></div>
+        <button id="open-sound">Inputs, outputs and mixer</button>
         <label class="fader">Sensitivity <output></output><input type="range" min="25" max="400" step="25" data-setting="show_sensitivity" data-unit=" %"></label>
       </div>
 
@@ -156,6 +158,45 @@
       </div>
     </section>
 
+    <section data-page="sound" class="stack">
+      <div class="panel sound-top">
+        <div><h3>What moves the picture</h3><p id="mixer-now"></p></div>
+        <button id="mixer-auto" aria-pressed="true">Automatic</button>
+        <div class="meter" aria-hidden="true"><i id="mixer-level"></i></div>
+        <label class="fader">Sensitivity <output></output><input type="range" min="25" max="400" step="25" data-setting="show_sensitivity" data-unit=" %"></label>
+      </div>
+      <p id="mixer-none" class="problem" hidden>Nothing that gives sound is connected. Plug a recorder, an audio interface or a webcam into the Raspberry Pi and switch it on, or connect a phone below. It appears here by itself.</p>
+      <div class="desk-halves">
+        <div><div class="strip-head"><h3>What comes in</h3></div><div id="mixer-in" class="mixer"></div></div>
+        <div id="mixer-outs"><div class="strip-head"><h3>Where it comes out</h3><button id="out-usual"></button></div><div id="mixer-out" class="mixer"></div><p id="mixer-silent">Nothing comes out at the moment. Tap Speakers at an input to hear it.</p></div>
+      </div>
+      <div class="sound-more">
+        <div class="panel stack">
+          <h3>Phones, with Bluetooth</h3>
+          <p id="bluetooth-help"></p>
+          <button id="bluetooth"></button>
+          <p id="bluetooth-way" hidden></p>
+          <div id="phones" class="stack"></div>
+        </div>
+        <div id="together" class="panel stack">
+          <h3>Picture and sound together</h3>
+          <p>Play the clicks. The picture should jump exactly when you hear one. If it comes too late, move the slider to the right.</p>
+          <button id="clicks" aria-pressed="false">Play one click a second</button>
+          <label class="fader">Picture ahead of the sound <output></output><input type="range" min="-500" max="500" step="10" data-setting="sync_offset" data-unit=" ms"></label>
+        </div>
+        <div class="panel stack">
+          <h3>With a cable</h3>
+          <p>For a mixer, a guitar or a phone with a cable, plug a USB sound adapter with a line input into the Raspberry Pi. A recorder or an audio interface with USB works as well. The round jack of the Raspberry Pi only plays sound: it has nothing inside to record with.</p>
+          <p>Other apps that play on the Raspberry Pi at the same time can move the picture too. They have a strip of their own above.</p>
+          <button id="scan">Search again</button>
+        </div>
+        <div class="panel stack">
+          <h3>Music from a computer</h3>
+          <p>Start Motion Studio Link on the computer that plays the music. It is there for Windows, macOS and Linux, at github.com/RandyNorthrup/pi-motion-studio under Releases. Connect the computer to this Wi-Fi, or with a network cable.</p>
+        </div>
+      </div>
+    </section>
+
     <section data-page="system">
       <div class="panel stack">
         <h3>In front of people</h3>
@@ -169,27 +210,9 @@
         <div id="collection-meter" class="progress" role="progressbar" aria-label="Download" aria-valuemin="0" aria-valuemax="100" hidden><i id="collection-done"></i></div>
       </div>
       <div class="panel stack">
-        <h3>Audio input</h3>
-        <div id="inputs" class="choice tall"></div>
-        <p id="inputs-none" hidden>Nothing that gives sound is connected. Plug a recorder, an audio interface or a webcam into the Raspberry Pi and switch it on. It appears here by itself.</p>
-        <button id="scan">Scan again</button>
-        <p>For a cable from a mixer, plug a USB audio interface with a line input into the Raspberry Pi. Its round jack only plays sound.</p>
-      </div>
-      <div class="panel stack">
-        <h3>Phones, with Bluetooth</h3>
-        <p id="bluetooth-help"></p>
-        <button id="bluetooth"></button>
-        <p id="bluetooth-way" hidden></p>
-        <div id="phones" class="stack"></div>
-        <div id="speaker-box" class="stack">
-          <p>The phone itself is silent then. Its music comes out here:</p>
-          <div id="speakers" class="choice tall"></div>
-          <button id="speaker-test">Play a test sound</button>
-        </div>
-      </div>
-      <div class="panel stack">
-        <h3>Music from a computer</h3>
-        <p>Start Motion Studio Link on the computer that plays the music. It is there for Windows, macOS and Linux, at github.com/RandyNorthrup/pi-motion-studio under Releases. Connect the computer to this Wi-Fi, or with a network cable.</p>
+        <h3>Sound</h3>
+        <p>Audio inputs, phones with Bluetooth, the outputs and the mixer have a page of their own.</p>
+        <button id="open-sound-too">Open Sound</button>
       </div>
       <div id="sync-box" class="panel stack" hidden>
         <h3>Beat from</h3>
@@ -274,6 +297,7 @@
 <script src="/effects.js"></script>
 <script src="/mapping.js"></script>
 <script src="/shows.js"></script>
+<script src="/sound.js"></script>
 <script src="/help.js"></script>
 </body>
 </html>

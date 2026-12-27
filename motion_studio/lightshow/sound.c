@@ -69,6 +69,7 @@ typedef struct {
     float quiet;                        /* seconds since there was something to hear */
     int32_t over;                       /* whether the program at the other end has ended */
     float deaf, lively;                 /* seconds since anything has come at all, and how much of the last seconds had something to hear, 0 to 1 */
+    int32_t wanted, late;               /* frames that should be in stock, and the longest that the mixer itself has been late, in microseconds */
 } Meter;
 
 typedef struct {
@@ -454,6 +455,7 @@ static void step(Desk *desk) {
         if (!c->used) continue;
         c->meter.deaf += (float)PIECE / RATE;
         c->meter.stock = stock_size(&c->stock);
+        c->meter.wanted = c->stock.target;
         int before = c->stock.flowing, there = stock_take(&c->stock, sound, PIECE);
         c->meter.gaps += before && !c->stock.flowing;
         if (there) {
@@ -555,6 +557,7 @@ static void take_out(Output *o, int16_t *whole) {
     o->meter.gaps += before && !o->stock.flowing;
     o->meter.heard += PIECE;
     o->meter.stock = (int32_t)o->stock.usual;
+    o->meter.wanted = o->stock.target + o->stock.extra;
     for (int i = 0; i < PIECE * 2; i++) whole[i] = (int16_t)lrintf(clip(sound[i / 2][i % 2], -1, 1) * 32767.0f);
 }
 
@@ -648,6 +651,8 @@ static void *work(void *given) {
         }
         if (now - next > 0.25) next = now;      /* the computer was asleep */
         lock(desk);
+        int late = (int)((now - next) * 1e6);
+        for (int n = 0; n < OUTPUTS; n++) if (late > desk->output[n].meter.late) desk->output[n].meter.late = late;
         for (int n = 0; n < CHANNELS; n++) if (desk->channel[n].used && desk->channel[n].file >= 0) hear(&desk->channel[n]);
         while (next <= now) { step(desk); next += (double)PIECE / RATE; }
         desk->when = next - (double)PIECE / RATE;

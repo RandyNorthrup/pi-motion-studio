@@ -15,7 +15,7 @@ from motion_studio.lightshow import bluetooth, bus as system_bus, ears, link, so
 from motion_studio.lightshow.native import engine
 from motion_studio.lightshow.soundmix import PIECE as MIXED, RATE, Mixer
 from motion_studio.lightshow.sounds import PLACES, Sounds
-from motion_studio.lightshow.sources import Input
+from motion_studio.lightshow.sources import Input, Speaker
 
 
 @pytest.fixture(scope="module")
@@ -39,7 +39,8 @@ class Fake:
 
 
 WEBCAM, STEREO = Input("webcam", "Webcam", "camera"), Input("stereo", "Stereo", "line")
-PHONE, LAPTOP, INSIDE = Input("phone:1", "Phone", "phone"), Input("computer:1", "Laptop", "computer"), Input("inside", "What the Raspberry Pi plays", "inside")
+PHONE, LAPTOP, INSIDE = Input("phone:1", "Phone", "phone"), Input("computer:1", "Laptop", "computer"), Input("inside", "Other apps", "inside")
+JACK, HDMI = Speaker("jack", "Audio jack"), Speaker("hdmi", "HDMI")
 NOTE = (np.sin(np.arange(RATE) * 2 * np.pi * 441 / RATE) * 9000).astype("<i2").repeat(2).tobytes()
 
 
@@ -181,30 +182,30 @@ def test_an_input_that_cannot_be_opened(listening, monkeypatch):
 # -- where it comes out ----------------------------------------------------------------------------------
 def test_music_of_a_phone_comes_out_somewhere(listening):
     later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
-    hearing.speakers = [("pipewire", "As set in Pi Home"), ("jack", "Headphone jack"), ("hdmi", "HDMI")]
+    hearing.speakers = [Speaker("jack", "Audio jack"), Speaker("hdmi", "HDMI", usual=True), Speaker("usb", "Player")]
     later(STEREO)
     assert not hearing._players, "the sound of a cable is heard somewhere else already"
     later(STEREO, PHONE)
-    assert list(hearing._players) == ["pipewire"]
+    assert list(hearing._players) == ["hdmi"] and listening.ears.status()["usual"], "the one that Pi Home uses"
     listening.studio.choose_speaker("jack")
-    sounds.switch("hdmi", True, ["pipewire", "jack", "hdmi"])
+    sounds.switch("hdmi", True, hearing.speakers)
     later()
-    assert list(hearing._players) == ["jack", "hdmi"] and [one["on"] for one in hearing.outputs()] == [False, True, True]
+    assert sorted(hearing._players) == ["hdmi", "jack"] and [one["on"] for one in hearing.outputs()] == [True, True, False] and not hearing.status()["usual"]
     assert any(memoryview(hearing.mixer.take(1, 8)).cast("h")), "and there it is"
-    sounds.switch("pipewire", True, ["pipewire", "jack", "hdmi"])
+    sounds.switch("hdmi", False, hearing.speakers)
     later()
-    assert list(hearing._players) == ["pipewire"], "or it would come twice"
-    for wanted, real in (("off", []), ("unplugged", ["pipewire"])):
+    assert list(hearing._players) == ["jack"]
+    for wanted, real in (("off", []), ("unplugged", ["hdmi"])):
         listening.studio.choose_speaker(wanted)
         later()
         assert list(hearing._players) == real
     later(STEREO, seconds=ears.LINGER + 1)
-    assert not hearing._players and all(program.closed for program in listening.opened if program.what in ("pipewire", "jack", "hdmi")), "others may have them now"
+    assert not hearing._players and all(program.closed for program in listening.opened if program.what in ("jack", "hdmi")), "others may have them now"
 
 
 def test_a_speaker_that_does_not_play_is_tried_again_later(listening):
     hearing, tries = listening.ears, lambda: [program.what for program in listening.opened].count("jack")
-    hearing.speakers = [("jack", "Headphone jack")]
+    hearing.speakers = [Speaker("jack", "Audio jack")]
     listening.later(PHONE)
     hearing.mixer.played[0].over = True
     listening.later()
@@ -217,7 +218,7 @@ def test_a_test_sound_comes_out_where_the_music_does(listening, monkeypatch):
     played = []
     monkeypatch.setattr(ears, "play_test", lambda device: not played.append(device))
     assert not listening.ears.test() and not played, "there is no output"
-    listening.ears.speakers = [("jack", "Headphone jack"), ("hdmi", "HDMI")]
+    listening.ears.speakers = [Speaker("jack", "Audio jack"), Speaker("hdmi", "HDMI")]
     assert listening.ears.test() and listening.ears.test("hdmi") and played == ["jack", "hdmi"]
     listening.studio.choose_speaker("off")
     assert not listening.ears.test()
@@ -226,7 +227,7 @@ def test_a_test_sound_comes_out_where_the_music_does(listening, monkeypatch):
 # -- what somebody has set ---------------------------------------------------------------------------------
 def test_what_is_set_reaches_the_mixer_at_once(listening):
     hearing, sounds = listening.ears, listening.studio.sounds
-    hearing.speakers = [("jack", "Headphone jack")]
+    hearing.speakers = [Speaker("jack", "Audio jack")]
     listening.later(PHONE)
     strip, way = hearing.mixer.strips[0], hearing.mixer.ways[0]
     assert (strip.gain, strip.level, strip.gate, strip.picture, strip.speaker, way.level) == (1, 1, 0, 1, 1, 1)
@@ -252,15 +253,15 @@ def test_everything_is_as_before_after_a_restart(listening):
 
 
 def test_what_was_chosen_before_there_was_a_mixer_still_holds():
-    assert Sounds(None).auto and Sounds(None).outputs(["jack", "hdmi"]) == ["jack"]
+    assert Sounds(None).auto and Sounds(None).outputs([JACK, HDMI]) == ["jack"]
     old = Sounds(None, input="webcam", speaker="hdmi")
-    assert old.chosen == ["webcam"] and old.outputs(["jack", "hdmi"]) == ["hdmi"] and Sounds(None, speaker="off").outputs(["jack"]) == []
+    assert old.chosen == ["webcam"] and old.outputs([JACK, HDMI]) == ["hdmi"] and Sounds(None, speaker="off").outputs([JACK]) == []
 
 
 @pytest.mark.parametrize("nonsense", ["x", {"auto": 3, "places": "a", "names": [1], "strips": {"a": 5, "b": {"level": "x", "nothing": 1, "bass": 99}}, "ways": [2], "out": "jack", "master": "loud"}])
 def test_nonsense_in_the_settings_does_no_harm(nonsense):
     sounds = Sounds(nonsense)
-    assert sounds.places == [] and sounds.channel("b")["bass"] in (0, 15) and sounds.channel("b")["level"] == 0 and sounds.master == 0 and sounds.outputs(["jack"]) == ["jack"]
+    assert sounds.places == [] and sounds.channel("b")["bass"] in (0, 15) and sounds.channel("b")["level"] == 0 and sounds.master == 0 and sounds.outputs([JACK]) == ["jack"]
 
 
 def test_wrong_values_are_refused_and_change_nothing():
@@ -289,7 +290,7 @@ def test_a_device_keeps_its_place(listening):
 
 
 def test_the_meters_show_what_comes_and_what_goes(listening):
-    listening.ears.speakers = [("jack", "Headphone jack")]
+    listening.ears.speakers = [Speaker("jack", "Audio jack")]
     listening.later(PHONE, STEREO)
     meters = listening.ears.meters()
     assert meters["in"][PHONE.id][0] == pytest.approx(9000 / 32768, abs=0.01) and meters["in"]["stereo"][3] == 0
@@ -316,7 +317,7 @@ def test_the_microphone_of_a_webcam_comes_last(monkeypatch):
         Input("plughw:CARD=Series,DEV=0", "TASCAM DR Series", "line"), Input("plughw:CARD=C920,DEV=0", "HD Pro Webcam C920", "camera"),
         Input("plughw:CARD=C920_1,DEV=0", "HD Pro Webcam C920 (2)", "camera")]
     monkeypatch.setattr(sources, "MIXER", Path(__file__))
-    assert sources.sound_inputs()[-1] == INSIDE, "with PipeWire it can also hear what the Raspberry Pi plays"
+    assert sources.sound_inputs()[-1] == INSIDE, "with PipeWire it can also hear what other apps play"
 
 
 @pytest.fixture()
@@ -354,7 +355,7 @@ def programs(tmp_path, monkeypatch):
 
 def test_a_phone_is_heard_by_the_picture_and_at_the_speaker_with_real_programs(studio, eng, programs):
     hearing, loudest, until = studio.ears, 0, time.monotonic() + 10
-    hearing.found, hearing.speakers = [PHONE], [("jack", "Headphone jack")]
+    hearing.found, hearing.speakers = [PHONE], [Speaker("jack", "Audio jack")]
     hearing.tend(time.monotonic())
     line = hearing._lines[PHONE.id]
     while not hearing.mixer.heard[line.place].over and time.monotonic() < until:
@@ -371,7 +372,7 @@ def test_a_phone_is_heard_by_the_picture_and_at_the_speaker_with_real_programs(s
 
 def test_clicks_come_out_of_the_speaker_and_the_picture_gets_them_as_well(listening):
     hearing = listening.ears
-    hearing.speakers = [("jack", "Headphone jack")]
+    hearing.speakers = [Speaker("jack", "Audio jack")]
     listening.later(STEREO)
     listening.playing.clear()
     hearing.click(True)
@@ -394,7 +395,7 @@ def test_clicks_come_out_of_the_speaker_and_the_picture_gets_them_as_well(listen
 def test_the_picture_moves_when_the_music_can_be_heard(listening, monkeypatch, offset, line, phone):
     """``line`` and ``phone``: how old the sound is that the picture gets, and when the beat in it is heard."""
     asked, beats, hearing = [], [], listening.ears
-    hearing.speakers = [("jack", "Headphone jack")]
+    hearing.speakers = [Speaker("jack", "Audio jack")]
     hearing.beat = SimpleNamespace(hear=lambda _sound, when: beats.append(when), forget=lambda: None)
     listening.studio.apply({"sync_offset": offset})
     for sound, (ago, shift), ours in (STEREO, line, 0), (PHONE, phone, 1):
@@ -417,19 +418,19 @@ def eng_of(_listening):
 SINKS = [("alsa_output.usb-Player.analog-stereo", "Player"), ("pi_home_both", ""), ("alsa_output.platform-3f00b840.mailbox.stereo-fallback", "bcm2835 Headphones"), ("alsa_output.platform-3f902000.hdmi.hdmi-stereo", "vc4-hdmi")]
 
 
-def test_with_a_mixer_the_music_goes_where_pi_home_says(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("usual", "plays"), [("alsa_output.platform-3f902000.hdmi.hdmi-stereo", [True, False, False]), ("pi_home_both", [True, True, False]), ("gone", [False] * 3), (None, [False] * 3)])
+def test_the_music_goes_where_pi_home_says(monkeypatch, tmp_path, usual, plays):
     things = [{"info": {"props": {"media.class": "Audio/Sink", "node.name": name, "alsa.card_name": card}}} for name, card in SINKS]
-    things += [{"info": None}, {}, {"info": {"props": {"media.class": "Audio/Source", "node.name": "webcam"}}}, {"info": {"props": {"media.class": "Audio/Sink", "node.name": "no; good"}}}]
+    things += [{"metadata": [{"key": "default.audio.source", "value": {"name": "webcam"}}, {"key": "default.audio.sink", "value": {"name": usual} if usual else "nonsense"}]}, {"info": None}, {}, {"info": {"props": {"media.class": "Audio/Source", "node.name": "webcam"}}}, {"info": {"props": {"media.class": "Audio/Sink", "node.name": "no; good"}}}]
     monkeypatch.setattr(sources, "MIXER", tmp_path)
     monkeypatch.setattr(sources.shutil, "which", lambda name: name)
     monkeypatch.setattr(sources.subprocess, "run", lambda *_, **__: SimpleNamespace(stdout=json.dumps(things)))
-    monkeypatch.setenv("PI_HOME", "1")
     found = sources.speakers()
-    assert [name for _, name in found] == ["As set in Pi Home", "TV or monitor (HDMI)", "Audio jack", "TV and audio jack together", "Player"]
-    assert found[0][0] == "pipewire" and found[2][0] == "pipewire:NODE=alsa_output.platform-3f00b840.mailbox.stereo-fallback"
+    assert [speaker.name for speaker in found] == ["TV or monitor (HDMI)", "Audio jack", "Player"] and [speaker.usual for speaker in found] == plays
+    assert found[1].id == "pipewire:NODE=alsa_output.platform-3f00b840.mailbox.stereo-fallback"
     monkeypatch.setattr(sources, "MIXER", tmp_path / "nothing")
     monkeypatch.setattr(sources, "_listing", lambda _program: [("Headphones", "bcm2835 Headphones", 0, 0)])
-    assert sources.speakers() == [("sysdefault:CARD=Headphones", "Headphone jack")]
+    assert sources.speakers() == [("sysdefault:CARD=Headphones", "Audio jack", False)]
 
 
 # -- Bluetooth -------------------------------------------------------------------------------------------

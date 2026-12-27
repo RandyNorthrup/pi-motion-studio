@@ -17,7 +17,7 @@ from ..lightshow.touchosc import kept
 from ..overlays import ways
 from ..qr_util import make_qr_png
 from ..studio import SETTINGS
-from . import eye, mapping, shows
+from . import eye, mapping, shows, sound
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +39,8 @@ PAGES = {
     "/sync.css": (WEB_DIR / "sync.css", "text/css; charset=utf-8"),
     "/help.js": (WEB_DIR / "help.js", "text/javascript; charset=utf-8"),
     "/help.css": (WEB_DIR / "help.css", "text/css; charset=utf-8"),
+    "/sound.js": (WEB_DIR / "sound.js", "text/javascript; charset=utf-8"),
+    "/sound.css": (WEB_DIR / "sound.css", "text/css; charset=utf-8"),
     "/shows.js": (WEB_DIR / "shows.js", "text/javascript; charset=utf-8"),
     "/shows.css": (WEB_DIR / "shows.css", "text/css; charset=utf-8"),
     "/medium.ttf": (ASSETS_DIR / "fonts" / "BarlowSemiCondensed-Medium.ttf", "font/ttf"),
@@ -315,31 +317,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.json({"ok": True})
 
-    def post_audio(self, data):
-        """Choose an input or a speaker, and let phones connect."""
-        ears, action, number = self.studio.ears, data.get("action"), data.get("id")
-        names = {"": ""} | {sound.id: sound.name for sound in ears.found}
-        if action == "input" and isinstance(number, str) and number in names:
-            self.studio.choose_input(number, names[number])
-        elif action == "speaker" and number in ("", "off", *(device for device, _ in ears.speakers)):
-            self.studio.choose_speaker(number)
-        elif action == "visible" and isinstance(data.get("on"), bool):
-            if not (ears.bluetooth and ears.bluetooth.show(data["on"])):
-                self.refuse(409, "Bluetooth is not available")
-                return
-        elif action == "forget" and isinstance(number, str) and ears.bluetooth and ears.bluetooth.forget(number):
-            ears.look()
-        elif action == "scan":
-            ears.look(again=True)
-        elif action == "test":
-            if not ears.test():
-                self.refuse(409, "This output is busy, or nothing is connected to it")
-                return
-        else:
-            self.refuse(400, "This is not there any more")
-            return
-        self.json({"ok": True})
-
     def post_sync(self, data):
         """Tap, move and correct the beat, and let devices in that want to use OSC."""
         sync, action, by = self.studio.sync, data.get("action"), data.get("by")
@@ -375,11 +352,11 @@ class Handler(BaseHTTPRequestHandler):
         "/api/ways": (get_ways, False), "/api/way.png": (get_way_code, False),
         "/api/mapping": (mapping.get_mapping, False), "/api/found.jpg": (mapping.get_found, False),
         "/api/effects": (mapping.get_effects, False), "/api/forms": (mapping.get_forms, False), "/api/word": (mapping.get_word, False),
-        "/live.mp4": (eye.get_eye, False), "/api/touchosc": (get_touchosc, False), "/api/ready": (shows.get_ready, False),
+        "/live.mp4": (eye.get_eye, False), "/api/meters": (sound.get_meters, False), "/api/touchosc": (get_touchosc, False), "/api/ready": (shows.get_ready, False),
     }
     POST = {
         "/api/login": (post_login, True), "/api/link": (post_link, True), "/api/logout": (post_logout, True), "/api/password": (post_password, False),
-        "/api/config": (post_config, False), "/api/reset": (post_reset, False), "/api/lights": (post_lights, False), "/api/audio": (post_audio, False), "/api/home": (post_home, False),
+        "/api/config": (post_config, False), "/api/reset": (post_reset, False), "/api/lights": (post_lights, False), "/api/audio": (sound.post_audio, False), "/api/home": (post_home, False),
         "/api/mapping": (mapping.post_mapping, False), "/api/ready": (shows.post_ready, False),
         "/api/sync": (post_sync, False),
     }

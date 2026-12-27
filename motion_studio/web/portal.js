@@ -35,7 +35,6 @@ const KEYS = [  // what, and how: controller, keyboard, mouse
   ["Back to a default", "Press the right stick, in a menu", "Home, in a menu", ""],
 ];
 const TO_HOME = ["Home screen", "Hold the Xbox, PS or Steam button", "", ""];     // only if there is one
-const KINDS = { line: "Cable", camera: "Webcam", phone: "Bluetooth", computer: "Network" };
 const POLL = 330;         // milliseconds between two looks at the state while the show page is open. Otherwise every third.
 
 let csrf = "";
@@ -116,6 +115,7 @@ function signedOut() {
   $("gate").hidden = false;
   $("studio").hidden = true;
   showEye();
+  followMeters();
 }
 
 let word = new URLSearchParams(location.search).get("in");       // from the code on the projection
@@ -201,7 +201,7 @@ function show() {
   $("left").style.width = now.left === null || now.left === undefined ? "0" : `${now.left / status.show_seconds * 100}%`;
   $("level").style.setProperty("--level", `${Math.round((now.level || 0) * 40) * 2.5}%`);
   const sound = status.audio || {};
-  text("ear", sound.now ? sound.now.name : now.id ? "No input: made-up music" : "");
+  text("ear", sound.now ? sound.now.name : !now.id ? "" : sound.auto === false && !sound.wanted ? "Nothing, as you have chosen" : "No input: made-up music");
   text("order-help", ORDER_HELP[status.show_order] || "");
   $("cycle").hidden = status.show_order === "one";
   const staying = status.show_order === "one";
@@ -264,55 +264,6 @@ function twice(button, question, action) {
     button.textContent = question;
     setTimeout(() => { if (Date.now() >= until) button.textContent = label; }, 4050);
   };
-}
-
-/* A list of buttons that is only built again when something has come or gone. */
-function choices(id, options, chosen, action) {
-  const box = $(id), known = JSON.stringify(options);
-  if (box.dataset.options !== known) {
-    box.dataset.options = known;
-    box.replaceChildren(...options.map((option) => {
-      const button = Object.assign(document.createElement("button"), { textContent: option.name, onclick: () => audio({ action, id: option.id }) });
-      if (option.hint) button.append(Object.assign(document.createElement("small"), { textContent: option.hint }));
-      button.dataset.id = option.id;
-      return button;
-    }));
-  }
-  all("button", box).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.id === chosen)));
-}
-
-function showAudio({ now, wanted = "", inputs = [], bluetooth, visible, phones = [], speaker, speakers = [] }) {
-  const there = inputs.some((input) => input.id === wanted);
-  choices("inputs", [{ id: "", name: "Automatic", hint: now && !there ? now.name : "" }, ...inputs.map(({ id, name, kind }) => ({ id, name, hint: KINDS[kind] }))],
-    there ? wanted : "", "input");
-  const stranger = inputs.find((input) => !input.known);
-  $("stranger").hidden = !stranger;
-  if (stranger) {
-    text("stranger-name", `${stranger.name} can send its sound.`);
-    $("stranger-use").onclick = () => audio({ action: "input", id: stranger.id });
-  }
-
-  $("inputs-none").hidden = inputs.length > 0;
-  $("speaker-test").hidden = !speakers.length || speaker === "off";
-
-  text("bluetooth-help", !bluetooth ? "No Bluetooth found on this Raspberry Pi."
-    : visible ? `Open the Bluetooth settings of the phone and choose Motion Studio. ${visible} seconds left.`
-      : "The studio works like a Bluetooth speaker: play music on the phone, and it moves the picture.");
-  text("bluetooth", visible ? "Stop" : "Connect a phone");
-  $("bluetooth").hidden = !bluetooth;
-  $("bluetooth").classList.toggle("main", !visible);
-  $("bluetooth").onclick = () => audio({ action: "visible", on: !visible });
-  const box = $("phones"), known = JSON.stringify(phones);
-  if (box.dataset.known !== known) {
-    box.dataset.known = known;
-    box.replaceChildren(...phones.map(({ id, name, on }) => {
-      const line = Object.assign(document.createElement("div"), { className: "line", textContent: on ? `${name}, connected` : name });
-      line.append(Object.assign(document.createElement("button"), { textContent: "Forget", onclick: () => audio({ action: "forget", id }) }));
-      return line;
-    }));
-  }
-  $("speaker-box").hidden = !bluetooth || !phones.length;
-  choices("speakers", [...speakers, { id: "off", name: "Nowhere" }], speaker, "speaker");
 }
 
 /* The studio comes with a few visuals, and fetches the large collection if somebody wants it. */
@@ -402,6 +353,7 @@ function openTab(name) {
   if (name === "mapping" && csrf) loadMapping();
   if (name === "effects" && csrf) loadEffects();
   if (name === "system" && csrf) loadWays();
+  if (csrf) showAudio(status.audio || {});
 }
 all("#tabs button").forEach((b) => { b.onclick = () => openTab(b.dataset.tab); });
 all("[data-device]").forEach((b) => { b.onclick = () => showKeys(b.dataset.device); });
@@ -442,8 +394,6 @@ all("[data-pool]").forEach((b) => {
     loadVisuals(true);
   };
 });
-$("scan").onclick = async () => { toast("Searching…"); await audio({ action: "scan" }); };
-$("speaker-test").onclick = () => audio({ action: "test" });
 $("collection-start").onclick = () => lights({ action: "download" });
 twice($("reset"), "Tap again to reset everything", async () => {
   const { error } = await post("/api/reset");

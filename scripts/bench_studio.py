@@ -130,7 +130,7 @@ class Clock:
 
 
 time.monotonic = lambda: Clock.now
-sys.path.insert(0, str(APP))
+sys.path[:0] = [str(APP), str(APP / "tests")]
 logging.basicConfig(level=logging.ERROR)
 
 import numpy as np
@@ -205,10 +205,10 @@ from motion_studio.lightshow import library, media, native, touchosc
 from motion_studio.lightshow.ears import Ears
 from motion_studio.lightshow.mapdesk import MOVEMENT
 from motion_studio.lightshow.osc import message
-from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.sync.hub import Sync
 from motion_studio.studio import Studio
 from motion_studio.web import mapping as actions, server as web
+from band import LINE, WEBCAM, Band
 
 native.CACHE = copied or native.CACHE
 for place in config.CONFIG_FILE, auth.AUTH_FILE, auth.LOCAL_WIFI_META_FILE, library.PATH, media.FOLDER, *(() if copied else (native.CACHE,)):
@@ -228,25 +228,6 @@ def row(what, *facts):
     ROWS.append((what, facts))
 
 
-class Canned:
-    """An audio input that repeats two seconds of drums."""
-
-    works = heard = True
-
-    def __init__(self):
-        self.input, self.at = Input("line", "Invented", "line"), 0
-        t = np.arange(88200 + native.WINDOW) / 44100
-        drum = np.sin(2 * np.pi * 60 * t) * np.exp(-(t % 0.46875) * 14) + 0.15 * np.random.default_rng(1).normal(size=len(t)) * np.exp(-(t % 0.234375) * 40)
-        self.sound = np.repeat((drum * 9000).astype("<i2")[:, None], 2, 1).tobytes()
-
-    def listen(self, dt):
-        self.at = (self.at + round(dt * 44100)) % 88200
-        return self.sound[self.at * 4:(self.at + native.WINDOW) * 4]
-
-    def close(self):
-        pass
-
-
 class Scene:
     """A studio like the real one, driven by hand."""
 
@@ -256,9 +237,8 @@ class Scene:
         self.studio = studio = Studio()
         studio.home = True
         studio.ears = ears = Ears(studio, invent=True)
-        ears.source, ears.link = Canned(), SimpleNamespace(chosen="", close=lambda: None)
-        ears.found = [ears.source.input, Input("webcam", "HD Webcam", "camera")]
-        ears.speakers = [("jack", "Headphones"), ("hdmi", "HDMI")]
+        studio.choose_input(LINE.id)
+        self.band = Band(ears, (LINE, WEBCAM))
         studio.sync = sync = Sync(studio, network=False)
         sync._over.set()                                    # the beat is looked for by hand
         studio.clock, ears.beat = sync.clock, sync.tracker
@@ -283,6 +263,7 @@ class Scene:
     def frame(self, dt=1 / 60):
         Clock.now += dt
         self.sync.tick(Clock.now)
+        self.band.play(dt)
         self.show.frame(dt, Clock.now)
         self.gfx.ren.present()
 

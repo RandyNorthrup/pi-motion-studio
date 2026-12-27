@@ -18,7 +18,6 @@ STRIP = {
 }
 WAY = {"level": Number(0, OFF, 10), "mute": Switch(False), "side": Choice("both", SIDES[:4]), "late": Number(0, 0, 500)}
 MASTER = Number(0, OFF, 10)
-TOGETHER = "pipewire", "pipewire:NODE=pi_home_both"     # outputs that are made of others. One of these with one of its parts would be an echo
 MOST_KNOWN = 40                 # devices whose settings are kept
 
 
@@ -111,6 +110,14 @@ class Sounds:
                     own[name] = value
             self._say()
 
+    def restore(self, number):
+        """An input as it was in the beginning. Whether it moves the picture stays as it is."""
+        with self.lock:
+            own = self._strips.pop(number, {})
+            if own.get("picture"):
+                self._strips[number] = {"picture": True}
+            self._say()
+
     def place(self, number, name="", there=()):
         """The place of an input. A new one gets a free place, or the one of a device that is not ``there``. None if all are taken."""
         with self.lock:
@@ -183,12 +190,13 @@ class Sounds:
                 self._ways.pop(device)
             self._say()
 
-    def outputs(self, devices):
+    def outputs(self, speakers):
         """The devices that play, of those that are there. Somebody who has chosen one that is gone gets the usual one."""
         with self.lock:
             if self.out == []:
                 return []
-            return [device for device in self.out or () if device in devices] or list(devices[:1])
+            there = [speaker.id for speaker in speakers]
+            return [device for device in self.out or () if device in there] or [speaker.id for speaker in speakers if speaker.usual] or there[:1]
 
     def play_to(self, *devices):
         """Only at these outputs. Without any it is silent. ``None`` means the usual one."""
@@ -196,13 +204,10 @@ class Sounds:
             self.out = None if devices == (None,) else list(devices)
             self._say()
 
-    def switch(self, device, on, devices):
+    def switch(self, device, on, speakers):
         """One more output, or one less."""
         with self.lock:
-            now = [one for one in self.outputs(devices) if one != device]
-            if on:
-                now = [device] if device in TOGETHER else [one for one in now if one not in TOGETHER] + [device]
-            self.play_to(*now)
+            self.play_to(*(one for one in self.outputs(speakers) if one != device), *([device] if on else ()))
 
     def set_master(self, level):
         with self.lock:

@@ -22,16 +22,18 @@ from .native import WINDOW
 RATE = 44100
 PIECE = WINDOW * 4              # bytes of a piece of sound: two sides with 16 bits
 DEAF = 1.5                      # seconds without any sound data until an input counts as lost
-STOCK = {"computer": 0.03, "phone": 0.12, "line": 0.015, "camera": 0.015, "inside": 0.045, "player": 0.015}  # seconds that the mixer keeps of each, because it comes in jumps. Bluetooth is late by up to a tenth of a second now and then
+STOCK = {"computer": 0.03, "phone": 0.12, "line": 0.015, "camera": 0.015, "inside": 0.07, "player": 0.015}  # seconds that the mixer keeps of each, because it comes in jumps. Bluetooth is late by up to a tenth of a second now and then
 PATIENT = "computer", "phone", "inside"         # those send nothing while they are silent
 BUFFER = 0.14                   # seconds of music that the player has in stock
 AHEAD = 0.13                    # seconds from when music goes to the player until it can be heard, less the time that a picture takes to the display. Measured, see docs/SYNC.md
 MIXER = Path("/usr/share/alsa/alsa.conf.d/50-pipewire.conf")    # lets aplay play through PipeWire, which Pi Home sets up
+BOTH = "pi_home_both"           # its output for the TV and the audio jack together
 
-INSIDE = "What the Raspberry Pi plays"
+INSIDE = "Other apps"
 
 # ``kind`` is "computer", "phone", "line" for anything with a cable, "camera" for the simple microphone of a webcam, or "inside" for what the Raspberry Pi plays itself.
 Input = namedtuple("Input", "id name kind")
+Speaker = namedtuple("Speaker", "id name usual", defaults=(False,))         # ``usual``: it plays if nobody has chosen anything
 
 
 def _listing(program):
@@ -62,38 +64,43 @@ def sound_inputs():
 
 
 def _mixed():
-    """The outputs of PipeWire, as (device, name). It lets all programs play at once, and has one output for several speakers. Nothing without it."""
+    """The outputs of PipeWire, which lets all programs play at once. Nothing without it.
+
+    Pi Home has one more for the TV and the audio jack together. Here, both of them can be on, so that is not listed.
+    """
     if not MIXER.exists() or not shutil.which("pw-dump"):
         return []
     try:
         things = json.loads(subprocess.run(["pw-dump"], capture_output=True, timeout=5, check=True).stdout)
     except (OSError, subprocess.SubprocessError, ValueError):
         return []
-    found = []
+    found, usual = [], ""
     for thing in things:
+        for fact in thing.get("metadata") or ():
+            if fact.get("key") == "default.audio.sink" and isinstance(fact.get("value"), dict):
+                usual = fact["value"].get("name", "")
         about = (thing.get("info") or {}).get("props") or {}
         name = str(about.get("node.name", ""))
         if about.get("media.class") != "Audio/Sink" or not re.fullmatch(r"[\w.:-]+", name):
             continue
-        if name == "pi_home_both":
-            place, label = 3, "TV and audio jack together"
-        elif "hdmi" in name:
+        if name == BOTH:
+            continue
+        if "hdmi" in name:
             place, label = 1, "TV or monitor (HDMI)"
         elif "mailbox" in name or "Headphones" in str(about.get("alsa.card_name", "")):
             place, label = 2, "Audio jack"
         else:
-            place, label = 4, str(about.get("alsa.card_name") or about.get("node.description") or name)
-        found.append((place, f"pipewire:NODE={name}", label))
-    usual = "As set in Pi Home" if os.environ.get("PI_HOME") else "The usual output"
-    return [("pipewire", usual), *((device, label) for _, device, label in sorted(found))] if found else []
+            place, label = 3, str(about.get("alsa.card_name") or about.get("node.description") or name)
+        found.append((place, label, name))
+    return [Speaker(f"pipewire:NODE={name}", label, name == usual or usual == BOTH and place < 3) for place, label, name in sorted(found)]
 
 
 def speakers():
-    """Where the music of a phone can come out, as (device, name). The first one is used if nobody chooses."""
+    """Everything that sound can come out of."""
     if mixed := _mixed():
         return mixed
-    names = {"Headphones": "Headphone jack", "vc4hdmi": "HDMI", "vc4hdmi0": "HDMI", "vc4hdmi1": "HDMI 2"}
-    return list({f"sysdefault:CARD={card}": names.get(card, name) for card, name, _, _ in _listing("aplay")}.items())
+    names = {"Headphones": "Audio jack", "vc4hdmi": "HDMI", "vc4hdmi0": "HDMI", "vc4hdmi1": "HDMI 2"}
+    return [Speaker(f"sysdefault:CARD={card}", name) for card, name in {card: names.get(card, name) for card, name, _, _ in _listing("aplay")}.items()]
 
 
 def play_test(device):
