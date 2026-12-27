@@ -287,12 +287,14 @@ function showDefault(box, value) {
   box.back.hidden = value === first;
 }
 
-/* A button that has to be tapped twice. */
+/* A button that has to be tapped twice. The second half of a double tap is no answer: nobody has read the question by then. */
 function twice(button, question, action) {
   const label = button.textContent;
   let until = 0;
   button.onclick = () => {
-    if (Date.now() < until) { until = 0; button.textContent = label; action(); return; }
+    const left = until - Date.now();
+    if (left > 4000 - BOUNCE) return;
+    if (left > 0) { until = 0; button.textContent = label; action(); return; }
     until = Date.now() + 4000;
     button.textContent = question;
     setTimeout(() => { if (Date.now() >= until) button.textContent = label; }, 4050);

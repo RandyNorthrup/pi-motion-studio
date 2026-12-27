@@ -148,6 +148,31 @@ def test_a_lost_connection_is_told_and_nothing_pretends_to_work(guest):
     assert page.studio.blackout
 
 
+def test_two_quick_taps_are_no_answer_to_a_question(guest):
+    page = guest(tab="system")
+    page.studio.apply({"show_seconds": 45})
+    page.twice("Reset all settings", 200)
+    page.page.wait_for_timeout(300)
+    assert page.studio.show_seconds == 45 and page.button("Tap again to reset everything").is_visible()
+    page.tap("Tap again to reset everything")
+    page.until("status.show_seconds === 30")
+
+
+def test_two_quick_taps_do_not_close_what_the_first_one_has_opened(guest):
+    page = guest(tab="effects")
+    page.until("document.querySelector('#fx-head .main')")
+    for pause in 120, 300:
+        page.twice("Add effect", pause)
+        assert page.asked == "Add an effect" and page.studio.plans.mapping.effects == ()
+        page.rest()
+        page.tap("Close", "#map-dialog")
+        page.rest()
+    page.tap("Add effect")
+    page.page.keyboard.press("Tab")
+    page.page.keyboard.press("Enter")
+    assert page.asked == "Add an effect" and page.js("document.activeElement.textContent") == "Color", "keys count at once"
+
+
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
     page = guest()
     page.tap("Choose a show")
