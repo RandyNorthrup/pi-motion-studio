@@ -34,7 +34,7 @@ async function openReady(key) {
   const words = Object.fromEntries(show.fields.map((field) => [field.key, field.value]));
   const line = (field) => {
     if (!field.options.length) {
-      const input = el("input", { type: "text", maxLength: field.most, value: field.value === field.usual ? "" : field.value, placeholder: field.usual || "Not needed", autocomplete: "off", inputMode: field.digits ? "numeric" : "text", data: { key: field.key } });
+      const input = el("input", { type: "text", maxLength: field.most, value: field.value === field.usual ? "" : field.value, placeholder: field.usual || "Optional", autocomplete: "off", inputMode: field.digits ? "numeric" : "text", data: { key: field.key } });
       input.oninput = () => { if (field.digits) input.value = input.value.replace(/\D/g, ""); words[field.key] = input.value.trim(); };
       return el("label", {}, field.label, input);
     }
@@ -50,7 +50,7 @@ async function openReady(key) {
     }, { "aria-pressed": String(value === field.value), key: `${field.key} ${value}` })));
     return el("div", { role: "group", "aria-label": field.label }, el("span", { textContent: field.label }), box);
   };
-  const form = el("form", { className: "stack ready-words" }, ...show.fields.map(line), el("button", { className: "main", textContent: readyNow().on === key ? "Start again" : "Start" }));
+  const form = el("form", { className: "stack ready-words" }, ...show.fields.map(line), el("button", { className: "main", textContent: readyNow().on !== key ? "Start" : show.fields.length ? "Use these words" : "Start again" }));
   form.onsubmit = (e) => { e.preventDefault(); startReady(show, words); };
   openDialog(show.title, [el("img", { className: "ready-large", alt: "", src: `/ready/${key}.jpg` }), el("p", { textContent: show.about }), form, el("p", { textContent: `${show.fields.some((field) => field.key.startsWith("name")) ? "The words in the picture are examples. " : ""}The show begins at once. ${NOT_LOST}` })]);
 }
@@ -58,11 +58,12 @@ async function openReady(key) {
 async function startReady(show, words) {
   if (startReady.busy) return;
   startReady.busy = true;
+  const again = readyNow().on === show.key;
   const { error } = await post("/api/ready", { action: "start", show: show.key, words });
   startReady.busy = false;
   if (error) { toast(error); return; }
   closeDialog();
-  toast(`${show.title} begins`);
+  toast(`${show.title} begins${again ? ` again${show.fields.length ? ", with your words" : ""}` : ""}`);
   await refresh();
   openTab("show");
 }

@@ -242,6 +242,13 @@ def test_a_color_and_a_large_photo_have_a_sensible_size(bench):
 
 
 # -- what moves the knobs ----------------------------------------------------------------------------
+def test_an_angle_is_told_in_degrees_and_all_else_in_percent():
+    assert [KINDS["hue"].spoken(number, 0.25) for number in range(4)] == ["25%", "90°", "25%", "25%"]
+    assert [KINDS["move"].spoken(4, value) for value in (0, 0.5, 1)] == ["-180°", "0°", "180°"] and KINDS["gradient"].spoken(2, 0) == "-180°"
+    assert KINDS["mirror"].spoken(1, 0) == "Left"
+    assert all(knob.turn and not knob.options for kind in KINDS.values() for knob in kind.knobs if knob.label in ("Hue", "Angle", "Turn"))
+
+
 def test_movements_stay_within_their_ends_and_come_back():
     for shape in SHAPES:
         places = [wave(shape, place / 40) for place in range(400)]
