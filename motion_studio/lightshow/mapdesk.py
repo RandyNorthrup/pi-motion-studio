@@ -816,6 +816,11 @@ class MapDesk:
         dragged = np.sum([drag[2:] for drag in drags], 0) if drags and self.held and not inputs.touched else (0.0, 0.0)
         (self._bend if self.page == MOVEMENT else self._move)(x * SPEED * dt + float(dragged[0]), y * SPEED * dt + float(dragged[1]), turn * SPIN * dt, grow * GROW * dt)
 
+    def let_go(self):
+        """Neither the mouse nor a finger drags anything any more."""
+        self.grasp.clear()
+        self.held = False
+
     def _feel(self, touches):
         """Every finger on the picture has something of its own in its hand: a corner, a point of the path, or a zone. Two on one zone move, turn and size it."""
         grasp, before = self.grasp, self.mapping
