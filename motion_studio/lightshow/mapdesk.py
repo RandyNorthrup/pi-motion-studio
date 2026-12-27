@@ -20,7 +20,7 @@ from . import finder, forms, paths, shapepicker, shapes
 from .effectdesk import BLENDS_ABOUT
 from .grasp import REACH, Grasp, Sight, hit, outlines, stands
 from .helpsheet import Button
-from .mapping import BLENDS, FAR, FITS, MOST_LAYERS, MOST_ZONES, Content, Layer, Mistake, Zone, at_first, dressed, fresh_id, reformed, sent, with_form
+from .mapping import BLENDS, FAR, FITS, MOST_LAYERS, MOST_ZONES, ONLY_SHAPES, Content, Layer, Mistake, Zone, at_first, dressed, fresh_id, reformed, sent, with_form
 
 KEYS = {
     **{f"{device}{way}": way for device in ("", "pad ") for way in ("up", "down", "left", "right")},
@@ -31,7 +31,7 @@ KEYS = {
     "pad view": "blackout", ".": "blackout", "0": "blackout", "f1": "help", "h": "help", "mouse": "touch", "pad menu": "close",
     "pad home": "help", "pad r3": "default", "home": "default",
 }
-ZONES, MOVEMENT, LAYERS, MAPPING, FOUND = range(5)      # the pages. The last one is only there while somebody chooses from shapes that were found
+ZONES, MOVEMENT, LAYERS, MAPPING, FOUND = range(5)      # the pages. The last one is only there while there are shapes that were found
 PATIENCE = 120.0        # seconds until the editor closes by itself
 SPEED, SPIN, GROW = 340.0, 60.0, 0.9    # points, degrees and the power of e for each second that a stick is held
 SLOW, SOON = 0.18, 0.5  # how fast keys begin, and the seconds until they are at full speed
@@ -182,8 +182,8 @@ class MapDesk:
             ("Shapes found", (
                 Button("Shape", lambda: f"{self.offer + 1} of {len(self.offers)}", lambda: self._other_offer(1), self._other_offer, "One of the shapes that the camera has seen."),
                 Button("Use it", lambda: "Yes" if self.offer in self.taken else "No", lambda: self.taken.symmetric_difference_update({self.offer}), None, "Whether this shape becomes a zone."),
-                Button("Add", lambda: "1 zone" if len(self.taken) == 1 else f"{len(self.taken)} zones", self._take, None, "Makes zones of the shapes that you want."),
-                Button("All", lambda: "Discard", self._discard, None, "Forgets what the camera has seen."))))
+                Button("Add", lambda: "1 shape" if len(self.taken) == 1 else f"{len(self.taken)} shapes", self._take, None, "Makes zones of the shapes that you want. Your own zones stay as they are."),
+                Button("All", lambda: "Leave out", self._discard, None, "Forgets what the camera has seen."))))
 
     # -- what is chosen ------------------------------------------------------------------------------
     @property
@@ -208,6 +208,11 @@ class MapDesk:
     def level(self):
         layers = self.mapping.layers
         return self.mapping.layer(self.layer) or (layers[-1] if layers else None)
+
+    @property
+    def count(self):
+        """How many pages there are now."""
+        return FOUND + bool(self.offers)
 
     @property
     def buttons(self):
@@ -253,6 +258,15 @@ class MapDesk:
         if mapping != self.mapping:
             self.studio.plans.change(mapping, gesture)
             self._changed(gesture)
+        return True
+
+    def _add(self, mapping):
+        """Go on with a mapping that has more zones. The first one may take the place of the whole picture."""
+        first = self.mapping.kept != self.mapping.zones
+        if not self._put(mapping):
+            return False
+        if first:
+            self.studio.set_toast(ONLY_SHAPES, "good", 5.0)
         return True
 
     def _changed(self, gesture=""):
@@ -325,10 +339,10 @@ class MapDesk:
             self.corner = None
             self._try(lambda: reformed(self.mapping, self.zone.id, facts))
 
-    def _try(self, make):
+    def _try(self, make, put=None):
         """Go on with the mapping that ``make`` returns, or tell why it cannot be made."""
         try:
-            return self._put(make())
+            return (put or self._put)(make())
         except Mistake as error:
             said = str(error)
             self.studio.set_toast(said[:1].upper() + said[1:], "bad", 4.0)
@@ -347,8 +361,8 @@ class MapDesk:
     def add(self):
         """One more zone, with a shape, a letter or a word from the wall."""
         def chosen(facts):
-            known = {zone.id for zone in self.mapping.zones}
-            if self._try(lambda: with_form(self.mapping, facts, self.zone.id if self.zone else None)[0]):
+            known = {zone.id for zone in self.mapping.kept}
+            if self._try(lambda: with_form(self.mapping, facts, self.zone.id if self.zone else None)[0], self._add):
                 self.number, self.corner, self.page = next((zone.id for zone in reversed(self.mapping.zones) if zone.id not in known), self.mapping.zones[-1].id), None, 0
         self._wall("Add a shape, a letter or a number", chosen)
 
@@ -598,13 +612,13 @@ class MapDesk:
 
     def new(self):
         """One more zone, in the middle and as the chosen one."""
-        zones = self.mapping.zones
+        zones = self.mapping.kept
         if len(zones) >= MOST_ZONES:
             self.studio.set_toast(f"There is room for {MOST_ZONES} zones", "bad")
             return
         number, shape = fresh_id("z", {zone.id for zone in zones}), self.zone.shape if self.zone and self.zone.shape in PLAIN else "rectangle"
         shown = self.zone.layers if self.zone else tuple(layer.id for layer in self.mapping.layers[:1])
-        self._put(replace(self.mapping, zones=(*zones, Zone(number, f"Zone {number[1:]}", shape, shapes.rectangle(0.35, 0.3, 0.65, 0.6), layers=shown))))
+        self._add(replace(self.mapping, zones=(*zones, Zone(number, f"Zone {number[1:]}", shape, shapes.rectangle(0.35, 0.3, 0.65, 0.6), layers=shown))))
         self.number, self.corner, self.page = number, None, 0
 
     def delete(self):
@@ -670,14 +684,13 @@ class MapDesk:
 
     def _take(self):
         """Make zones of the shapes that somebody wants."""
-        zones = list(self.mapping.zones)
+        zones = list(self.mapping.kept) if self.taken else []
         shown = tuple(layer.id for layer in self.mapping.layers[:1])
-        if len(zones) == 1 and zones[0].points == shapes.UNIT:
-            zones = []      # it would cover the new ones
         for place in sorted(self.taken)[:MOST_ZONES - len(zones)]:
             number = fresh_id("z", {zone.id for zone in zones})
             zones.append(replace(self.offers[place], id=number, name=f"{SHAPE_NAMES[self.offers[place].shape]} {number[1:]}", layers=shown))
-        self._put(replace(self.mapping, zones=tuple(zones)))
+        if self.taken:
+            self._add(replace(self.mapping, zones=tuple(zones)))
         self._discard()
 
     def _discard(self):
@@ -774,10 +787,12 @@ class MapDesk:
                 button.change(1 if what == "up" else -1)
         elif what == "default":
             self.desk.to_default(button)
-        elif self.page == FOUND:
-            return
         elif what in ("page on", "page back"):
-            self.page, self.focus = (self.page + (1 if what == "page on" else -1)) % FOUND, 0
+            self.page, self.focus = (self.page + (1 if what == "page on" else -1)) % self.count, 0
+        elif self.page == FOUND and what in ("corner", "zone"):
+            self._other_offer(1)
+        elif self.page == FOUND and what not in ("undo", "redo", "new"):
+            return
         elif what == "corner":
             (self._other_stop if self.page == MOVEMENT else self._other_corner)(1)
         elif what == "zone":
@@ -804,7 +819,7 @@ class MapDesk:
             self.press("ok")
         elif 0 <= y - self.top <= STRIP:
             tab = int((x - 14) // 130)
-            if self.page != FOUND and 0 <= tab < FOUND and y < self.top + 44:
+            if 0 <= tab < self.count and y < self.top + 44:
                 self.page, self.focus = tab, 0
         elif self.page == FOUND:
             found = [place for place, zone in enumerate(self.offers) if hit(zone, x, y)]
@@ -884,16 +899,18 @@ class MapDesk:
         self.gfx.keep("zones", (self.mapping, self.zone, self.corner, offered, self.page, self.stop, held), lambda: self._draw_zones(held), alpha)
         self._dodge()
         report, pads = self.studio.stage_report, self.desk.inputs
-        load = f"Load {report['load'] * 100:.0f} %" if report else ""
+        load = f"Pi load {report['load'] * 100:.0f} %" if report else ""
         buttons = [(button.caption, button.value()) for button in self.buttons]
         about = self.buttons[min(self.focus, len(self.buttons) - 1)].about
         hand = "A finger" if pads.touched else "Left stick" if pads.pads else "W A S D"
-        shown = self.top, self.page, self.focus, load, bool(report and report["crowded"]), about() if callable(about) else about, self.desk.hint(), hand, buttons
+        shown = self.top, self.page, self.count, self.focus, load, bool(report and report["crowded"]), about() if callable(about) else about, self.desk.hint(), hand, buttons
         self.gfx.keep("strip", shown, lambda: self._draw_strip(*shown), alpha)
 
     def _draw_zones(self, held):
         chosen, busy = self.zone, {number for number, _, _ in held}
         if self.page == FOUND:
+            for zone in self.mapping.kept:
+                self.lines(zone, self._color(zone), 0.5, 2)
             for place, zone in enumerate(self.offers):
                 self.lines(zone, AMBER if place in self.taken else SOFT, 1.0, 6 if place == self.offer else 3)
         else:
@@ -938,17 +955,14 @@ class MapDesk:
         elif y < STRIP + 60 or self.top == 0 and y < H / 2 - 40:
             self.top = H - STRIP
 
-    def _draw_strip(self, top, page, focus, load, crowded, about, hint, hand, buttons):
+    def _draw_strip(self, top, page, count, focus, load, crowded, about, hint, hand, buttons):
         gfx = self.gfx
         gfx.rect(0, top, W, STRIP, PANEL, 0.95)
-        if page == FOUND:
-            gfx.text("Choose the shapes that you want to use", 22, top + 24, 26, WHITE, align=0.0)
-        else:
-            for number, (title, _) in enumerate(self.pages[:FOUND]):
-                gfx.text(title, 79 + number * 130, top + 24, 26, AMBER if number == page else SOFT)
-            moves = "the point" if page == MOVEMENT else "the zone"
-            gfx.text(f"{hand}: move {moves}     {hint}".rstrip(), W - 146, top + 24, 20, SOFT, align=1.0, fit=580)
-            gfx.text(load, W - 22, top + 24, 22, AMBER if crowded else WHITE, align=1.0)
+        for number, (title, _) in enumerate(self.pages[:count]):
+            gfx.text(title, 79 + number * 130, top + 24, 26, AMBER if number == page else SOFT)
+        does = hint if count > FOUND else f"{hand}: move {'the point' if page == MOVEMENT else 'the zone'}     {hint}".rstrip()     # there is no room for all of it
+        gfx.text("Touch or click the shapes that you want" if page == FOUND else does, W - 172, top + 24, 20, SOFT, align=1.0, fit=1074 - 130 * count)
+        gfx.text(load, W - 22, top + 24, 22, AMBER if crowded else WHITE, align=1.0)
         gfx.text(gfx.told(about, buttons[min(focus, len(buttons) - 1)][1], 25, self.place - 16), 22, top + 57, 24, WHITE, align=0.0, fit=W - 44)
         for number, (caption, value) in enumerate(buttons):
             x, here = self._at(number), number == focus

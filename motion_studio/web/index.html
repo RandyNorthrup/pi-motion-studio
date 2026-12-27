@@ -112,12 +112,14 @@
         <div id="map-on" class="choice" role="group" aria-label="Mapping"><button data-on="false">Mapping off</button><button data-on="true">Mapping on</button></div>
         <button id="map-undo">Undo</button><button id="map-redo">Redo</button>
         <button id="map-saved">Save or load</button><button id="map-find">Find shapes</button>
-        <div class="map-load"><span>Load</span><div class="meter" aria-hidden="true"><i id="map-load"></i></div><b id="map-percent"></b></div>
+        <div class="map-load"><span>Pi load</span><div class="meter" aria-hidden="true"><i id="map-load"></i></div><b id="map-percent"></b></div>
       </div>
-      <p id="map-off" class="problem" hidden>The mapping is off: the projection shows one visual on the whole surface. Press Mapping on to see your zones.</p>
-      <p id="map-crowded" class="problem" role="status" hidden>These layers are more than the Raspberry Pi can move in time. They are already as small as they can be. Turn one off, or let it show a picture or a color.</p>
       <div class="map-stage" data-eye>
         <svg id="map-canvas" tabindex="0" role="application" aria-label="Zones on the projection. Arrow keys move the chosen zone or corner."></svg>
+        <div class="map-notes">
+          <p id="map-off" hidden></p>
+          <p id="map-crowded" role="status" hidden>Too much for the Raspberry Pi. Turn a layer off, or let it show a picture or a color.</p>
+        </div>
         <div class="map-tools">
           <button id="map-zoom">Zoom</button>
           <button id="map-figure" aria-label="Add a ready shape">+ Shape</button><button id="map-text" aria-label="Add letters or a number">+ Text</button>
@@ -134,7 +136,7 @@
     </section>
 
     <section data-page="effects" class="effects">
-      <div id="fx-off" class="problem line" hidden><span>The mapping is off: the projection shows one visual on the whole surface, so only the effects of everything work. Layers and the crossfader need the mapping.</span><button id="fx-zones">Mapping on</button></div>
+      <div id="fx-off" class="problem line" hidden><span id="fx-told"></span><button id="fx-zones">Mapping on</button></div>
       <div class="screen only-eye" data-eye></div>
       <div class="fx-main">
         <div id="fx-whose" class="chips" role="group" aria-label="Whose effects"></div>

@@ -59,10 +59,16 @@ function meant(e, at) {
 /* The zone on top at a place. One that covers everything is only the ground below the others until somebody chooses it. */
 const topOf = (zones) => zones.find((id) => !covers(zone(id))) || "";
 
+/* The number of the shape that the camera has found at a place, the one on top of all, or null. */
+function offerAt(e) {
+  const node = document.elementsFromPoint(e.clientX, e.clientY).map((each) => each.closest("#map-canvas [data-offer]")).find(Boolean);
+  return node ? Number(node.dataset.offer) : null;
+}
+
 /* ---------- fingers and the mouse ---------- */
 function pointerDown(e) {
   const touch = e.pointerType === "touch";
-  if (e.button || offers?.zones.length || touch && Math.max(e.width, e.height) > PALM) return;
+  if (e.button || touch && Math.max(e.width, e.height) > PALM) return;
   if (touch && e.isPrimary && busy()) letGo();        // the first finger of all, so the others have gone without a word
   touching = touch;
   pull();
@@ -74,12 +80,17 @@ function pointerDown(e) {
   const kind = place === null ? "" : near.kind.includes("stop") ? "stop" : "corner";
   const id = kind ? near.id : !touch ? zones[0] || "" : zones.includes(zoneId) ? zoneId : topOf(zones);
   const grip = hands.down(e.pointerId, at, e.timeStamp / 1000, { zone: id, zones, chosen: zoneId, corner: kind === "corner" ? place : null, stop: kind === "stop" ? place : null });
-  hands.fingers.get(e.pointerId).touch = touch;
-  if (grip.zone || !touch && grip.kind === "ground") chooseZone(grip.zone, grip.kind === "corner" ? grip.place : null, grip.kind === "stop" ? grip.place : null);
+  const finger = Object.assign(hands.fingers.get(e.pointerId), { touch, offer: kind ? null : offerAt(e) });
+  if (finger.offer === null) takeUp(grip, touch);
   canvas.focus({ preventScroll: true });
   try { canvas.setPointerCapture(e.pointerId); } catch { /* the pointer is gone already */ }
-  if (grip.zone && grip.kind !== "stop") act("point", { zone: zoneId, corner });
   drawMapping();
+}
+
+/* What somebody has in the hand is the chosen one from now on. */
+function takeUp(grip, touch) {
+  if (grip.zone || !touch && grip.kind === "ground") chooseZone(grip.zone, grip.kind === "corner" ? grip.place : null, grip.kind === "stop" ? grip.place : null);
+  if (grip.zone && grip.kind !== "stop") act("point", { zone: zoneId, corner });
 }
 
 function chooseZone(id, place = null, point = null) {
@@ -92,6 +103,10 @@ function pointerMove(e) {
   if (!finger) return;
   free = e.altKey;
   hands.move(e.pointerId, spotOf(e), finger.touch ? SLACK * fullScale() : MOUSE_SLACK, !finger.touch);
+  if (finger.offer !== null && finger.moved) {      // no tap on a found shape, but a drag of what lies below it
+    finger.offer = null;
+    takeUp(hands.of(e.pointerId), finger.touch);
+  }
   coming ||= requestAnimationFrame(() => { coming = 0; pull(); });
 }
 
@@ -100,7 +115,8 @@ function pointerUp(e) {
   if (!finger) return;
   pull();
   const [grip, tap] = hands.up(e.pointerId);
-  if (tap && finger.touch && e.type === "pointerup") tapOn(grip, finger, e.timeStamp);
+  if (tap && e.type === "pointerup" && finger.offer !== null) toggleOffer(finger.offer);
+  else if (tap && finger.touch && e.type === "pointerup") tapOn(grip, finger, e.timeStamp);
   settle();
 }
 

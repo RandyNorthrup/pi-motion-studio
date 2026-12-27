@@ -156,12 +156,16 @@ class Zone:
         return self.shape == "rectangle" and self.points == UNIT and not self.outside
 
 
+WHOLE = Zone("z1", "Everything", layers=("l1",))        # what there is at first
+ONLY_SHAPES = "Light only falls on your shapes now. Undo brings the whole picture back."
+
+
 @dataclass(frozen=True)
 class Mapping:
     """``layers`` begins with the lowest one. ``effects`` are those of everything, also while the show has the whole projection."""
 
     layers: tuple = (Layer("l1", "Show"),)
-    zones: tuple = (Zone("z1", "Everything", layers=("l1",)),)
+    zones: tuple = (WHOLE,)
     effects: tuple = ()
 
     @classmethod
@@ -177,6 +181,12 @@ class Mapping:
 
     def zone(self, number):
         return next((zone for zone in self.zones if zone.id == number), None)
+
+    @property
+    def kept(self):
+        """The zones that stay when somebody adds a shape. The one from the beginning goes, as long as it is alone and nobody has changed it:
+        it covers everything, so a shape that shows the same could not be seen. The page does so too, see ``untouched`` in mapping.js."""
+        return () if self.zones == (WHOLE,) else self.zones
 
     @cached_property
     def _chains(self):
@@ -303,14 +313,12 @@ def with_form(mapping, facts, beside=None):
     It shows what the zone ``beside`` shows. A letter comes next to the letter before. All of the picture lies in it,
     because the part of a large one that is behind a letter may well be dark.
     """
-    zones, before = mapping.zones, mapping.zone(beside)
+    zones, before = mapping.kept, mapping.zone(beside)
     if facts.get("shape") not in ("figure", "text"):
         facts = {**facts, "points": forms.corners(1.5)}
-    if len(zones) == 1 and zones[0].covers:
-        zones = ()          # it would show the same all around
     if len(zones) >= MOST_ZONES:
         raise Mistake(f"there is room for {MOST_ZONES} zones")
-    number = fresh_id("z", {zone.id for zone in mapping.zones})
+    number = fresh_id("z", {zone.id for zone in zones})
     shown = before.layers if before else tuple(layer.id for layer in mapping.layers[:1])
     name = forms.FIGURES.get(facts.get("figure"), "") or str(facts.get("text", "")) or f"{str(facts.get('shape')).title()} {number[1:]}"
     fresh, step = Zone.read({"id": number, "name": name[:40], "layers": shown, "fit": "cover" if facts.get("shape") in ("figure", "text") else "window", **facts}), len(zones) % 6 * 0.03

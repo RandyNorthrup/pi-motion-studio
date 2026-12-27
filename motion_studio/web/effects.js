@@ -10,6 +10,7 @@ let whose = "";             // the layer whose effects are open. Without one the
 let openEffect = "", openKnob = "";
 
 function loadEffects() {
+  Object.assign($("fx-off"), { hidden: true }).style.minHeight = "";
   if (!catalog) get("/api/effects").then((answer) => { catalog = answer; drawMapping(); }).catch(() => { /* the next look tries again */ });
   return loadMapping();
 }
@@ -169,7 +170,7 @@ function drawEffects() {
   if (!catalog) return;
   if (whose && !layer(whose)) whose = "";
   const { layers } = plan.mapping, up = [...layers].reverse(), now = whose ? layer(whose) : null, chain = chainOf();
-  $("fx-off").hidden = plan.on;
+  tellOff();
   const names = up.map((each) => [each.id, each.name, each.effects.length]);
   fill($("fx-whose"), JSON.stringify([whose, names, plan.mapping.effects.length]), () => [["", "Everything", plan.mapping.effects.length], ...names].map(([id, name, count]) => press(count ? `${name} · ${count}` : name,
     () => { whose = id; openEffect = openKnob = ""; drawMapping(); }, { "aria-pressed": String(id === whose), style: { "--mark": id ? colorOf(id) : "var(--bone)" }, key: `whose ${id}` })));
@@ -181,6 +182,17 @@ function drawEffects() {
   const on = (side) => up.filter((each) => each.side === side).map((each) => each.name).join(", ");
   text("fx-sides", on("a") || on("b") ? `${on("a") || "Nothing"} | ${on("b") || "Nothing"}` : "No layer has a side yet");
   showMix();
+}
+
+/* Tells that the mapping is off. Once that is on again, the box stays with other words until somebody opens the page the next time,
+   and it does not come while somebody holds something: all below it would jump, and a finger would be on something else. */
+function tellOff() {
+  const box = $("fx-off");
+  if (!plan.on && box.hidden) { if (holding.size) return; box.hidden = false; }
+  if (box.hidden) return;
+  text("fx-told", plan.on ? "The mapping is on. Layers and the crossfader work now." : "The mapping is off: the projection shows one visual on the whole surface, so only the effects of everything work. Layers and the crossfader need the mapping.");
+  $("fx-zones").setAttribute("aria-pressed", String(plan.on));
+  if (!plan.on) box.style.minHeight = `${box.offsetHeight}px`;
 }
 
 /* ---------- the crossfader ---------- */
