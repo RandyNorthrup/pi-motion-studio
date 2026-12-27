@@ -43,10 +43,13 @@ let status = {};
 let list = { pool: "all", page: 0, shown: 0, asked: 0 };
 let notes = null;         // how many notes of the studio have been shown
 const held = new Map();   // settings that are being changed: the studio may lag behind
+const told = {};          // the state as the studio has told it the last time, without what somebody has just changed here
+const SILENT = 3000;      // milliseconds without an answer until the page says so
+let heard = 0, looked = 0;                // when the last answer came, and when the page has looked the last time
 
 /* ---------- talking to the studio ---------- */
-async function get(path) {
-  const answer = await fetch(path, { cache: "no-store" });
+async function get(path, more) {
+  const answer = await fetch(path, { cache: "no-store", ...more });
   if (answer.status === 401) signedOut();
   if (answer.status === 404 && (path === "/api/status" || path === "/api/me")) location.replace("/");  // the home screen has come back, with a page of its own
   if (!answer.ok) throw new Error(`${path}: ${answer.status}`);
@@ -67,14 +70,23 @@ async function post(path, data = {}) {
   return { error: result.error || "That did not work" };
 }
 
-// Shows the change at once. Returns whether the studio has accepted it.
+// Shows the change at once, and takes it back if it does not arrive. Returns whether the studio has accepted it.
 async function change(data) {
   Object.assign(status, data);
   show();
   const { error } = await post("/api/config", data);
-  if (error) toast(error);
+  if (error) {
+    toast(error);
+    takeBack(Object.keys(data));
+  }
   await refresh();
   return !error;
+}
+
+/* What somebody has changed here has not arrived. So the page shows again what the studio has told. */
+function takeBack(names) {
+  for (const name of names) { held.delete(name); status[name] = told[name]; }
+  show();
 }
 
 async function lights(data) {
@@ -183,11 +195,23 @@ async function enter(token) {
 /* ---------- showing the state ---------- */
 async function refresh() {
   try {
-    const fresh = await get("/api/status");
+    const fresh = await get("/api/status", { signal: AbortSignal.timeout?.(5000) });      // in a Wi-Fi that is gone, a question may wait for minutes
+    heard = Date.now();
+    Object.assign(told, fresh);
     for (const [name, until] of held) if (until > Date.now()) delete fresh[name]; else held.delete(name);
     Object.assign(status, fresh);
     show();
   } catch { /* the next look tries again */ }
+  showLost();
+}
+
+/* Without an answer, the page would look as if everything were all right. */
+function showLost() {
+  const lost = Date.now() - heard > SILENT;
+  if (lost !== $("lost").hidden) return;
+  $("lost").hidden = !lost;
+  if (lost) takeBack([...held.keys()]);
+  else if (plan) loadMapping();       // what somebody has changed there meanwhile has not arrived
 }
 
 function picture(image, number) {
@@ -493,6 +517,10 @@ $("change-password").onsubmit = async (e) => {
 };
 let beats = 0;
 setInterval(() => {
+  const now = Date.now();
+  if (document.hidden || !csrf || now - looked > 1500) heard = now;       // nobody has asked, or the device has slept
+  looked = now;
+  showLost();
   if (!document.hidden && !csrf && beats++ % 4 === 0) get("/api/me").catch(() => {});
   // The meter wants quicker news than the rest.
   if (!document.hidden && csrf && document.body.dataset.tab === "system" && Date.now() - way.asked > 45000) loadWays();     // a code is good for a minute and a half

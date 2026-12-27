@@ -130,6 +130,24 @@ def test_a_visual_from_the_library_during_a_ready_show_is_asked_about(guest):
     assert page.studio.show_wish == page.js("Number(document.querySelectorAll('.visual')[2].dataset.visual)")
 
 
+def test_a_lost_connection_is_told_and_nothing_pretends_to_work(guest):
+    page = guest()
+    assert page.page.locator("#lost").is_hidden()
+    page.page.context.set_offline(True)
+    page.tap("Blackout")
+    page.until("$('toast').textContent.startsWith('No connection')")
+    page.until("$('blackout').getAttribute('aria-pressed') === 'false'")
+    page.until("!$('lost').hidden", 8)
+    assert page.page.locator("#lost").is_visible() and "Wi-Fi" in page.page.inner_text("#lost") and not page.studio.blackout
+    page.js("scrollTo(0, 400)")
+    assert page.page.locator("#lost").bounding_box()["y"] == 0, "it stays in view"
+    page.page.context.set_offline(False)
+    page.until("$('lost').hidden")
+    page.tap("Blackout")
+    page.until("status.blackout && told.blackout")
+    assert page.studio.blackout
+
+
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
     page = guest()
     page.tap("Choose a show")

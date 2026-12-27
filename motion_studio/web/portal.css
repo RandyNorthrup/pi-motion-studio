@@ -72,6 +72,8 @@ label { display: block; }
 [data-page=system] > * { break-inside: avoid; margin-bottom: 12px; }
 .problem { background: var(--panel); border-left: 5px solid var(--amber); color: var(--bone); border-radius: 6px; padding: 10px 14px; }
 #stranger button { min-height: 44px; }
+.lost { position: sticky; top: 0; z-index: 4; margin: 0 -12px; padding: 10px 16px; background: var(--amber); color: var(--black); }
+.lost:not([hidden]) ~ .pages { opacity: .5; }
 .error { color: #ff9c8f; }
 .error:empty { display: none; }
 

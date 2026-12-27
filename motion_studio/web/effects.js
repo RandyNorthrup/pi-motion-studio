@@ -213,7 +213,7 @@ async function glide(mix) {
     const place = glide.next;
     glide.next = null;
     const { error } = await post("/api/config", { mix: place });
-    if (error) toast(error);
+    if (error) { toast(error); takeBack(["mix"]); }
     await new Promise((done) => { setTimeout(done, 60); });
   }
   glide.busy = false;
