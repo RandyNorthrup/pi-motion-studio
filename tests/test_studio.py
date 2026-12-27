@@ -56,11 +56,16 @@ def test_one_setting_or_all_go_back_to_their_defaults(studio):
     studio.apply({"show_order": "loop", "show_seconds": 60, "live": True, "blackout": True})
     studio.choose_input("line", "Line in")
     studio.choose_input("computer:1", "Laptop")
+    studio.sounds.set("line", level=-12, mute=True, bass=6)
+    studio.sounds.set_way("jack", late=40)
+    studio.sounds.set_master(-20)
     studio.plans.save_as("Barn")
     studio.reset("show_order")
-    assert studio.show_order == "one" and studio.show_seconds == 60 and studio.input
+    assert studio.show_order == "one" and studio.show_seconds == 60 and studio.input and studio.sounds.master == -20
     studio.reset()
     assert {name: getattr(studio, name) for name in DEFAULTS} == {**DEFAULTS, "live": True} and not studio.input
+    line, sounds = studio.sounds.channel("line"), studio.sounds
+    assert (line["level"], line["mute"], line["bass"], sounds.way("jack")["late"], sounds.master, sounds.auto) == (0, False, 0, 0, 0, True), "the mixer as well"
     assert "Barn" in studio.plans.saved and studio.computers == {"computer:1": "Laptop"}, "what somebody has made or allowed stays"
     studio.save()
     assert Studio().show_seconds == DEFAULTS["show_seconds"]
