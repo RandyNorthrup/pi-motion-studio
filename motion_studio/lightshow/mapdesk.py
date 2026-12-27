@@ -18,6 +18,7 @@ from ..engine.render import SCREEN_H as H, SCREEN_W as W
 from ..gfx import AMBER, BLACK, KEY, PANEL, SOFT, WHITE
 from . import finder, forms, paths, shapes
 from .effectdesk import BLENDS_ABOUT
+from .grasp import REACH, Grasp, hit, outlines, stands
 from .helpsheet import Button
 from .mapping import BLENDS, FAR, FITS, MOST_LAYERS, MOST_ZONES, Content, Layer, Mistake, Zone, at_first, dressed, fresh_id, reformed, sent, with_form
 
@@ -36,7 +37,6 @@ SPEED, SPIN, GROW = 340.0, 60.0, 0.9    # points, degrees and the power of e for
 SLOW, SOON = 0.18, 0.5  # how fast keys begin, and the seconds until they are at full speed
 GESTURE = 0.8           # seconds of rest that end what one undo takes back
 STRIP, ROW = 182, 116    # the height of the strip, and where the middle of its buttons is
-REACH = 30              # points around a corner that belong to it
 STEP = 0.05
 UNDER = 0.6             # how much can be seen of the black line below each line
 SHAPE_NAMES = {"rectangle": "Rectangle", "ellipse": "Ellipse", "polygon": "Polygon"}
@@ -64,31 +64,6 @@ def color_of(layer):
     """The color of a layer by its number, and that of a zone without one."""
     digits = "".join(letter for letter in layer if letter.isdecimal())
     return COLORS[(int(digits or 1) + 11) % len(COLORS)] if layer else SOFT
-
-
-def outlines(zone):
-    """The closed lines around what is lit in a zone, in points of the display."""
-    points = shapes.pixels(zone.points)
-    if zone.shape in ("figure", "text"):
-        return forms.placed(zone)
-    if zone.shape != "ellipse":
-        return [points]
-    turn = np.linspace(0, 2 * math.pi, 48, endpoint=False)
-    return [shapes.through(shapes.perspective(points), np.stack((0.5 + np.cos(turn) / 2, 0.5 + np.sin(turn) / 2), 1))]
-
-
-def hit(zone, x, y):
-    """Whether somebody means this zone. Letters and ready shapes can be taken anywhere between their corners, because they have holes and thin parts."""
-    return inside(shapes.pixels(zone.points) if zone.shape in ("figure", "text") else outlines(zone)[0], x, y)
-
-
-def inside(points, x, y):
-    """Whether an outline surrounds a place."""
-    around = False
-    for (x1, y1), (x2, y2) in zip(points, np.roll(points, 1, 0), strict=True):
-        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
-            around = not around
-    return around
 
 
 def lines(rings, width):
@@ -128,7 +103,8 @@ class MapDesk:
         self.number, self.corner, self.layer = "", None, ""     # what is chosen: a zone, one of its corners, a layer
         self.stop, self._ready = None, -1                       # a point of the path, and which of the ready paths was the last
         self.top = H - STRIP        # the upper edge of the strip. It gets out of the way.
-        self.held = False                                       # whether the mouse drags something
+        self.held = False                                       # whether the mouse or a finger drags something
+        self.grasp = Grasp(self.studio.plans, "desk")           # what the fingers on a touch screen have
         self.offers, self.taken, self.offer, self._found = [], set(), 0, None
         self._gesture, self._moved, self._keys, self._sure = 0, 0.0, 0.0, 0.0
         self._tried = {}            # the visuals that somebody has gone through on a layer, by its number
@@ -717,8 +693,7 @@ class MapDesk:
         points = moved(zone.points)
         points[slice(None) if corner is None else corner] += (x, y)
         points = points / shapes.STAGE
-        good = shapes.convex(points) if zone.shape != "polygon" else not shapes.crossing(points) and abs(shapes.area(points)) > 1e-4
-        if not good or points.min() < -FAR or points.max() > 1 + FAR:
+        if not stands(zone.shape, points):
             return
         frame, path = zone.frame, zone.path
         if frame and corner is None:
@@ -732,7 +707,10 @@ class MapDesk:
         self._look()
         inputs = self.desk.inputs
         if self.page == FOUND:
+            self.grasp.clear()
             return
+        if inputs.touches or self.grasp.busy:
+            self._feel(inputs.touches)
         x, y = inputs.held("a", "d"), inputs.held("w", "s")
         turn, grow = inputs.held("q", "e"), inputs.held("-", "+")
         # Keys begin slowly, so that a short press is a small step.
@@ -741,8 +719,38 @@ class MapDesk:
         x, y, turn, grow = (value * fast for value in (x, y, turn, grow))
         x, y = x + inputs.stick(pygame.CONTROLLER_AXIS_LEFTX), y + inputs.stick(pygame.CONTROLLER_AXIS_LEFTY)
         turn, grow = turn + inputs.stick(pygame.CONTROLLER_AXIS_RIGHTX), grow - inputs.stick(pygame.CONTROLLER_AXIS_RIGHTY)
-        dragged = np.sum([drag[2:] for drag in drags], 0) if drags and self.held else (0.0, 0.0)
+        dragged = np.sum([drag[2:] for drag in drags], 0) if drags and self.held and not inputs.touched else (0.0, 0.0)
         (self._bend if self.page == MOVEMENT else self._move)(x * SPEED * dt + float(dragged[0]), y * SPEED * dt + float(dragged[1]), turn * SPIN * dt, grow * GROW * dt)
+
+    def _feel(self, touches):
+        """Every finger on the picture has something of its own in its hand: a corner, a point of the path, or a zone. Two on one zone move, turn and size it."""
+        grasp = self.grasp
+        if grasp.travels != (self.page == MOVEMENT):
+            grasp.clear()
+            grasp.travels = self.page == MOVEMENT
+        for what, number, x, y in touches:
+            if what == "move":
+                grasp.move(number, x, y)
+            elif what == "up":
+                self._tapped(*grasp.up(number), x, y)
+            elif not 0 <= y - self.top <= STRIP:
+                grip = grasp.down(number, x, y, self.zone.id if self.zone else "", monotonic())
+                if grip.zone:
+                    self.number = grip.zone
+                    self.corner, self.stop = (grip.place if grip.kind == kind else None for kind in ("corner", "stop"))
+        grasp.apply()
+        self.held = grasp.busy
+
+    def _tapped(self, grip, tapped, x, y):
+        """A finger that was only down for a moment chooses what is on top. Beside all zones it adds a point to the path."""
+        if grip is None or grip.kind not in ("ground", "zone") or not tapped:
+            return
+        top = self.grasp.top(x, y)
+        if self.page == MOVEMENT and self.path and not top:
+            self.add_stop((x, y))
+            return
+        self.corner = self.stop = None
+        self.number = top or self.number
 
     # -- pressing ------------------------------------------------------------------------------------------------
     def press(self, what):
@@ -793,7 +801,7 @@ class MapDesk:
             if found:
                 self.offer = found[-1]
                 self.taken.symmetric_difference_update({self.offer})
-        else:
+        elif not self.desk.inputs.touched:      # fingers: see _feel
             self._grab(x, y)
 
     def _grab(self, x, y):
@@ -862,7 +870,8 @@ class MapDesk:
 
     def draw(self, alpha):
         offered = (tuple(self.offers), frozenset(self.taken), self.offer) if self.page == FOUND else None
-        self.gfx.keep("zones", (self.mapping, self.zone, self.corner, offered, self.page, self.stop), self._draw_zones, alpha)
+        held = frozenset((grip.zone, grip.kind, grip.place) for grip in self.grasp.hands.grips)
+        self.gfx.keep("zones", (self.mapping, self.zone, self.corner, offered, self.page, self.stop, held), lambda: self._draw_zones(held), alpha)
         self._dodge()
         report, pads = self.studio.stage_report, self.desk.inputs
         load = f"Load {report['load'] * 100:.0f} %" if report else ""
@@ -872,30 +881,35 @@ class MapDesk:
         shown = self.top, self.page, self.focus, load, bool(report and report["crowded"]), about() if callable(about) else about, self.desk.hint(), hand, buttons
         self.gfx.keep("strip", shown, lambda: self._draw_strip(*shown), alpha)
 
-    def _draw_zones(self):
-        chosen = self.zone
+    def _draw_zones(self, held):
+        chosen, busy = self.zone, {number for number, _, _ in held}
         if self.page == FOUND:
             for place, zone in enumerate(self.offers):
                 self.lines(zone, AMBER if place in self.taken else SOFT, 1.0, 6 if place == self.offer else 3)
         else:
             for zone in self.mapping.zones:
                 if zone is not chosen:
-                    self.lines(zone, self._color(zone), 0.9 if zone.on else 0.4, 2)
+                    self.lines(zone, self._color(zone), 0.9 if zone.on else 0.4, 5 if zone.id in busy else 2)
             if chosen is not None:
                 self.lines(chosen, self._color(chosen), 1.0, 5)
                 if self.page == MOVEMENT:
                     if chosen.path:
-                        self.gfx.keep("path", (chosen.path, chosen.way, chosen.curved, self.stop), lambda: self._draw_path(chosen))
+                        self.gfx.keep("path", (chosen.path, chosen.way, chosen.curved, self.stop, held), lambda: self._draw_path(chosen, held))
                     return
-                for place, (x, y) in enumerate(shapes.pixels(chosen.points)):
-                    near = place == self.corner
-                    self._handle(min(W - 8, max(8, x)), min(H - 8, max(8, y)), AMBER if near else WHITE, 1.0, 30 if near else 20)
+            if self.page != MOVEMENT:
+                for zone in self.mapping.zones:
+                    if zone is chosen or zone.id in busy:
+                        self._draw_corners(zone, {place for place in range(len(zone.points)) if zone is chosen and place == self.corner or (zone.id, "corner", place) in held})
 
-    def _draw_path(self, zone):
+    def _draw_corners(self, zone, near):
+        for place, (x, y) in enumerate(shapes.pixels(zone.points)):
+            self._handle(min(W - 8, max(8, x)), min(H - 8, max(8, y)), AMBER if place in near else WHITE, 1.0, 30 if place in near else 20)
+
+    def _draw_path(self, zone, held):
         """The path and its points. The first one is where the zone rests."""
         self.line(paths.track(zone.path, zone.way == "loop", zone.curved)[0], AMBER, open_end=True)
         for place, (x, y) in enumerate(shapes.pixels(zone.path)):
-            x, y, near = min(W - 14, max(14, x)), min(H - 14, max(14, y)), place == self.stop
+            x, y, near = min(W - 14, max(14, x)), min(H - 14, max(14, y)), place == self.stop or (zone.id, "stop", place) in held
             self._handle(x, y, AMBER if near else WHITE, 1.0, 34 if near else 26)
             self.gfx.text(str(place + 1), x, y, 20, BLACK)
 

@@ -11,32 +11,34 @@
 .map-load .meter { background: var(--key); }
 
 /* the canvas */
-.map-stage { background: var(--panel); border-radius: 8px; overflow: hidden; }
+.map-stage { position: relative; background: var(--panel); border-radius: 8px; overflow: hidden; -webkit-touch-callout: none; }
+.map-loupe { position: absolute; left: 0; top: 0; box-sizing: border-box; width: 116px; height: 116px; background: #000; border: 3px solid var(--bone); border-radius: 50%; overflow: hidden; pointer-events: none; }
+.map-loupe .cross { stroke: var(--amber); stroke-width: 2; vector-effect: non-scaling-stroke; }
 #map-canvas { display: block; width: 100%; aspect-ratio: 1368 / 808; touch-action: none; user-select: none; -webkit-user-select: none; }
 #map-canvas:focus-visible { outline-offset: -2px; }
-#map-canvas .ground { fill: #000; stroke: var(--line); stroke-width: 2; }
-#map-canvas .grid { stroke: #211f1c; stroke-width: 2; fill: none; }
-#map-canvas .grid.middle { stroke: #383430; }
-#map-canvas .zone { cursor: move; }
-#map-canvas .zone .shape { stroke-width: 3; }
-#map-canvas .zone.chosen > .shape { stroke-width: 6; }
-#map-canvas .zone .box { fill: transparent; stroke-width: 0; }
-#map-canvas .zone.chosen > .box { stroke-width: 2; stroke-dasharray: 8 8; }
-#map-canvas .zone.off { opacity: .35; }
-#map-canvas text { font-weight: 600; fill: var(--bone); paint-order: stroke; stroke: #000; stroke-width: .24em; stroke-linejoin: round; pointer-events: none; }
+.map-scene .ground { fill: #000; stroke: var(--line); stroke-width: calc(2 * var(--thin, 1px)); }
+.map-scene .grid { stroke: #211f1c; stroke-width: calc(2 * var(--thin, 1px)); fill: none; }
+.map-scene .grid.middle { stroke: #383430; }
+.map-scene .zone { cursor: move; }
+.map-scene .zone .shape { stroke-width: calc(3 * var(--thin, 1px)); }
+.map-scene .zone.chosen > .shape { stroke-width: calc(6 * var(--thin, 1px)); }
+.map-scene .zone .box { fill: transparent; stroke-width: 0; }
+.map-scene .zone.chosen > .box { stroke-width: calc(2 * var(--thin, 1px)); stroke-dasharray: calc(8 * var(--thin, 1px)) calc(8 * var(--thin, 1px)); }
+.map-scene .zone.off { opacity: .35; }
+.map-scene text, #map-canvas text { font-weight: 600; fill: var(--bone); paint-order: stroke; stroke: #000; stroke-width: .24em; stroke-linejoin: round; pointer-events: none; }
 #map-canvas .reach { fill: transparent; cursor: grab; }
-#map-canvas .corner { fill: var(--bone); stroke: #000; stroke-width: 4; pointer-events: none; }
+#map-canvas .corner { fill: var(--bone); stroke: #000; stroke-width: calc(4 * var(--thin, 1px)); pointer-events: none; }
 #map-canvas .corner.chosen { fill: var(--amber); }
-#map-canvas .add { fill: #000; stroke: var(--bone); stroke-width: 3; cursor: copy; }
-#map-canvas .path { fill: none; stroke: var(--amber); stroke-width: 4; stroke-dasharray: 14 9; pointer-events: none; }
-#map-canvas .path.under { stroke: #000; stroke-width: 9; stroke-dasharray: none; opacity: .6; }
-#map-canvas .stop { fill: #000; stroke: var(--amber); stroke-width: 4; pointer-events: none; }
+#map-canvas .add { fill: #000; stroke: var(--bone); stroke-width: calc(3 * var(--thin, 1px)); cursor: copy; }
+.map-scene .path { fill: none; stroke: var(--amber); stroke-width: calc(4 * var(--thin, 1px)); stroke-dasharray: calc(14 * var(--thin, 1px)) calc(9 * var(--thin, 1px)); pointer-events: none; }
+.map-scene .path.under { stroke: #000; stroke-width: calc(9 * var(--thin, 1px)); stroke-dasharray: none; opacity: .6; }
+#map-canvas .stop { fill: #000; stroke: var(--amber); stroke-width: calc(4 * var(--thin, 1px)); pointer-events: none; }
 #map-canvas .stop.chosen { fill: var(--amber); }
 #map-canvas .stop-name { fill: var(--bone); stroke-width: 0; }
-#map-canvas .runner { fill: var(--bone); pointer-events: none; }
-#map-canvas .guide { stroke: var(--amber); stroke-width: 2; stroke-dasharray: 10 8; fill: none; pointer-events: none; }
-#map-canvas .offer { fill: rgb(255 255 255 / .06); stroke: var(--bone); stroke-width: 4; stroke-dasharray: 16 10; cursor: pointer; }
-#map-canvas .offer[aria-pressed=true] { fill: rgb(255 171 46 / .3); stroke: var(--amber); stroke-dasharray: none; }
+.map-scene .runner { fill: var(--bone); pointer-events: none; }
+.map-scene .guide { stroke: var(--amber); stroke-width: calc(2 * var(--thin, 1px)); stroke-dasharray: calc(10 * var(--thin, 1px)) calc(8 * var(--thin, 1px)); fill: none; pointer-events: none; }
+.map-scene .offer { fill: rgb(255 255 255 / .06); stroke: var(--bone); stroke-width: calc(4 * var(--thin, 1px)); stroke-dasharray: calc(16 * var(--thin, 1px)) calc(10 * var(--thin, 1px)); cursor: pointer; }
+.map-scene .offer[aria-pressed=true] { fill: rgb(255 171 46 / .3); stroke: var(--amber); stroke-dasharray: none; }
 .map-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; }
 .map-tools button { min-height: 46px; padding: 4px 12px; flex: 1 1 auto; }
 

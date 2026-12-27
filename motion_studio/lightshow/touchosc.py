@@ -25,14 +25,19 @@ import zlib
 from ..pace import easy
 from .board import FAVORITES, LAYERS, SCENES, SETLISTS, ZONES
 from .effects import KNOBS, MOST
+from .mapping import MOST_POINTS, MOST_ZONES
 from .osc import ALIVE, ASK, HELLO
 from .sync.clock import KINDS
+from .tablets import CHOSEN, FINGERS, MOST_FINGERS
 
 BLACK, PANEL, KEY = "0d0c0b", "1b1a18", "57524a"
 BONE, SOFT, AMBER = "f2efe9", "b3ada2", "ffab2e"
 # Buttons are dark until they are lit, and their light text has to stay readable in both cases.
 LIT, RED, GREEN, BLUE = "9c5a00", "b5281b", "24763c", "2b679c"
 SIZES = {"tablet": (1280, 800), "phone": (420, 860)}
+PICTURE, RIM = (1368, 808), 44  # the projection with a little around it, and how much that is: as on the page of the controls
+CORNERS, SHOWN = MOST_POINTS, ZONES     # with a handle, and zones with a name and a frame on that picture
+HANDLE, DOT, TOUCHED = 26, 8, 24    # how wide a handle and a dot of a line are, and how far around a corner a finger may be
 CORNER = 48                     # the button of the app for its menu lies in the upper right corner
 
 
@@ -227,13 +232,92 @@ def inset(area, much):
     return x + much, y + much, wide - 2 * much, high - 2 * much
 
 
+def canvas(frame):
+    """A place for many fingers. It is a control for one, and its script looks for the others, see FINGERS_SCRIPT."""
+    square = pad(frame, "", "")
+    square.osc, square.values = [], {"x": (0.5, 0), "y": (0.5, 0)}
+    square.more |= {"name": "canvas", "background": False, "cursor": False, "gridX": False, "gridY": False, "lines": False, "outline": False}
+    return square
+
+
+# A control sends the place of one finger at most, but its script finds all of them in ``self.pointers``. They go to the studio together,
+# whenever one has moved, and four times a second while they rest. A number of the app may be used again for the next finger, so here each
+# finger gets one of its own. The manual does not say what the places are counted from. The control tells where its first finger is as a
+# part of its size, so that is compared: from its own corner, from the corner of the layout, or in parts of its size.
+FINGERS_SCRIPT = f"""
+local WIDE, HIGH, LEFT, TOP, EDGE_X, EDGE_Y, REACH = @
+local chosen, order, last, sent, ends = 0, 0, 0, 0, 0
+local known, said, miss, way = {{}}, '', {{0, 0, 0, 0, 0, 0}}, 1
+
+local function place(pointer, how)
+  if how == 1 then return pointer.x / WIDE, pointer.y / HIGH end
+  if how == 2 then return (pointer.x - LEFT) / WIDE, (pointer.y - TOP) / HIGH end
+  return pointer.x, pointer.y
+end
+
+local function compare(pointer)
+  local x, y = self.values.x, self.values.y
+  if x < 0.05 or x > 0.95 or y < 0.05 or y > 0.95 then return end
+  for how = 1, 3 do
+    local a, b = place(pointer, how)
+    miss[how] = miss[how] * 0.9 + math.abs(a - x) + math.abs(b - y)
+    miss[how + 3] = miss[how + 3] * 0.9 + math.abs(a - x) + math.abs(b - 1 + y)
+  end
+  local best = {{math.min(miss[1], miss[4]), math.min(miss[2], miss[5]), math.min(miss[3], miss[6])}}
+  for how = 1, 3 do
+    if best[how] < best[way] - 0.05 then way = how end
+  end
+end
+
+function update()
+  local fingers, now = {{}}, getMillis()
+  for i = 1, #self.pointers do
+    local pointer = self.pointers[i]
+    if pointer.state ~= PointerState.END and #fingers < {MOST_FINGERS} then
+      local one = known[pointer.ID]
+      if not one or one.created ~= pointer.created then
+        last = last + 1
+        one = {{created = pointer.created, number = last}}
+        known[pointer.ID] = one
+      end
+      fingers[#fingers + 1] = {{number = one.number, pointer = pointer}}
+    end
+  end
+  if #fingers == 0 and ends == 0 then return end
+  if #fingers == 1 then compare(fingers[1].pointer) end
+  local values = {{}}
+  for i = 1, #fingers do
+    local x, y = place(fingers[i].pointer, way)
+    values[#values + 1] = {{tag = 'i', value = fingers[i].number}}
+    values[#values + 1] = {{tag = 'f', value = (x - EDGE_X) / (1 - 2 * EDGE_X)}}
+    values[#values + 1] = {{tag = 'f', value = (y - EDGE_Y) / (1 - 2 * EDGE_Y)}}
+  end
+  local saying = ''
+  for i = 1, #values do saying = saying .. string.format('%.4f ', values[i].value) end
+  if saying == said and now - sent < (#fingers == 0 and 60 or 250) then return end
+  ends = #fingers > 0 and 3 or ends - 1
+  said, sent, order = saying, now, order + 1
+  local message = {{{{tag = 'i', value = order}}, {{tag = 'i', value = chosen}}, {{tag = 'f', value = REACH}}}}
+  for i = 1, #values do message[#message + 1] = values[i] end
+  sendOSC({{'{FINGERS}', message}})
+end
+
+function onReceiveNotify(what, number)
+  if what == 'chosen' then chosen = number end
+end
+"""
+
+
 # The layout says hello every two seconds. The studio answers, and tells a new one everything. The rest is about
-# the lists of visuals and setlists: which layer they are for is known only here, so that two devices do not disturb each other.
+# the lists of visuals and setlists: which layer they are for is known only here, so that two devices do not disturb each other. It is
+# the same with the zone that has handles on the picture of the projection, which is drawn here from the corners that the studio tells.
 SCRIPT = f"""
 local PATIENCE = 3500
 local heard, asked, greeted = nil, nil, -10000
 local state, target = '', 0
 local plays, lists, lit, found = {{}}, {{}}, {{}}, {{}}
+local EDGE_LEFT, EDGE_TOP, WIDE, HIGH = @
+local zones, names, chosen, stale, seen, canvas = {{}}, {{}}, 0, false, {{}}, nil
 
 local function show(name, yes)
   if found[name] == nil then found[name] = root:findByName(name, true) or false end
@@ -256,6 +340,89 @@ local function choose(number)
   show('for the show', number == 0)
 end
 
+local function clamp(value, low, high)
+  return math.max(low, math.min(high, value))
+end
+
+-- Puts a part of the picture around a place, or takes it away.
+local function put(name, x, y, wide, high)
+  if x == nil then
+    if seen[name] ~= false then show(name, false) end
+    seen[name] = false
+    return
+  end
+  if seen[name] ~= true then show(name, true) end
+  seen[name] = true
+  local frame = found[name] and found[name].frame
+  if frame then
+    frame.x, frame.y, frame.w, frame.h = x - wide / 2, y - high / 2, wide, high
+  end
+end
+
+local function across(x) return EDGE_LEFT + clamp(x, -{RIM / 1280:.4f}, {1 + RIM / 1280:.4f}) * WIDE end
+local function down(y) return EDGE_TOP + clamp(y, -{RIM / 720:.4f}, {1 + RIM / 720:.4f}) * HIGH end
+
+local function draw()
+  stale = false
+  local points = zones[chosen] or {{}}
+  local count = math.floor(#points / 2)
+  local each = count > 0 and math.floor({CORNERS} / count) or 0
+  for i = 1, {CORNERS} do
+    if i <= count then put('corner ' .. i, across(points[2 * i - 1]), down(points[2 * i]), {HANDLE}, {HANDLE}) else put('corner ' .. i) end
+    local corner, part = 0, 0
+    if each > 1 then corner, part = math.floor((i - 1) / each), (i - 1) % each / each end
+    if part > 0 and corner < count then
+      local a, b = 2 * corner + 1, 2 * ((corner + 1) % count) + 1
+      put('dot ' .. i, across(points[a] + (points[b] - points[a]) * part), down(points[a + 1] + (points[b + 1] - points[a + 1]) * part), {DOT}, {DOT})
+    else
+      put('dot ' .. i)
+    end
+  end
+  local some = count > 0
+  for number = 1, {SHOWN} do
+    local corners = zones[number] or {{}}
+    some = some or #corners > 0
+    if #corners > 0 then
+      local left, right, top, bottom = 9, -9, 9, -9
+      for i = 1, #corners, 2 do
+        left, right = math.min(left, corners[i]), math.max(right, corners[i])
+        top, bottom = math.min(top, corners[i + 1]), math.max(bottom, corners[i + 1])
+      end
+      left, right, top, bottom = across(left), across(right), down(top), down(bottom)
+      local x, y = (left + right) / 2, (top + bottom) / 2
+      if number == chosen then put('zone ' .. number) else put('zone ' .. number, x, y, math.max(4, right - left), math.max(4, bottom - top)) end
+      -- What covers everything has its name at the upper edge, where it is not in the way of the others.
+      if right - left > WIDE * 0.98 and bottom - top > HIGH * 0.98 then y = EDGE_TOP + 16 end
+      put('name ' .. number, x, y, 130, 24)
+    else
+      put('zone ' .. number)
+      put('name ' .. number)
+    end
+  end
+  show('no zone', not some)
+  local title = root:findByName('chosen zone', true)
+  if title then title.values.text = count > 0 and (names[chosen] or 'Zone ' .. chosen) or some and 'Tap a zone' or 'No zone' end
+end
+
+local function take(number)
+  chosen, stale = number, true
+  canvas = canvas or root:findByName('canvas', true)
+  if canvas then canvas:notify('chosen', number) end
+end
+
+-- The zone before or after, among those that are there.
+local function other(by)
+  local number = chosen
+  for _ = 1, {MOST_ZONES} do
+    number = (number - 1 + by) % {MOST_ZONES} + 1
+    if zones[number] and #zones[number] > 0 then
+      take(number)
+      sendOSC({{'{CHOSEN}', {{{{tag = 'i', value = number}}}}}})
+      return
+    end
+  end
+end
+
 local function become(new)
   if state == new then return end
   state = new
@@ -275,6 +442,7 @@ function update()
   if heard and now - heard > PATIENCE then heard = nil end
   if asked and now - asked > PATIENCE then asked = nil end
   become(heard and 'there' or asked and 'ask' or 'gone')
+  if stale then draw() end
   if now - greeted > 2000 then
     greeted = now
     sendOSC('{HELLO}', heard and 0 or 1)
@@ -290,6 +458,27 @@ function onReceiveOSC(message)
   end
   heard = getMillis()
   if path == '{ALIVE}' then return true end
+  if path == '{CHOSEN}' then
+    take(value)
+    return true
+  end
+  local place, about = string.match(path, '^/zone/(%d+)/(%a+)$')
+  if about == 'points' then
+    place = tonumber(place)
+    local points, known = {{}}, zones[place] or {{}}
+    local same = #known == #message[2]      -- everything is told again and again, and most of it is nothing new
+    for i = 1, #message[2] do
+      points[i] = message[2][i].value
+      same = same and points[i] == known[i]
+    end
+    if same then return true end
+    zones[place], stale = points, true
+    if #points == 0 and place == chosen then take(0) end
+    return true
+  elseif about == 'name' then
+    place = tonumber(place)
+    if names[place] ~= value then names[place], stale = value, true end
+  end
   local number, what = 0, 'play'
   if path ~= '/show/play' then
     number, what = string.match(path, '^/layer/(%d)/(%a+)$')
@@ -307,6 +496,8 @@ end
 function onReceiveNotify(kind, number)
   if kind == 'target' then
     choose(number)
+  elseif kind == 'zone' then
+    other(number)
   elseif kind == 'show' then
     sendOSC('/layer/' .. target .. '/show', 1)
   else
@@ -703,7 +894,48 @@ class Layout:
             return fill
 
         names = "{}–{}" if self.phone else "Zones {}–{}"
-        self.pager(rest, [(names.format(first, first + count - 1), page(first)) for first in range(1, ZONES + 1, count)], size=self.inner, name="zones")
+        self.pager(rest, [*((names.format(first, first + count - 1), page(first)) for first in range(1, ZONES + 1, count)), ("Shapes", self.shapes)], size=self.inner, name="zones")
+
+    def shapes(self, area):
+        """A picture of the projection for many fingers, and which of the zones has handles. The script puts the lines and the names where they belong."""
+        _, _, wide, high = area
+        if self.phone:
+            picture, title, keys, step, words = split((0, 8, wide, high - 8), wide * PICTURE[1] / PICTURE[0], 34, 64, 64, 1, across=False, gap=10)
+        else:
+            side = (high - 8) * PICTURE[0] / PICTURE[1]
+            picture, right = split((0, 8, wide, high - 8), side, 1, gap=16)
+            title, keys, step, words = split(right, 34, 64, 64, 1, across=False, gap=10)
+        self.within(picture, self.picture)
+        self.add(label(title, "No zone", size=self.large, color=BONE, name="chosen zone"))
+        for places, kinds in (keys, (("‹", -1), ("›", 1))), (step, ("undo", "redo")):
+            for frame, kind in zip(grid(places, 2), kinds, strict=True):
+                if isinstance(kind, str):
+                    self.press(frame, f"/mapping/{kind}")
+                else:
+                    self.add(button(frame, [], color=BLUE, script=tell("zone", kind[1])))
+                    self.text(frame, kind[0], size=28, color=BONE)
+        self.text((words[0], words[1], words[2], min(words[3], 210)), "Tap a shape to choose it. One finger moves it, or one of its corners. Two fingers move, turn and size it.", lines=True, align=1)
+
+    def picture(self, area):
+        """All parts lie side by side in the file, and the script moves them. The rim is as wide as on the page of the controls."""
+        _, _, wide, high = area
+        self.add(box(area, BLACK), box((wide * RIM / PICTURE[0], high * RIM / PICTURE[1], wide * (1 - 2 * RIM / PICTURE[0]), high * (1 - 2 * RIM / PICTURE[1])), PANEL), canvas(area))
+        spots = grid(inset(area, 4), 4, SHOWN // 4, 2)
+        for number, spot in enumerate(spots, 1):
+            frame = box(spot, SOFT, 0.16, name=f"zone {number}", visible=False)
+            frame.more["outline"] = True
+            self.add(frame)
+        for number in range(1, CORNERS + 1):
+            self.add(box((number * DOT, 4, DOT, DOT), AMBER, name=f"dot {number}", visible=False))
+        for number in range(1, CORNERS + 1):
+            handle = box((number * 6, 20, HANDLE, HANDLE), BONE, name=f"corner {number}", visible=False)
+            handle.more["shape"] = 2        # a circle
+            self.add(handle)
+        for number, (x, y, w, _) in enumerate(spots, 1):
+            name = label((x, y, w, 24), "", f"/zone/{number}/name", size=self.small, color=BONE, name=f"name {number}")
+            name.more["visible"] = False
+            self.add(name)
+        self.text((20, high / 2 - 30, wide - 40, 60), "There is no zone yet. Add one in the controls.", lines=True, name="no zone")
 
     def collect(self, fill, area):
         outside, self.controls = self.controls, []
@@ -823,7 +1055,25 @@ class Layout:
         self.top()
         self.pager((0, self.bar, self.wide, self.high - self.bar), pages, size=self.tabs, bottom=self.phone)
         self.offline()
-        return Control("GROUP", (0, 0, self.wide, self.high), STILL | {"name": "Motion Studio", "script": SCRIPT}, children=self.controls)
+        whole = Control("GROUP", (0, 0, self.wide, self.high), STILL | {"name": "Motion Studio"}, children=self.controls)
+        square, left, top = _find(whole, "canvas")
+        _, _, wide, high = square.frame
+        edge = wide * RIM / PICTURE[0], high * RIM / PICTURE[1]
+        square.more["script"] = FINGERS_SCRIPT.replace("@", _numbers(wide, high, left, top, RIM / PICTURE[0], RIM / PICTURE[1], TOUCHED / (wide - 2 * edge[0])), 1)
+        whole.more["script"] = SCRIPT.replace("@", _numbers(*edge, wide - 2 * edge[0], high - 2 * edge[1]), 1)
+        return whole
+
+
+def _numbers(*values):
+    return ", ".join(map(_number, values))
+
+
+def _find(control, name, left=0.0, top=0.0):
+    """A control by its name, and where it is on the layout."""
+    left, top = left + control.frame[0], top + control.frame[1]
+    if control.more.get("name") == name:
+        return control, left, top
+    return next(filter(None, (_find(child, name, left, top) for child in control.children)), None)
 
 
 def layout(table, *, phone=False, rest=lambda: None):

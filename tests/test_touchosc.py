@@ -9,9 +9,9 @@ import zlib
 
 import pytest
 
-from motion_studio.lightshow import board, touchosc
+from motion_studio.lightshow import board, tablets, touchosc
 from motion_studio.lightshow.effects import KNOBS, MOST, Effect
-from motion_studio.lightshow.mapping import Content, Layer, Mapping
+from motion_studio.lightshow.mapping import MOST_POINTS, Content, Layer, Mapping
 from motion_studio.lightshow.osc import ALIVE, ASK, HELLO, Osc
 from motion_studio.lightshow.sync.hub import Sync
 
@@ -42,7 +42,6 @@ LEFT_OUT = {
     r"/zone/\d+/soft": "edges are set up before the show",
     r"/zone/\d+/moves": "paths are set up before the show, and a zone without one has nothing to stop",
     r"/show/number": "a fader through all numbers would be no use. Other programs type them",
-    r"/mapping/redo": "Undo is for a wrong touch during the show. The rest belongs to setting up.",
 }
 
 
@@ -155,7 +154,7 @@ def test_everything_lies_inside_and_nothing_covers_anything_else(root):
     look(root)
     for trail, page in [((), root), *pages(root)]:
         # These are only there while nothing else is.
-        hidden = {id(one) for part in page.iter("node") if written(part, "name") in ("offline", "for the show") or "/favorite/hint" in dict(addresses(part)) for one in part.iter("node")}
+        hidden = {id(one) for part in page.iter("node") if written(part, "name") in ("offline", "for the show", "no zone") or "/favorite/hint" in dict(addresses(part)) for one in part.iter("node")}
         things = [(node, box) for node, *box in flat(page) if id(node) not in hidden]
         for kinds in TOUCHED, ("LABEL", "TEXT"):
             places = [box for node, box in things if node.get("type") in kinds]
@@ -217,7 +216,7 @@ def told(studio):
     return {
         *(parameter.path for parameter in paths), *(f"{parameter.path}/text" for parameter in paths if parameter.kind != "bool"), *(f"{parameter.path}/label" for parameter in paths if parameter.named),
         *(f"{parameter.path}/{choice}" for parameter in paths for choice in parameter.choices),
-        *studio.sync._news(), *full(studio).quick(), *full(studio).slow(), *studio.board.effects(),
+        *studio.sync._news(), *full(studio).quick(), *full(studio).slow(), *studio.board.effects(), *studio.board.points(), tablets.CHOSEN,
     }
 
 
@@ -247,12 +246,13 @@ def test_the_script_only_uses_addresses_that_exist(studio, root):
     assert {"/show/play", "/layer/1/play", "/layer/1/setlist", "/layer/1/show"} <= paths
     # What the script shows and hides has to be there, once.
     names = [written(node, "name") for node in root.iter("node")]
-    wanted = ["offline", "gone", "ask", "for a layer", "for the show"]
-    for kind, first, last in ("target", 0, board.LAYERS), ("favorite", 1, board.FAVORITES), ("setlist", 1, board.SETLISTS):
-        wanted += [f"{kind} {number}" for number in range(first, last + 1)]
+    choices = [f"{kind} {number}" for kind, first, last in (("target", 0, board.LAYERS), ("favorite", 1, board.FAVORITES), ("setlist", 1, board.SETLISTS)) for number in range(first, last + 1)]
+    wanted = ["offline", "gone", "ask", "for a layer", "for the show", "canvas", "no zone", "chosen zone", *choices]
+    wanted += [f"{kind} {number}" for kind, last in (("corner", MOST_POINTS), ("dot", MOST_POINTS), ("zone", board.ZONES), ("name", board.ZONES)) for number in range(1, last + 1)]
     assert [names.count(name) for name in wanted] == [1] * len(wanted)
-    kinds = re.findall(r"root:notify\('(\w+)', (\d+)\)", "\n".join(written(node, "script") for node in root.iter("node")))
-    assert sorted(f"{kind} {number}" for kind, number in kinds if kind != "show") == sorted(name for name in wanted if name[-1].isdigit())
+    kinds = re.findall(r"root:notify\('(\w+)', (-?\d+)\)", "\n".join(written(node, "script") for node in root.iter("node")))
+    assert sorted(f"{kind} {number}" for kind, number in kinds if kind not in ("show", "zone")) == sorted(choices)
+    assert [number for kind, number in kinds if kind == "zone"] == ["-1", "1"]
 
 
 def test_every_parameter_is_there_or_left_out_for_a_reason(studio, root):

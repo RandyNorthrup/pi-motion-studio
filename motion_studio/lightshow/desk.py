@@ -578,7 +578,7 @@ class Desk:
         inputs.update(dt)
         pressed, typed, drags, wheel = inputs.take()
         self.idle = 0.0 if pressed or typed or wheel or moved else self.idle + dt
-        if self.open in ("map", "effects") and (drags or any(inputs.stick(axis) for axis in range(4))):
+        if self.open in ("map", "effects") and (drags or inputs.touches or any(inputs.stick(axis) for axis in range(4))):
             self.idle = 0.0
         under = self._behind[0] if self.open == "help" else self.open
         mapping = under in EDITORS or bool(self.pick) or under == "keys" and self.keys.back in EDITORS
@@ -674,6 +674,8 @@ class Desk:
         """Sticks, keys and the mouse move the picture, a zone of the mapping, or a knob."""
         if self.open in ("map", "effects"):
             (self.map if self.open == "map" else self.effects).steer(dt, drags)
+        if self.open != "map":
+            self.map.grasp.clear()
         inputs, steer, free = self.inputs, self.lights.steer, not self.open
         keys = inputs.held if free else lambda *_: 0
         left_x, left_y = (inputs.stick(axis) if free else 0.0 for axis in (pygame.CONTROLLER_AXIS_LEFTX, pygame.CONTROLLER_AXIS_LEFTY))
@@ -718,7 +720,7 @@ class Desk:
     def hint(self):
         """The two buttons that help everywhere."""
         if self.inputs.touched:
-            return "Tap the picture: close" if self.open == "bar" else ""
+            return {"bar": "Tap the picture: close", "map": "Two fingers: turn and size it"}.get(self.open, "")
         return f"{self.inputs.home}: help     Press right stick: default" if self.inputs.pads else "F1: help     Home: default"
 
     def _paint_bar(self, alpha, name, about, hint, live, blackout, focus, now, buttons):

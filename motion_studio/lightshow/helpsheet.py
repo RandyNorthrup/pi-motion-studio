@@ -43,10 +43,11 @@ KEYBOARD = (    # what, keyboard, mouse
     ("Bar with everything", "Enter", "Right click, or lower edge"), ("Bar while live", "Hold Enter", "Hold the right button"), ("Blackout", "Period or 0", "In the bar"),
     ("Favorite", "F", "In the bar"), ("Never show this one again", "Delete", "In the bar"), ("React more or less to the music", "Up, down", "In the bar"),
     ("Hold, loop or shuffle", "O", "In the bar"), ("Library", "L, then type", "In the bar"), ("Sound", "F3", "In the bar"), ("Effects", "F4", "In the bar"),
-    ("Mapping", "M", "In the bar"),
+    ("Mapping", "M", "In the bar"), ("Move, turn and size a shape", "W A S D, Q E, + -", "Drag it, or touch it with two fingers"),
     ("Splash of light", "B", "Click"), ("Push the picture", "W A S D", "Drag"), ("Turn and zoom, swirl", "Q E and + -, Z X", "Wheel"),
     ("Tap the tempo, move the beat", "T, and [ or ]", "In the bar"), ("Setting back to its default", "Home, in the bar", ""),
 )
+TOUCH = "On a touch screen, one finger moves", "a shape or a corner. Two fingers", "move, turn and size a shape."      # on the pages of the mapping
 _HALF = ((0, -76), (58, -80), (112, -100), (166, -92), (200, -40), (222, 40), (236, 112), (212, 150), (176, 138), (128, 72), (58, 60))
 # The signs of a PlayStation controller, as closed lines around the middle of a button.
 _ROUND = np.linspace(0, 2 * np.pi, 20, endpoint=False)
@@ -97,6 +98,8 @@ class HelpSheet:
                 gfx.plate(left + 52, y, 104, 40, KEY, alpha, 6)
                 gfx.text(names[key], left + 52, y, 22, AMBER, alpha=alpha, fit=94)
                 gfx.text(does[key], left + 118, y, 25, WHITE, align=0.0, alpha=alpha, fit=236)
+        for number, line in enumerate(TOUCH if screen.startswith("map") else ()):
+            gfx.text(line, W / 2, 584 + number * 28, 22, SOFT, alpha=alpha, fit=470)
         gfx.text(f"{names['r1']}: keyboard and mouse     Any other button: back", W / 2, H - 36, 22, SOFT, alpha=alpha)
 
     def _paint_controller(self, alpha, playstation):

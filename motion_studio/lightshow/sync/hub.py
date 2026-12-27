@@ -8,6 +8,7 @@ import time
 from ...auth import load_wifi_info, portal_address
 from ..door import Door
 from ..osc import Osc
+from ..tablets import Tablets
 from ..wire import Wire
 from .ableton import AbletonLink
 from .audio import BeatTracker
@@ -44,7 +45,8 @@ class Sync:
             for parts in self._parameters():
                 registry.add(make(*parts))
             board = studio.board
-            self.osc = Osc(self.loop, registry, self.announcer, paired=studio.osc_paired, news=[(self._news, 0.0), (board.quick, 0.1), (board.effects, 0.1), (board.slow, 1.0)])
+            self.osc = Osc(self.loop, registry, self.announcer, paired=studio.osc_paired, news=[(self._news, 0.0), (board.quick, 0.1), (board.effects, 0.1), (board.points, 0.05), (board.slow, 1.0)],
+                           tablets=Tablets(studio))
             self.osc.welcome = lambda address: self.pair(address, True)
             own = str(load_wifi_info()["bluetooth"]).removeprefix("http://")
             self.osc.near = own.rpartition(".")[0] + "." if own else ""

@@ -9,7 +9,8 @@ import time
 
 from .drive import SOURCES
 from .effects import KINDS as EFFECTS, KNOBS, MOST
-from .mapping import Content
+from .mapping import MOST_ZONES, Content
+from .tablets import points_of
 
 LAYERS, ZONES, SCENES = 8, 16, 12       # with a place on a control surface
 FAVORITES, SETLISTS = 72, 12
@@ -39,6 +40,7 @@ class Board:
     def __init__(self, studio):
         self.studio = studio
         self._library, self._changes, self._favorites, self._places = None, -1, [], {}
+        self._points = None, {}                         # what is told about the corners of a mapping
         self._effects, self._named = (None, {}), {}     # what is told about the effects of a mapping, and about each of them
 
     # -- lists that somebody chooses from ----------------------------------------------------------
@@ -216,6 +218,13 @@ class Board:
                 seen |= named[one][1]
         self._effects, self._named = (mapping, seen), named
         return seen
+
+    def points(self):
+        """The corners of all zones, for devices that show them. The same thing again until somebody moves something."""
+        mapping = self.studio.plans.mapping
+        if self._points[0] is not mapping:
+            self._points = mapping, points_of(mapping.zones, MOST_ZONES)
+        return self._points[1]
 
     def _places_of(self, path, setlist, on):
         """Where a setlist is, and what follows. ``on`` is the number of the entry that is on."""

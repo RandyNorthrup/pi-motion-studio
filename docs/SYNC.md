@@ -90,7 +90,7 @@ Nothing has to be made or changed. One file fits every studio, because the names
 | **Visuals** | Choose where, then what: up to 72 favorites and 12 setlists, for the show or for a layer. The one that is on is lit. |
 | **Layers** | A mixer with eight layers: opacity, on, blend, back and next |
 | **Effects**, on a phone **FX** | Up to six effects of everything and of each layer: on, how much, and their knobs. A knob that moves by itself shows what moves it. Below is the crossfader between A and B, and how long it takes by itself. A page for each layer puts it on a side. On a phone, the crossfader and the sides are under **Mix**. |
-| **Zones** | Opacity and on for sixteen zones, and which layers each of them shows |
+| **Zones** | Opacity and on for sixteen zones, and which layers each of them shows. **Shapes** is a picture of the projection for many fingers: see below. |
 | **Setlists**, on a phone **Sets** | What each layer plays, what follows, back, pause and go, and twelve scenes |
 | **Beat** | Tap, the first beat of the bar, half and double tempo, where the beat comes from, and how far the show is ahead of the music |
 
@@ -100,7 +100,9 @@ Colors mean something: amber is a level or a choice, green is on, red makes the 
 
 Faders and buttons follow the studio, whoever moves them. A fader moves with the finger and does not jump to it. If the studio is out of reach for a few seconds, the layout says so and what to do, and catches up by itself as soon as it is back. Several tablets and phones may take part at the same time.
 
-Favorites come in the order in which you have chosen them, so each keeps its place. Setting up stays in the controls: the shapes of zones, new layers, effects and setlists, files, audio inputs and the filter for strobes.
+On **Zones**, **Shapes**, tap a zone to choose it, or go through them with the arrows. One finger moves it, or one of its corners. Several fingers move several corners at once, and two fingers on a zone move, turn and size it. Each finger has something of its own, so two people can work on two zones. **Undo** takes back a whole gesture. The points follow when somebody moves the zone elsewhere.
+
+Favorites come in the order in which you have chosen them, so each keeps its place. Setting up stays in the controls: new zones, layers, effects and setlists, files, audio inputs and the filter for strobes.
 
 ### Addresses
 
@@ -133,6 +135,8 @@ Whoever has sent something gets every change back for the next minutes, on the p
 | `/mix/fader`, `/mix/to`, `/mix/seconds` | The crossfader, from 0 (A) to 1 (B). `/mix/to b` lets it go to that side by itself, and `/mix/seconds` is how long that takes, 0 to 60. |
 | `/layer/1/side` | `a` or `b`: the side of the crossfader that a layer is on. `always`: it is there on both sides. |
 | `/mapping/on`, `/undo`, `/redo`, `/load/1` | The mapping, and its scenes by their place in the alphabet |
+| `/map/chosen 2` | The zone with handles on this device, by its place. The projection marks it for a moment. The studio sends the same when a finger has chosen another one. |
+| `/map/fingers 17 2 0.03 1 0.25 0.5 2 0.75 0.5` | All fingers on a picture of the projection: a number that grows with each message, the chosen zone or 0, how much around a corner belongs to it as a part of the width, and for each finger its number and its place, from 0 to 1 across and down. Send it whenever a finger moves, and at least twice a second while one is down. Without fingers it lets go. |
 | `/sync/tap`, `/downbeat`, `/half`, `/double`, `/earlier`, `/later`, `/source`, `/offset`, `/tempo` | The beat |
 
 Beside the values there is something to show:
@@ -145,6 +149,7 @@ Beside the values there is something to show:
 | `/layer/1/name`, `/visual`, `/left`, `/content`, `/coming`, `/place`, `/passed` | A layer and its setlist |
 | `/effect/1/name`, `/effect/1/knob/1/name`, `/layer/1/effect/1/name` and so on | The names of effects and of their knobs. The same with `/there` is 1 if there is one. |
 | `/zone/1/name`, `/setlist/1/name`, `/mapping/load/1/name`, `/favorite/1/name` | What there is to choose from. The same with `/there` is 1 if this place is taken. |
+| `/zone/1/points` | The corners of a zone, for zones 1 to 32: across and down for each, from 0 to 1. Nothing if there is no such zone. |
 
 A program that wants to know whether the studio is there sends `/hello 1` to learn everything, and then `/hello 0` every two seconds. The studio answers with `/studio/alive`, also once a second without a question, or with `/studio/ask` if somebody has to let the device in.
 
@@ -171,7 +176,7 @@ Not every device was there to try. This is what each part has been tested agains
 | Ableton Link | The test program of Ableton's own library, two at once: within 0.5 ms in the middle and 6.2 ms at worst | Several programs over Wi-Fi |
 | mDNS | python-zeroconf. TouchOSC and VirtualDJ for Windows found the studio on the same computer. | Beside avahi on the Raspberry Pi |
 | OSC | python-osc, both ways | |
-| TouchOSC layouts | TouchOSC 1.5.5 for Windows, on the same computer as the studio: every control of both layouts was moved and compared with what the studio received, except the places of favorites after the sixth. Also what comes back, reconnecting and browsing. And a Raspberry Pi 3 Model B+ over Wi-Fi, with a script in place of the app: 6 layers, 12 zones and 72 favorites, everything answered after a third of a second, most of which is on purpose. | The app on a tablet or a phone |
+| TouchOSC layouts | TouchOSC 1.5.5 for Windows, on the same computer as the studio: every control of both layouts was moved and compared with what the studio received, except the places of favorites after the sixth. Also what comes back, reconnecting and browsing. And a Raspberry Pi 3 Model B+ over Wi-Fi, with a script in place of the app: 6 layers, 12 zones and 72 favorites, everything answered after a third of a second, most of which is on purpose. The page **Shapes** with its real scripts, but with a few lines of Lua in place of the app. | The app on a tablet or a phone, and several real fingers |
 | Pro DJ Link | Made-up packets only | Any player or mixer |
 | StagelinQ | Made-up packets only | Any player or controller |
 | OS2L | VirtualDJ 2026 for Windows, on the same computer as the studio, at 128 and 200 BPM: tempo, beat up to 17 ms off in the middle, bar, pause, the next track, and finding the studio again after a restart | Between two computers, and other programs |

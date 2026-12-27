@@ -33,6 +33,7 @@ KEYS = {
 }
 MOUSE = {1: "mouse", 2: "mouse middle", 3: "mouse right", 6: "mouse back", 7: "mouse forward"}  # SDL counts the wheel as 4 and 5
 HOLDS = {"up", "down", "left", "right", "pad up", "pad down", "pad left", "pad right", "stick up", "stick down", "stick left", "stick right", "backspace"}
+LOST = 8.0              # seconds without a word of a finger. When another one comes down after that, the first is taken for gone
 FIRST, AGAIN = 0.4, 0.11  # seconds until a held button counts again
 TAP = 0.8               # seconds until the button in the middle counts as held. That belongs to Pi Home, and a short press to the help
 DEVICES = Path("/proc/bus/input/devices")
@@ -74,6 +75,8 @@ class Inputs:
         self.began = 0, 0               # where its button went down, or the finger
         self.touched = False            # whether a finger was the last that did something
         self._finger = None             # the one that counts as the mouse
+        self._fingers = {}              # all of them: seconds since each did something, and where
+        self.touches, self._touches = [], []            # "down", "move" or "up", number, x, y of every finger before the last ``take``, and since then
         self._mouse, self._checked = False, -1e9
         self.drags = []                 # x, y, dx, dy of the mouse while its button was held
         self.wheel = 0
@@ -127,17 +130,33 @@ class Inputs:
         self.moved, self.arrow, self.touched = 0.0, arrow, not arrow
 
     def _touch(self, event):
-        """The first finger on a touch screen, or on the page of Pi Home that shows the display, is a mouse with its button held."""
-        if event.type == pygame.FINGERDOWN and self._finger is None:
-            self._finger = event.finger_id
-        if event.finger_id != self._finger:
+        """All fingers on a touch screen, or on the page of Pi Home that shows the display. The first one is a mouse with its button held as well."""
+        number, x, y = event.finger_id, event.x * SCREEN_W, event.y * SCREEN_H
+        if event.type == pygame.FINGERDOWN:
+            for other in [other for other, (silent, _) in self._fingers.items() if silent > LOST]:
+                self._lift(other, *self._fingers[other][1])
+            self._finger = number if self._finger is None else self._finger
+        elif number not in self._fingers:
             return
-        self._point((event.x * SCREEN_W, event.y * SCREEN_H), arrow=False)
+        self._fingers[number] = 0.0, (x, y)
+        self.moved = 0.0
+        if event.type == pygame.FINGERUP:
+            self._lift(number, x, y)
+            return
+        self._touches.append(("down" if event.type == pygame.FINGERDOWN else "move", number, x, y))
+        if number != self._finger:
+            return
+        self._point((x, y), arrow=False)
         if event.type == pygame.FINGERDOWN:
             self._press("mouse", finger=True)
-        elif event.type == pygame.FINGERMOTION:
-            self.drags.append((*self.pointer, event.dx * SCREEN_W, event.dy * SCREEN_H))
         else:
+            self.drags.append((*self.pointer, event.dx * SCREEN_W, event.dy * SCREEN_H))
+
+    def _lift(self, number, x, y):
+        del self._fingers[number]
+        self._touches.append(("up", number, x, y))
+        if number == self._finger:
+            self._point((x, y), arrow=False)
             self._finger = None
             self._release("mouse")
 
@@ -177,6 +196,7 @@ class Inputs:
     def update(self, dt):
         """Repeat what is held down, and let the left stick press directions and the triggers be buttons."""
         self.moved += dt
+        self._fingers = {number: (silent + dt, place) for number, (silent, place) in self._fingers.items()}
         x, y = self.stick(pygame.CONTROLLER_AXIS_LEFTX), self.stick(pygame.CONTROLLER_AXIS_LEFTY)
         for name, much in (("stick left", -x), ("stick right", x), ("stick up", -y), ("stick down", y)):
             if much > 0.5 and name not in self._held:
@@ -210,7 +230,8 @@ class Inputs:
         return self._down.get(name, 0.0) >= seconds
 
     def take(self):
-        """(what was pressed, the text, strokes of the mouse, turns of its wheel) since the last call."""
+        """(what was pressed, the text, strokes of the mouse, turns of its wheel) since the last call. ``touches`` has the same time."""
+        self.touches, self._touches = self._touches, []
         news = self.pressed, self.typed, self.drags, self.wheel
         self.pressed, self.typed, self.drags, self.wheel = [], "", [], 0
         return news
