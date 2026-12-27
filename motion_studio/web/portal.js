@@ -84,6 +84,14 @@ async function lights(data) {
   return !error;
 }
 
+/* Another visual takes a moment to load, and nobody should press twice because nothing seems to happen. */
+const asked = { id: null, until: 0 };
+function want(data) {
+  Object.assign(asked, { id: status.show?.id, until: Date.now() + 700 });      // by then the studio says so itself
+  show();
+  return lights(data);
+}
+
 async function audio(data) {
   const { error } = await post("/api/audio", data);
   if (error) toast(error);
@@ -182,8 +190,9 @@ function picture(image, number) {
 function show() {
   const now = status.show || {};
   picture($("now-picture"), now.id);
-  text("now-name", now.name ? `#${now.id}  ${now.name}` : "Loading visuals…");
-  for (const id of ["back", "next", "like", "hide"]) $(id).disabled = !now.id;
+  const coming = now.coming || asked.id === now.id && asked.until > Date.now();
+  text("now-name", !now.name ? "Loading visuals…" : coming ? "The visual that you want is loading…" : `#${now.id}  ${now.name}`);
+  for (const id of ["back", "next", "like", "hide"]) $(id).disabled = !now.id || id === "back" && now.first && !coming;
   $("like").setAttribute("aria-pressed", String(Boolean(now.liked)));
   $("blackout").setAttribute("aria-pressed", String(Boolean(status.blackout)));
   $("fade").setAttribute("aria-pressed", String(Boolean(status.fade)));
@@ -373,11 +382,14 @@ async function loadVisuals(fresh) {
 async function choose(visual) {
   if (list.pool === "hidden") {
     if (await lights({ action: "hide", id: visual.id, on: false })) { toast(`${visual.name} is back`); loadVisuals(true); }
-  } else if (await lights({ action: "show", id: visual.id })) toast("Coming up. It stays until you change it.");
+  } else if (await want({ action: "show", id: visual.id })) toast("Coming up. It stays until you change it.");
 }
 
 async function judge(action, on) {
-  if (await lights({ action, id: status.show.id, on }) && list.pool !== "all") loadVisuals(true);
+  const { id } = status.show;
+  if (!await (action === "hide" ? want : lights)({ action, id, on })) return;
+  if (action === "hide") toast(`Number ${id} will not come up anymore. It is in the library, under Hidden.`);
+  if (list.pool !== "all") loadVisuals(true);
 }
 
 /* ---------- events ---------- */
@@ -407,8 +419,8 @@ for (const box of all("[data-setting]")) {
   } else box.onclick = (e) => { if (e.target.dataset.value) change({ [name]: e.target.dataset.value }); };
 }
 $("stay").onclick = () => change({ show_order: status.show_order === "one" ? status.moving : "one" });
-$("next").onclick = () => lights({ action: "next" });
-$("back").onclick = () => lights({ action: "back" });
+$("next").onclick = () => want({ action: "next" });
+$("back").onclick = () => want({ action: "back" });
 $("blackout").onclick = () => change({ blackout: !status.blackout });
 $("fade").onclick = () => change({ fade: !status.fade });
 $("like").onclick = () => judge("like", !status.show.liked);
@@ -421,7 +433,7 @@ $("search").oninput = () => {
 // A number and Enter play this visual at once.
 $("search").onkeydown = async (e) => {
   const number = e.key === "Enter" && e.target.value.trim().match(/^#?\s*(\d{1,9})$/);
-  if (number && await lights({ action: "show", id: Number(number[1]) })) { toast(`Number ${number[1]} is coming up`); e.target.blur(); }
+  if (number && await want({ action: "show", id: Number(number[1]) })) { toast(`Number ${number[1]} is coming up`); e.target.blur(); }
 };
 all("[data-pool]").forEach((b) => {
   b.onclick = () => {

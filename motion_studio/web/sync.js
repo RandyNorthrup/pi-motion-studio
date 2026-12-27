@@ -6,6 +6,7 @@ const OSC_HELP = {
   paired: "Devices that you let in, and those that are signed in to this page. Move something on another device, and it shows up here.",
   open: "OSC knows no passwords: everybody in this network can move the show.",
 };
+let tapping = 0;          // until when somebody taps along
 let pulse = null;         // where the music is: beats at the time 0 of this page, beats in a millisecond, and beats in a bar
 
 const within = (beats, bar) => ((beats % bar) + bar) % bar;
@@ -21,7 +22,8 @@ function showSync(state) {
   $("osc-box").hidden = !state?.osc;
   if (!state) return;
   text("tempo", state.tempo ? state.tempo.toFixed(1) : "");
-  text("beat-from", state.title || "Nobody gives a beat. Tap along.");
+  text("beat-from", Date.now() < tapping && !state.tempo ? "Go on: tap with each beat" : state.title || "Nobody gives a beat. Tap along.");
+  $("downbeat").disabled = !state.tempo;
   $("track").hidden = !state.track;
   text("track", state.track ? [state.track.artist, state.track.title].filter(Boolean).join(" – ") : "");
   text("offset", `${status.sync_offset > 0 ? "+" : ""}${status.sync_offset} ms`);
@@ -100,8 +102,9 @@ function blink() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {  // portal.js is there by then
-  $("tap").onpointerdown = () => sync({ action: "tap" });
-  $("tap").onkeydown = (e) => { if (!e.repeat && (e.key === " " || e.key === "Enter")) sync({ action: "tap" }); };
+  const tap = () => { tapping = Date.now() + 2500; return sync({ action: "tap" }); };
+  $("tap").onpointerdown = tap;
+  $("tap").onkeydown = (e) => { if (!e.repeat && (e.key === " " || e.key === "Enter")) tap(); };
   $("downbeat").onclick = () => sync({ action: "downbeat" });
   all("[data-nudge]").forEach((b) => { b.onclick = () => sync({ action: "nudge", by: Number(b.dataset.nudge) }); });
   all("[data-sync]").forEach((b) => { b.onclick = () => sync({ action: b.dataset.sync }); });

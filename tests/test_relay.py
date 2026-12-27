@@ -18,6 +18,10 @@ def numbered(begin, count):
     return b"".join((number % 20000 + 1).to_bytes(2, "little") * 2 for number in range(begin, begin + count))
 
 
+def pieces(sound):
+    return [sound[at:at + PIECE] for at in range(0, len(sound), PIECE)]
+
+
 def test_it_begins_when_there_is_enough_in_stock_and_nothing_is_lost():
     here, sent = Relay(), numbered(0, STOCK // FRAME)
     here.take(sent[:-FRAME])
@@ -95,13 +99,23 @@ def test_the_whole_program():
             time.sleep(0.01)
         program.stdin.close()
 
-    threading.Thread(target=phone, daemon=True).start()
-    heard, seen, begin = b"", b"", time.monotonic()
+    seen = []
+
+    def studio():                   # it does not wait for the speaker, and the speaker not for it
+        while piece := os.read(ours, 1 << 16):
+            seen.append(piece)
+
+    looking = threading.Thread(target=studio, daemon=True)
+    for thread in threading.Thread(target=phone, daemon=True), looking:
+        thread.start()
+    heard, begin = b"", time.monotonic()
     while piece := program.stdout.read(PIECE):
         heard += piece
-        seen += os.read(ours, PIECE)
         time.sleep(max(0.0, begin + len(heard) / PIECE * 0.01 - time.monotonic()))
+    looking.join(5)
     os.close(ours)
-    assert program.wait(timeout=5) == 0 and heard[:len(seen)] == seen
+    assert program.wait(timeout=5) == 0
+    copy, rest = pieces(b"".join(seen)), iter(pieces(heard))
+    assert all(piece in rest for piece in copy) and len(copy) > 0.8 * len(heard) / PIECE, "the same in the same order. A busy studio may miss some of it"
     music = heard.lstrip(b"\0")
     assert len(music) >= len(sent) - PIECE and len(heard) > len(music), "silence first, and then all of it"

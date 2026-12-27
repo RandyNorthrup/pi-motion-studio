@@ -278,6 +278,7 @@ class LightShow(Player):
             "id": picture.id if picture else None, "name": picture.name if picture else "", "liked": bool(picture and picture.id in self.library.liked),
             "left": None if self.now is None or self.studio.show_order == "one" else max(0, round(self.studio.show_seconds - self.now.age)),
             "level": round(self.ears.loudness.level, 2), "own": self.library.own,
+            "coming": self._asked and (self._coming is not None or self._getting_ready is not None), "first": len(self.past) < 2,
         }
 
     def close(self):
