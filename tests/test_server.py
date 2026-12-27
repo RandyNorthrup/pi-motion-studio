@@ -33,9 +33,10 @@ class Phone:
 
     def __init__(self, port, address="127.0.0.1"):
         self.port, self.address, self.cookie, self.token = port, address, "", ""
+        self.patience = 5       # seconds that it waits for an answer
 
     def ask(self, method, path, data=None, host="127.0.0.1", **headers):
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5, source_address=(self.address, 0))
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.patience, source_address=(self.address, 0))
         if self.cookie:
             headers["Cookie"] = self.cookie
         if self.token:
@@ -691,7 +692,7 @@ def test_a_stranger_at_the_door_vouches_for_nobody(synced, phone):
 
 
 def test_the_layout_for_touchosc_is_a_download(studio, artist):
-    studio.sync, sizes = Sync(studio, network=False), {}
+    studio.sync, sizes, artist.patience = Sync(studio, network=False), {}, 30       # the file is made for each one who asks. This is about what is in it, and not about how long that takes on a busy computer
     for size in ("tablet", "phone"):
         answer = artist.get(f"/api/touchosc?for={size}")
         assert answer.code == 200 and f"Motion-Studio-{size}.tosc" in answer.headers["Content-Disposition"]
