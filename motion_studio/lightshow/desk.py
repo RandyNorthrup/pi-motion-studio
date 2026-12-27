@@ -27,7 +27,7 @@ from .mapdesk import KEYS as MAP, PATIENCE as MAP_PATIENCE, MapDesk
 from .shapepicker import ShapePicker
 from .showdesk import ReadyDesk
 from .shows import CATALOG
-from .sounddesk import SoundDesk
+from .sounddesk import KEYS as SOUND, SoundDesk
 from .sync.clock import KINDS
 from .sync.hub import STEP
 
@@ -318,7 +318,7 @@ class Desk:
             self.open = self.keys.back
         elif self.open == "shapes":
             self.open = "map"
-        elif self.open == "effects" and self.effects.back() or self.open == "ready" and self.ready.back():
+        elif self.open == "effects" and self.effects.back() or self.open == "sound" and self.sound.back() or self.open == "ready" and self.ready.back():
             return
         elif self.open == "help":
             self.open, self.pick = self._behind
@@ -485,9 +485,11 @@ class Desk:
     def _touch(self):
         """The left button or a finger came down."""
         x, y = self.inputs.began
-        if self.inputs.touched and self.open in SWIPED and not (self.open == "effects" and self.effects.pulls(x, y)):
+        faders = {"effects": self.effects, "sound": self.sound}.get(self.open)
+        if self.inputs.touched and self.open in SWIPED and not (faders and faders.pulls(x, y)):
             self._finger = self.open, (x, y), np.zeros(2), False
-            self.effects.let_go()
+            if faders:
+                faders.let_go()
         else:
             self._click(x, y)
 
@@ -511,7 +513,7 @@ class Desk:
         while far and page != "list" and not sideways and abs(way[1]) >= SCROLL:
             by = -1 if way[1] > 0 else 1        # the page goes along with the finger
             way = np.array((0.0, way[1] + by * SCROLL))
-            self.effects.scroll(by) if page == "effects" else self.sound.press("down" if by > 0 else "up")
+            (self.effects if page == "effects" else self.sound).scroll(by)
         self._finger = None if lifted else (page, began, way, far)
         if lifted and not far:
             self._click(*began)
@@ -526,14 +528,14 @@ class Desk:
         if self.inputs.touched and self.open == "list" and y < TOP - STEP_Y / 2:
             self._in_list("search" if x < W / 2 else "pool")
             return
-        if self.open in ("map", "shapes", "effects", "ready"):
-            {"map": self.map, "shapes": self.shapes, "effects": self.effects, "ready": self.ready}[self.open].touch(x, y)
+        if self.open in ("map", "shapes", "effects", "ready", "sound"):
+            {"map": self.map, "shapes": self.shapes, "effects": self.effects, "ready": self.ready, "sound": self.sound}[self.open].touch(x, y)
             return
         under = self._under(x, y)
-        if self.open in ("keys", "sound"):
+        if self.open == "keys":
             if under is not None:
                 self._focus(under)
-                (self.keys if self.open == "keys" else self.sound).press("ok")
+                self.keys.press("ok")
             return
         if under is not None:
             self._focus(under)
@@ -562,7 +564,7 @@ class Desk:
         """The mouse chooses what it points at, and the lower edge opens the bar."""
         if not moved or self.inputs.pointer is None:
             return
-        if self._finger and (self._finger[3] or self.open == "sound") or self.open == "effects" and self.effects.pulling:
+        if self._finger and self._finger[3] or self.open == "effects" and self.effects.pulling or self.open == "sound" and self.sound.pulling:
             return              # a long column would move away under the finger
         x, y = self.inputs.pointer
         if not self.open and not self.studio.live and y > LOW:
@@ -578,12 +580,12 @@ class Desk:
             self.buttons[self.focus].change(1 if wheel > 0 else -1)
         elif self.open == "map":
             self.map.press("up" if wheel > 0 else "down")
-        elif self.open == "effects":
-            self.effects.roll(wheel)
+        elif self.open in ("effects", "sound"):
+            (self.effects if self.open == "effects" else self.sound).roll(wheel)
         elif self.open == "ready":
             self.ready.press("up" if wheel > 0 else "down")
-        elif self.open in ("sound", "shapes"):
-            (self.sound if self.open == "sound" else self.shapes).press("up" if wheel > 0 else "down")
+        elif self.open == "shapes":
+            self.shapes.press("up" if wheel > 0 else "down")
         elif not self.open:
             self._zoom_wheel = max(-1.0, min(1.0, self._zoom_wheel + wheel * 0.5))
 
@@ -594,7 +596,7 @@ class Desk:
         inputs.update(dt)
         pressed, typed, drags, wheel = inputs.take()
         self.idle = 0.0 if pressed or typed or wheel or moved else self.idle + dt
-        if self.open in ("map", "effects") and (drags or inputs.touches or any(inputs.stick(axis) for axis in range(4))):
+        if self.open in ("map", "effects", "sound") and (drags or inputs.touches or any(inputs.stick(axis) for axis in range(4))):
             self.idle = 0.0
         under = self._behind[0] if self.open == "help" else self.open
         mapping = under in EDITORS or bool(self.pick) or under == "keys" and self.keys.back in EDITORS
@@ -649,7 +651,7 @@ class Desk:
             return
         if self.studio.show_qr_overlay and not self.open and self._on_card(name):
             return
-        what = {"map": MAP, "keys": keypad.WORDS, "effects": EFFECTS}.get(self.open, MENU).get(name) if self.open else None
+        what = {"map": MAP, "keys": keypad.WORDS, "effects": EFFECTS, "sound": SOUND}.get(self.open, MENU).get(name) if self.open else None
         if self.open in ("", "bar"):
             what = what or DIRECT.get(name)
         if self.studio.live and not self.open and what and what.split()[0] in MENUS:
@@ -688,8 +690,8 @@ class Desk:
 
     def _steer(self, dt, drags):
         """Sticks, keys and the mouse move the picture, a zone of the mapping, or a knob."""
-        if self.open in ("map", "effects"):
-            (self.map if self.open == "map" else self.effects).steer(dt, drags)
+        if self.open in ("map", "effects", "sound"):
+            {"map": self.map, "effects": self.effects, "sound": self.sound}[self.open].steer(dt, drags)
         if self.open != "map":
             self.map.grasp.clear()
         inputs, steer, free = self.inputs, self.lights.steer, not self.open

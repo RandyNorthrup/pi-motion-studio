@@ -61,7 +61,7 @@ class Band:
             if self._played >= self._tended:
                 self._tended = self._played + TEND * RATE / PIECE
                 self.ears.tend(time.monotonic())
-            for line in self.ears._lines.values():
+            for line in [line for line in self.ears._lines.values() if line.id in devices]:
                 music = self._of(devices[line.id])
                 at = self._played * PIECE * 4 % (len(music) // 2)
                 self.ears.mixer.feed(line.place, music[at:at + pieces * PIECE * 4])

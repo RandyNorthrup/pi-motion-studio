@@ -3,12 +3,14 @@
 What moves the picture is either found by itself (``auto``), or as somebody has switched it on. The numbers are the ones that people see: decibels, hertz and percent.
 """
 
+import itertools
 import threading
 
 from ..settings import Choice, Number, Switch
 
 PLACES = 8                      # channels at the mixer. A device keeps its place, so that a fader keeps its meaning.
 OFF = -60                       # dB. A fader at its lower end is silent
+TAPER = (0, OFF), (0.25, -30), (0.5, -12), (0.75, 0), (1, 10)       # places of a fader, and what they mean in dB
 SIDES = "both", "mixed", "left", "right", "swapped"
 STRIP = {
     "level": Number(0, OFF, 10), "gain": Number(0, -20, 40), "mute": Switch(False), "solo": Switch(False, keep=False), "picture": Switch(False), "speaker": Switch(False),
@@ -24,6 +26,24 @@ MOST_KNOWN = 40                 # devices whose settings are kept
 def times(level):
     """How much louder that many decibels are."""
     return 0.0 if level <= OFF else 10 ** (level / 20)
+
+
+def share(level):
+    """Where a fader is for a level in dB, from 0 to 1. The most room is where it matters."""
+    return _between(TAPER, level, 1, 0)
+
+
+def level_at(place):
+    """The level in dB of a place of a fader. It likes to stay at 0."""
+    level = _between(TAPER, place, 0, 1)
+    return 0 if abs(level) < 0.7 else round(level * 2) / 2
+
+
+def _between(table, x, of, to):
+    """The number in one column of a table for one in the other column. Between two rows it is on the straight line."""
+    x = min(max(x, table[0][of]), table[-1][of])
+    a, b = next((a, b) for a, b in itertools.pairwise(table) if x <= b[of])
+    return a[to] + (x - a[of]) / (b[of] - a[of]) * (b[to] - a[to])
 
 
 def _read(table, changes):

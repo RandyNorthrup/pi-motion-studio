@@ -10,12 +10,13 @@ import pygame
 import pytest
 
 from motion_studio.engine.render import SCREEN_H as H, SCREEN_W as W, Texture
-from motion_studio.lightshow import finder, keypad, mapdesk, shapepicker, shapes
+from motion_studio.lightshow import ears as hearing, finder, keypad, mapdesk, shapepicker, shapes
 from motion_studio.lightshow.desk import Desk
 from motion_studio.lightshow.mapdesk import FOUND, LAYERS, MAPPING, MOVEMENT, ROW, STRIP, ZONES
 from motion_studio.lightshow.mapping import Mapping, Zone
 from motion_studio.lightshow.sources import Input
 from motion_studio.lightshow.sync.hub import Sync
+from band import LAPTOP, LINE, OWN, PHONE, WEBCAM, Band
 from stagehand import Pad
 
 
@@ -288,7 +289,7 @@ def test_the_card_for_phones_is_turned_and_put_away(stage, player):
 
 def test_the_help_belongs_to_what_is_open_and_leads_back_there(stage, player, shown):
     desk = player.desk
-    for screen, title in ((lambda: desk.do("bar"), "In the bar"), (lambda: desk.do("list"), "In the library"), (lambda: desk.do("sound"), "On the page of the sound"),
+    for screen, title in ((lambda: desk.do("bar"), "In the bar"), (lambda: desk.do("list"), "In the library"), (lambda: desk.do("sound"), "At the sound mixer"),
                           (desk.ask_number, "While you type"), (lambda: desk.do("map"), "Mapping: zones"), (desk.map.add, "On the wall of shapes")):
         screen()
         opened = desk.open
@@ -346,10 +347,7 @@ def test_one_setting_goes_back_to_its_default(stage, player):
     desk.do("sound")
     studio.choose_input("line", "Line in")
     player.press("RIGHTSTICK")
-    assert not studio.input and "Automatic" in studio.toast[0]
-    studio.choose_speaker("off")
-    player.press("DPAD_RIGHT", "RIGHTSTICK")
-    assert not studio.speaker
+    assert not studio.input and "Choose by itself: On" in studio.toast[0]
 
 
 def test_all_settings_go_back_if_somebody_asks_twice(stage, player):
@@ -902,62 +900,119 @@ def test_the_keys_go_round_and_take_clicks(stage, player):
 # -- the sound ---------------------------------------------------------------------------------------------
 @pytest.fixture()
 def sound(stage, player, monkeypatch):
-    """The page of the sound, with a recorder, a webcam and a phone."""
+    """The mixer, with a recorder, a webcam, a phone and two outputs that play invented music."""
     ears = stage.studio.ears
-    ears.found = [Input("line", "TASCAM DR Series", "line"), Input("webcam", "Webcam", "camera")]
-    ears.speakers = [("jack", "Headphones"), ("hdmi", "HDMI")]
-    done = []
-    ears.bluetooth = SimpleNamespace(ready=True, visible=0, paired=[("AA:BB", "Phone", True)], again=lambda: None, close=lambda: None,
+    monkeypatch.setattr(hearing, "record", hearing.record)
+    monkeypatch.setattr(hearing, "player", hearing.player)
+    band, done = Band(ears, (LINE, WEBCAM, PHONE, OWN)), []
+    ears.bluetooth = SimpleNamespace(ready=True, visible=0, paired=[("AA", "Alex's phone", True)], again=lambda: None, close=lambda: None,
                                      show=lambda on: done.append(("show", on)) or True, forget=lambda address: done.append(("forget", address)) or True)
     monkeypatch.setattr(ears, "look", lambda *, again=False: done.append(("look", again)))
-    monkeypatch.setattr(ears, "test", lambda: done.append(("test",)) or False)
-    captions = [button.caption for button in player.desk.buttons]
+    monkeypatch.setattr(ears, "test", lambda device: done.append(("test", device)) or False)
     player.press("START")
-    player.desk.focus = captions.index("Sound")
+    player.desk.focus = [button.caption for button in player.desk.buttons].index("Sound")
     player.press("A")
     assert player.desk.open == "sound" and done == [("look", False)]
     done.clear()
-    yield SimpleNamespace(desk=player.desk.sound, ears=ears, done=done, player=player, stage=stage)
-    ears.bluetooth, ears.source, ears.found, ears.speakers = None, None, [], []
+    yield SimpleNamespace(desk=player.desk.sound, ears=ears, done=done, player=player, stage=stage, band=band, own=stage.studio.sounds)
+    ears.bluetooth, ears.source, ears.found, ears.speakers, ears.invent = None, None, [], [], True
+    stage.studio.sounds.reset()
 
 
-def go(sound, label):
-    """Go to a row with the arrows, and press it."""
-    for column in 0, 1:
-        rows = [row.label for row in sound.desk.rows(column) if row.press]
-        if label in rows:
-            if sound.desk.column != column:
-                sound.player.press("DPAD_RIGHT")
-            for _ in range(20):
-                chosen = [row for row in sound.desk.rows(column) if row.press][sound.desk._at([row for row in sound.desk.rows(column) if row.press], column)]
-                if chosen.label == label:
-                    sound.player.press("A")
-                    return
-                sound.player.press("DPAD_DOWN")
-    raise AssertionError(f"no {label}")
+def go(sound, label, *buttons):
+    """Go to a row with the arrows, and press something there."""
+    for _ in range(40):
+        if sound.desk.row.label == label:
+            sound.player.press(*buttons or ("A",))
+            return
+        sound.player.press("DPAD_DOWN")
+    raise AssertionError(f"no {label} among {[row.label for row in sound.desk.rows]}")
 
 
-def test_a_controller_chooses_what_comes_in_and_goes_out(sound):
-    studio = sound.stage.studio
-    go(sound, "Webcam")
-    assert studio.input == "webcam"
-    go(sound, "Automatic")
-    assert studio.input == ""
-    go(sound, "HDMI")
-    assert studio.speaker == "hdmi"
-    go(sound, "Nowhere")
-    assert studio.speaker == "off" and "Play a test sound" not in [row.label for row in sound.desk.rows(1)]
-    go(sound, "Headphones")
+def test_a_controller_mixes_several_inputs(sound):
+    own, ears = sound.own, sound.ears
+    assert sound.desk.row.label == LINE.name and ears.heard == (PHONE.id,), "a phone comes first while nobody has chosen"
+    go(sound, WEBCAM.name, "X")
+    sound.band.play(0.1)
+    assert set(own.chosen) == {"webcam", PHONE.id} == set(ears.heard) and not own.auto, "both of them move the picture"
+    go(sound, WEBCAM.name, "DPAD_LEFT", "DPAD_LEFT", "DPAD_RIGHT", "Y")
+    assert own.channel("webcam")["level"] == -1 and own.channel("webcam")["mute"]
+    sound.player.pull("TRIGGERRIGHT")
+    assert own.channel("webcam")["speaker"]
+    sound.player.pull("TRIGGERLEFT")
+    assert own.channel("webcam")["solo"]
+    sound.player.press("RIGHTSTICK")
+    assert own.channel("webcam")["level"] == 0 and "0 dB" in sound.stage.studio.toast[0]
+    go(sound, "Choose by itself")
+    assert own.auto
+
+
+def test_everything_about_an_input_is_on_a_page_of_its_own(sound):
+    own, player = sound.own, sound.player
+    go(sound, LINE.name)
+    assert sound.desk.open == LINE.id
+    for label, name, value in ("Gain", "gain", 1), ("Low cut", "low_cut", 10), ("Bass", "bass", 1), ("Where the middle is", "middle_at", 1100), ("Sides", "side", "mixed"), ("Balance", "pan", 5), ("A voice", "voice", True), ("Gate", "gate", -78):
+        go(sound, label, "DPAD_RIGHT")
+        assert own.channel(LINE.id)[name] == value
+    go(sound, "Moves the picture")
+    assert own.channel(LINE.id)["picture"]
+    player.press("RIGHTSHOULDER")
+    assert sound.desk.open == WEBCAM.id, "the shoulders lead to the next one"
+    player.press("LEFTSHOULDER")
+    go(sound, "Back to defaults")
+    assert own.channel(LINE.id) == own.first(LINE.id) | {"picture": True}
+    player.press("B")
+    assert not sound.desk.open and player.desk.open == "sound"
+    player.press("B")
+    assert not player.desk.open
+
+
+def test_a_device_that_is_gone_can_be_removed(sound):
+    sound.ears.found = [LINE]
+    sound.band.play(0.3)
+    go(sound, WEBCAM.name)
+    go(sound, "Remove from the mixer")
+    assert WEBCAM.id not in sound.own.places and not sound.desk.open
+    go(sound, PHONE.name)
+    sound.own.forget(PHONE.id)          # by somebody at the page
+    sound.stage.run(0.05)
+    assert not sound.desk.open, "there is nothing left to show"
+
+
+def test_a_controller_sets_the_outputs(sound):
+    own, studio = sound.own, sound.stage.studio
+    go(sound, "Audio jack", "X")
+    assert own.outputs(sound.ears.speakers) == ["hdmi", "jack"]
+    go(sound, "Audio jack")
+    go(sound, "Later", "DPAD_RIGHT", "DPAD_RIGHT")
+    assert own.way("jack")["late"] == 10
     go(sound, "Play a test sound")
-    assert sound.stage.run(3, until=lambda: "busy" in studio.toast[0]) and ("test",) in sound.done
-    sound.player.press("RIGHTSHOULDER")
-    assert studio.show_sensitivity == 125 and sound.player.desk.open == "sound"
+    assert sound.stage.run(3, until=lambda: "busy" in studio.toast[0]) and ("test", "jack") in sound.done
+    go(sound, "On")
+    assert own.outputs(sound.ears.speakers) == ["hdmi"]
     sound.player.press("B")
-    assert not sound.player.desk.open
+    go(sound, "All outputs", "DPAD_LEFT")
+    assert own.master == -1
+    go(sound, "Back to the usual one")
+    assert own.out is None
+    go(sound, "Picture and sound together")
+    go(sound, "One click a second")
+    assert sound.ears.clicking
+    go(sound, "One click a second")
+    go(sound, "Picture ahead of the sound", "DPAD_RIGHT")
+    assert studio.sync_offset == 10 and not sound.ears.clicking
+    studio.reset("sync_offset")
+
+
+def test_the_shoulders_set_how_much_the_picture_reacts(sound):
+    sound.player.press("RIGHTSHOULDER")
+    assert sound.stage.studio.show_sensitivity == 125 and sound.player.desk.open == "sound"
+    go(sound, "Sensitivity", "DPAD_LEFT")
+    assert sound.stage.studio.show_sensitivity == 100
 
 
 def test_somebody_can_search_for_inputs_again(sound):
-    go(sound, "Scan again")
+    go(sound, "Search again")
     assert sound.done == [("look", True)]
     sound.ears.found = [*sound.ears.found, Input("new", "Audio interface", "line")]
     time.sleep(0.1)
@@ -965,45 +1020,61 @@ def test_somebody_can_search_for_inputs_again(sound):
     sound.stage.run(0.1)
     assert sound.stage.studio.toast[0] == "Found: Audio interface"
     sound.desk._scan = 0
-    go(sound, "Scan again")
+    go(sound, "Search again")
     sound.desk._scan = time.monotonic() - 0.01
     sound.stage.run(0.1)
     assert "nothing new" in sound.stage.studio.toast[0]
 
 
+def test_a_computer_has_to_be_let_in(sound):
+    sound.ears.found = [LINE, LAPTOP]
+    go(sound, LAPTOP.name)
+    assert LAPTOP.id in sound.stage.studio.computers
+    sound.stage.studio.computers.pop(LAPTOP.id)
+
+
 def test_phones_connect_and_are_forgotten(sound):
+    go(sound, "Phones, with Bluetooth")
     go(sound, "Connect a phone")
     assert sound.stage.run(3, until=lambda: "Bluetooth settings" in sound.stage.studio.toast[0]) and sound.done == [("show", True)]
     sound.done.clear()
-    go(sound, "Phone")
+    go(sound, "Alex's phone")
     assert not sound.done, "it has to be pressed twice"
-    go(sound, "Phone")
-    assert sound.stage.run(3, until=lambda: "forgotten" in sound.stage.studio.toast[0]) and sound.done == [("forget", "AA:BB"), ("look", False)]
+    go(sound, "Alex's phone")
+    assert sound.stage.run(3, until=lambda: "forgotten" in sound.stage.studio.toast[0]) and sound.done == [("forget", "AA"), ("look", False)]
+    sound.ears.bluetooth.ready = False
+    assert [row.label for row in sound.desk.rows] == ["No Bluetooth found"]
 
 
 def test_the_page_says_when_nothing_can_be_heard(sound, monkeypatch):
     shown, text = [], sound.stage.gfx.text
     monkeypatch.setattr(sound.stage.gfx, "text", lambda words, *place, **more: (shown.append(words), text(words, *place, **more)))
-    sound.ears.found = []
-    sound.stage.run(0.1)
-    assert "Nothing that gives sound is connected." in shown
-    sound.ears.found = [Input("line", "TASCAM", "line")]
-    sound.ears.source = SimpleNamespace(input=sound.ears.found[0], close=lambda: None)
     monkeypatch.setattr(type(sound.ears.loudness), "level", 0.0)
     sound.desk._heard = time.monotonic() - 10
     sound.desk.draw(1)
     assert any("silent" in words for words in shown)
+    sound.ears.found = []
+    for number in LINE.id, WEBCAM.id, PHONE.id:
+        sound.own.forget(number)
+    sound.desk.draw(1)
+    assert any("Nothing that gives sound is connected." in words for words in shown)
 
 
-def test_the_mouse_works_the_sound(sound):
-    column = [row for row, _ in sound.desk._seen(0)]
-    y = sound.desk._seen(0)[[row.label for row in column].index("Webcam")][1]
-    sound.player.point(300, y, click=1)
-    assert sound.stage.studio.input == "webcam"
+def test_the_mouse_and_a_finger_work_the_mixer(sound):
+    desk, own, player = sound.desk, sound.own, sound.player
+    middle = {row.label: y for row, y in desk._seen()}
+    x = desk.left + desk.fader
+    player.point(round(x + desk.track * 0.5), middle[WEBCAM.name], click=1)
+    assert own.channel("webcam")["level"] == -12
+    player.point(round(desk.left + 330 + 92 * 2 + 40), middle[WEBCAM.name], click=1)
+    assert own.channel("webcam")["mute"], "the third switch in its row"
+    player.point(round(desk.left + 60), middle[WEBCAM.name], click=1)
+    assert desk.open == "webcam"
+    player.press("B")
     sound.stage.studio.apply({"live": True})
-    sound.player.press("B")
-    sound.player.type("F3")
-    assert not sound.player.desk.open, "the audience never sees it"
+    player.press("B")
+    player.type("F3")
+    assert not player.desk.open, "the audience never sees it"
 
 
 # -- shapes, letters and paths at the projection -----------------------------------------------------------------

@@ -5,16 +5,17 @@ from types import SimpleNamespace
 
 import pytest
 
+from band import SPEAKERS, Band
 from layout import faults, watched
 from motion_studio.lightshow.drive import Drive
 from motion_studio.lightshow.effectdesk import OTHER
 from motion_studio.lightshow.effects import GROUPS, KINDS, read_all
-from motion_studio.lightshow import keypad, shapepicker
+from motion_studio.lightshow import ears as hearing, keypad, shapepicker
 from motion_studio.lightshow.helpsheet import SCREENS
 from motion_studio.lightshow.mapdesk import FOUND, LAYERS, MAPPING, MOVEMENT, ZONES
 from motion_studio.lightshow.mapping import Content, sent, with_form
 from motion_studio.lightshow.shows import CATALOG
-from motion_studio.lightshow.sources import Input
+from motion_studio.lightshow.sources import Input, Speaker
 from motion_studio.lightshow.sync.hub import Sync
 
 LONG = "Geiss + Flexi + Martin - Bipolar Disorder Remix (Astral Projection Dub) nz+ textured shifter 3"
@@ -110,19 +111,24 @@ def test_the_library_and_the_keys(screen):
     desk._jobs.clear()
 
 
-def test_the_sound(screen):
-    desk, ears = screen.desk, screen.studio.ears
-    ears.speakers = [("jack", "Headphones"), ("hdmi", "HDMI")]
-    many = [Input(str(i), CARD if i % 2 else "Webcam", "line") for i in range(14)]
+def test_the_sound(screen, monkeypatch):
+    desk, ears, sounds = screen.desk, screen.studio.ears, screen.studio.sounds
+    monkeypatch.setattr(hearing, "record", hearing.record)
+    monkeypatch.setattr(hearing, "player", hearing.player)
+    many = [Input(f"computer:{i}" if i % 3 == 2 else str(i), CARD if i % 2 else "Webcam", "computer" if i % 3 == 2 else "line") for i in range(14)]
     for phones, inputs in ((0, []), (1, many[:2]), (12, many)):
-        ears.bluetooth = SimpleNamespace(ready=phones > 0, visible=90, paired=[(str(i), PHONE, i == 0) for i in range(phones)], again=lambda: None, close=lambda: None)
-        ears.found = inputs
-        desk.open = "sound"
-        for desk.sound.column in 0, 1:
-            for _ in range(3):
-                screen.check(f"{phones} phones, {len(inputs)} inputs")
-                desk.sound.press("up")      # from the first one to the last
-    ears.bluetooth = None
+        ears.bluetooth = SimpleNamespace(ready=phones > 0, visible=90, paired=[(str(i), PHONE, i < 3) for i in range(phones)], again=lambda: None, close=lambda: None, inputs=[])
+        Band(ears, inputs, [*SPEAKERS, Speaker("usb", CARD)])
+        for number in sounds.places[:3]:
+            sounds.set(number, picture=True, level=-59.5, middle_at=5900, pan=-95, mute=number == "0", solo=number == "1")
+        desk.do("sound")
+        for page in "", *sounds.places[:1], "usb", "phones", "together":
+            desk.sound._enter(page)
+            for key in [row.key for row in desk.sound.rows if row.key]:
+                desk.sound.focus(key)
+                screen.check(f"{phones} phones, {len(inputs)} inputs, {page} {key}")
+    ears.bluetooth, ears.found, ears.speakers = None, [], []
+    sounds.reset()
 
 
 def test_shapes_and_letters(screen):

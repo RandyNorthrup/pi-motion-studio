@@ -45,6 +45,13 @@ class Player:
             self.send(pygame.CONTROLLERBUTTONUP, button=getattr(pygame, f"CONTROLLER_BUTTON_{button}"))
             self.stage.run(0.02)        # the button in the middle counts when it is let go
 
+    def pull(self, trigger):
+        """Pull a trigger, and let it go."""
+        pad = next(iter(self.desk.inputs.pads.values()))
+        for place in 32767, 0:
+            pad.axes[getattr(pygame, f"CONTROLLER_AXIS_{trigger}")] = place
+            self.stage.run(0.05)
+
     def type(self, *keys):
         for key in keys:
             code = getattr(pygame, f"K_{key}")
