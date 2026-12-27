@@ -110,6 +110,7 @@ def get_meters(handler, _query):
     try:
         handler.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, KEPT)
         while studio.running and time.monotonic() < until:
+            studio.ears.looked()
             handler.wfile.write(json.dumps(studio.ears.meters(), separators=(",", ":")).encode() + b"\n")
             time.sleep(METERS)
     except OSError:

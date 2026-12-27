@@ -313,6 +313,7 @@ def mixing(studio, monkeypatch):
     band = Band(studio.ears, (LINE, WEBCAM, PHONE))
     studio.ears.found.append(Input("computer:9", "Laptop", "computer"))        # somebody in the network
     band.play(0.3)
+    studio.band = band
     return studio
 
 
@@ -351,6 +352,8 @@ def test_what_makes_no_sense_changes_nothing_at_the_mixer(artist, mixing, wrong)
 
 
 def test_the_meters_come_as_a_stream(artist, mixing):
+    mixing.ears.looked()        # as the page does. An input that nobody needs has rested until now
+    mixing.band.play(0.2)
     connection = http.client.HTTPConnection("127.0.0.1", artist.port, timeout=5)
     connection.request("GET", "/api/meters", headers={"Cookie": artist.cookie, "Host": "127.0.0.1"})
     answer = connection.getresponse()

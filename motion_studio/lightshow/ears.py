@@ -35,6 +35,8 @@ WORRY = 4.0                     # seconds without anything that moves the pictur
 LINGER, BRIEF = 30.0, 4.0       # seconds that an output stays open while nothing comes that it could play, and while nobody wants to hear anything there. A player needs a tenth of a processor even then
 LEAVE = 2.0                     # seconds that the end waits for the search, which may be asking a program
 KINDS = "computer", "phone", "line", "camera"
+RESTING = "line", "camera"      # microphones and cables rest while nobody needs them. A webcam that is awake for nothing takes much of the power that a Raspberry Pi has
+LOOKED = 10.0                   # seconds that all of them stay awake after somebody has looked at their meters
 MUSIC_ON, TURN_UP = "Is the music on, and the level up?", "Its own volume is 0: turn it up there"        # what to do about one that is silent, and about a phone that has turned itself down
 NONE_FOUND = "No audio input. The visuals move to music of their own."
 
@@ -92,6 +94,7 @@ class Ears:
         self.found, self.speakers = [], []
         self._lines, self._players = {}, {}                             # what is open, by its id
         self._failed, self._slow = {}, {}                               # until when something is left alone, and how often it has failed without any sound
+        self._looked = -LOOKED          # when somebody has last looked at the meters
         self._used, self._clicking, self._lock = 0.0, False, self.sounds.lock       # one lock for both, or each could wait for the other. It is never held for long: the menu at the projection needs it too
         self._tending = threading.Lock()
         self._idle, self._ours, self.lag = True, False, 0.0             # for ``listen``, which must not wait for that lock: nobody can be heard, it comes out of our own speakers, and how late those are in seconds
@@ -190,7 +193,11 @@ class Ears:
     def _sort(self, now):
         """Which inputs are over, as their programs, and which have to be opened, with their places."""
         ended, fresh, there = [], [], [one.id for one in self.found]
-        wanted, (heard, _, _) = {sound.id: sound for sound in self.found if self._useful(sound)}, self.mixer.meters()
+        needed, (heard, _, _) = self._needed(now), self.mixer.meters()
+        wanted = {sound.id: sound for sound in self.found if self._useful(sound) and (sound.kind not in RESTING or sound.id in needed)}
+        for sound in self.found:
+            if sound.kind in RESTING and sound.id not in needed:
+                self.sounds.place(sound.id, sound.name, there)          # people see it at the mixer although it rests
         for number in {*self._failed, *self._slow} - {*there, *(speaker.id for speaker in self.speakers)}:      # when it is plugged in again, it begins anew
             self._failed.pop(number, None)
             self._slow.pop(number, None)
@@ -215,6 +222,29 @@ class Ears:
         if sound.kind == "computer":
             return sound.id in self.studio.computers
         return sound.kind != "inside" or sound.id in self.sounds.chosen
+
+    def _needed(self, now):
+        """The ids of the microphones and cables that somebody needs now. All others rest."""
+        sounds, inputs = self.sounds, [sound for sound in self.found if sound.kind in RESTING]
+        if now - self._looked < LOOKED:
+            return {sound.id for sound in inputs}
+        chosen, works = sounds.chosen, {sound.id for sound in self.found if not self.failed(sound.id)}
+        needed = {sound.id for sound in inputs if sound.id in chosen or (own := sounds.channel(sound.id))["speaker"] or own["solo"]}
+        if not sounds.auto and (not chosen or works & set(chosen)):
+            return needed
+        # The best one is looked for. Those that come after it only matter once it is silent.
+        order = sorted((sound for sound in self.found if sound.kind in KINDS), key=lambda sound: KINDS.index(sound.kind))
+        line = self._lines.get(self.heard[0]) if len(self.heard) == 1 else None
+        if line is not None and self.mixer.meters()[0][line.place].quiet < QUIET and line.id in self._sounding([line.id]):
+            order = order[:next((at for at, sound in enumerate(order) if sound.id == line.id), len(order)) + 1]
+        return needed | {sound.id for sound in order}
+
+    def looked(self):
+        """Somebody looks at the meters, so everything has to be awake."""
+        now = time.monotonic()
+        asleep, self._looked = now - self._looked >= LOOKED, now
+        if asleep:
+            self._soon()
 
     def _open(self, sound, place, now):
         try:
@@ -290,9 +320,13 @@ class Ears:
         return line.program
 
     # -- who moves the picture -----------------------------------------------------------------
+    def _here(self):
+        """What is open, and what would be as soon as somebody needs it."""
+        return [*self._lines, *(sound.id for sound in self.found if sound.kind in RESTING and sound.id not in self._lines and not self.failed(sound.id))]
+
     def _alone(self):
         """The inputs whose Solo is on. All others are silent then."""
-        return [number for number in self._lines if self.sounds.channel(number)["solo"]]
+        return [number for number in self._here() if self.sounds.channel(number)["solo"]]
 
     def _sounding(self, numbers):
         """Those of some inputs that neither a Mute nor the Solo of another one silences."""
@@ -429,8 +463,9 @@ class Ears:
     def _find_trouble(self):
         with self._lock:
             sounds, moving = self.sounds, [number for number in self.heard if number in self._lines]
-            if not self._sounding(moving) and not set(moving) & set(sounds.chosen):         # another one takes its place at once, if there is one that sounds
-                moving = [sound.id for sound in self.found if sound.id in self._lines and sound.kind in KINDS and (sounds.auto or sounds.chosen)]
+            if not self._sounding(moving) and not set(moving) & set(sounds.chosen):         # another one takes its place at once, if there is one that sounds. It may still rest
+                here = self._here()
+                moving = [sound.id for sound in self.found if sound.id in here and sound.kind in KINDS and (sounds.auto or sounds.chosen)]
             playing = [number for number in self._lines if number != "inside" and sounds.channel(number)["speaker"]]
             return self._silenced(moving) or self._silenced(playing) or (self._closed() if playing or self._clicking else None)
 
@@ -525,7 +560,7 @@ class Ears:
             places = [number for number in self.sounds.places] + [number for number, sound in found.items() if number not in self.sounds.places and sound.kind == "inside"]
             return [{
                 "place": place, "id": number, "name": found[number].name if number in found else self.sounds.names.get(number, "Unknown"), "kind": found[number].kind if number in found else _kind(number),
-                "there": number in found, "open": number in self._lines, "failed": self.failed(number), **self.sounds.channel(number),
+                "there": number in found, "open": number in self._lines, "rests": number in found and found[number].kind in RESTING and number not in self._lines and not self.failed(number), "failed": self.failed(number), **self.sounds.channel(number),
                 "turned_down": number in self.turned_down, "picture": number in chosen, "instead": number in self.heard and number not in chosen,
             } for place, number in enumerate(places) if number]
 
@@ -554,6 +589,7 @@ class Ears:
 
     def loud(self):
         """{input or output: (left, right, how often it was too loud)}, for the menu at the projection, with "master" for everything together."""
+        self.looked()
         heard, played, total = self.mixer.meters()
         lines = [(line, heard) for line in list(self._lines.values())] + [(line, played) for line in list(self._players.values())]
         return {line.id: (*meters[line.place].peak, meters[line.place].clips) for line, meters in lines} | {"master": (*total[:2], 0) if self._sounds() else (0.0, 0.0, 0)}

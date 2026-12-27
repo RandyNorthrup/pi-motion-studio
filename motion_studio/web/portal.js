@@ -378,10 +378,12 @@ function rows(id, pairs) {
 }
 
 function showFacts() {
+  $("weak").hidden = status.power_ok !== false;
+  $("weak-test").hidden = !status.home;
   rows("facts", [
     ["Frame rate", `${Math.round(status.fps || 0)} per second`],
     ["Temperature", status.temperature || "n/a"],
-    ["Power supply", status.power_ok === false ? "Too weak. Use 5 V with 2.5 A or more." : "Good"],
+    ["Power supply", status.power_ok === false ? "Too weak. See above what helps." : "Good"],
   ]);
 }
 

@@ -39,6 +39,13 @@
 
   <div id="stranger" class="problem line" role="status" hidden><span id="stranger-name"></span><button id="stranger-use" class="main">Use it</button></div>
 
+  <details id="weak" class="problem weak" hidden>
+    <summary>The Raspberry Pi gets too little power</summary>
+    <p>It slows down to less than half. The picture stutters, and cameras and sound can drop out.</p>
+    <ol><li>Use a power supply made for it, with 5.1&nbsp;V and 2.5&nbsp;A or more. Many chargers for phones and tablets are too weak, and a long or thin cable takes some of it.</li><li>Still too little? Put webcams and sound cards on a USB hub with its own power supply.</li></ol>
+    <p id="weak-test">In Pi Home, <b>Settings, Power supply</b> tests it.</p>
+  </details>
+
   <div class="pages">
     <section data-page="show" class="stack">
       <p id="problem" class="problem" role="status" hidden></p>

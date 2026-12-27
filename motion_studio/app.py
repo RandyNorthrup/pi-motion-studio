@@ -58,17 +58,27 @@ class Pace:
 class Telemetry(threading.Thread):
     """Reads temperature and power state, and saves changed settings, away from the display loop."""
 
+    LASTS, NEWS = 3.0, 600.0        # seconds: how long the power has to be short until somebody should know, and for how long that is news
+
     def __init__(self, studio):
         super().__init__(daemon=True, name="telemetry")
         self.studio, self.net = studio, Net()
         self.power = next((p.parent / "in0_lcrit_alarm" for p in Path("/sys/class/hwmon").glob("*/name")
                            if p.read_text(encoding="utf-8").strip() == "rpi_volt"), Path("missing"))
+        self.short = []         # when the voltage was too low
+
+    def look(self, now):
+        """The voltage falls for a moment when something is plugged in. That is no reason to worry anybody, but more than that is."""
+        if self.power.read_text(encoding="utf-8").strip() == "1":
+            self.short.append(now)
+        self.short = [then for then in self.short if now - then < self.NEWS]
+        self.studio.power_ok = not self.short or self.short[-1] - self.short[0] < self.LASTS
 
     def run(self):
         while self.studio.running:
             try:
                 self.studio.temperature = f"{int(Path('/sys/class/thermal/thermal_zone0/temp').read_text(encoding='utf-8')) / 1000:.0f} °C"
-                self.studio.power_ok = int(self.power.read_text(encoding="utf-8")) == 0
+                self.look(time.monotonic())
             except (OSError, ValueError):
                 pass  # not a Raspberry Pi
             self.net.part("Saving the settings", self.studio.save)

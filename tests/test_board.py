@@ -292,10 +292,13 @@ def mixing(studio, monkeypatch):
 def test_the_mixer_from_outside(mixing):
     table, sounds, board = mixing.parameters, mixing.sounds, mixing.board
     names = [board.mixer()[f"/sound/{number}/name"] for number in range(1, 5)]
-    assert names == [LINE.name, WEBCAM.name, PHONE.name, ""] and board.mixer()["/sound/4/there"] == 0 == board.mixer()["/sound/out/3/there"]
+    assert names == [f"{LINE.name} (asleep)", f"{WEBCAM.name} (asleep)", PHONE.name, ""], "the phone moves the picture, so nobody needs the others"
+    assert board.mixer()["/sound/4/there"] == 0 == board.mixer()["/sound/out/3/there"]
     for path, value, name, after in (("level", 0.5, "level", -12), ("mute", 1, "mute", True), ("bass", 6, "bass", 6), ("side", "mixed", "side", "mixed"), ("low_cut", 5000, "low_cut", 400), ("voice", 1, "voice", True)):
         table.set(f"/sound/2/{path}", value)
         assert sounds.channel("webcam")[name] == after
+    mixing.band.play(0.1)
+    assert board.mixer()["/sound/1/name"] == LINE.name and board.mixer()["/sound/2/name"] == WEBCAM.name, "somebody is at the mixer, so all meters move"
     assert table.get("/sound/2/level").get() == 0.5 and board.mixer()["/sound/2/level/text"] == "-12 dB"
     table.set("/sound/8/level", 1)
     assert table.get("/sound/8/level").get() is None, "there is no such input"

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pi-motion-studio"
-version = "5.0.0"
+version = "5.1.0"
 description = "Turns a Raspberry Pi and a projector into a light show: visuals that move to music, on shapes, letters and walls, led by phone, game controller, keyboard, mouse or tablet"
 readme = "README.md"
 license = { text = "MIT" }
