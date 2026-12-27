@@ -66,15 +66,22 @@ def color_of(layer):
     return COLORS[(int(digits or 1) + 11) % len(COLORS)] if layer else SOFT
 
 
-def lines(rings, width):
-    """Closed lines as quads for the renderer, with the place in the image left open."""
+def lines(rings, *widths):
+    """Closed lines as quads for the renderer, for each width, with the place in the image left open."""
     points, ends = np.concatenate(rings), np.concatenate([part for ring in rings for part in (ring[1:], ring[:1])])
     way = ends - points
-    way = way / np.maximum(np.hypot(*way.T), 1e-6)[:, None] * width / 2
-    across = np.stack((-way[:, 1], way[:, 0]), 1)
-    quads = np.zeros((len(points), 4, 4), np.float32)
-    quads[:, :, :2] = np.stack((points - way + across, ends + way + across, points - way - across, ends + way - across), 1)
-    return quads
+    way *= (0.5 / np.maximum(np.hypot(way[:, 0], way[:, 1]), 1e-6))[:, None]
+    across = way[:, ::-1] * (-1, 1)
+    places, rim = np.empty((2, len(points), 4, 2))
+    places[:, 0::2], places[:, 1::2] = points[:, None], ends[:, None]
+    rim[:, 0], rim[:, 1] = across - way, across + way
+    rim[:, 2], rim[:, 3] = -rim[:, 1], -rim[:, 0]
+    found = []
+    for width in widths:
+        quads = np.zeros((len(points), 4, 4), np.float32)
+        quads[:, :, :2] = places + rim * width
+        found.append(quads)
+    return found
 
 
 @functools.lru_cache(maxsize=200)
@@ -87,8 +94,7 @@ def strokes(outline, width, uv):
     zone, found = Zone("", "", shape, points, figure=figure, text=text), []
     groups = [(outlines(zone), 1.0, width)] + ([([shapes.pixels(points)], 0.5, 1)] if shape in ("figure", "text") else [])
     for rings, share, wide in groups:
-        for black in True, False:
-            quads = lines(rings, wide + 4 if black else wide)
+        for black, quads in zip((True, False), lines(rings, wide + 4, wide), strict=True):
             quads[:, :, 2:] = uv
             found.append((quads, black, share * UNDER if black else share))
     return found
@@ -873,8 +879,9 @@ class MapDesk:
 
     def line(self, points, color, alpha=1.0, width=3, *, under=True, open_end=False):
         """A closed line that can be seen on every picture, because a wider black one lies under it."""
-        for wide, tint in ((width + 4, BLACK), (width, color))[not under:]:
-            quads = lines([np.asarray(points, np.float64)], wide)[:-1 if open_end else None]
+        kinds = ((width + 4, BLACK), (width, color))[not under:]
+        for (_, tint), quads in zip(kinds, lines([np.asarray(points, np.float64)], *(wide for wide, _ in kinds)), strict=True):
+            quads = quads[:-1 if open_end else None]
             quads[:, :, 2:] = self._white
             self.gfx.ren.patches(self.gfx.white, 0, 0, quads, tint, alpha * (UNDER if tint is BLACK else 1.0))
 
