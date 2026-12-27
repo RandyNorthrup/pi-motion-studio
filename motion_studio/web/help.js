@@ -16,7 +16,7 @@ const HELP = {
       ["The picture does not follow the music", ["Look at the bar under Audio in. If it does not move, there is no sound: open System and choose another audio input.", "If it moves only a little, raise Sensitivity."]],
       ["Go dark for a break", ["Blackout is dark at once, Fade out takes a few seconds. Tap the same button again to come back."]],
       ["It is too bright", ["Pull Brightness down. Everything on the projection gets darker."]],
-      ["Never see a visual again", ["Tap Hide while it is on. In the library, Hidden brings it back."]],
+      ["Never see a visual again", ["Tap Hide while it is on. In the library, Hidden brings it back. On the projection, the same button brings it back for some seconds."]],
     ],
     parts: [
       ["The picture", "[data-page=show] .monitor", "The projection, live. The yellow line at its lower edge is the time until the next visual."],

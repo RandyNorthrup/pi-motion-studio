@@ -63,6 +63,7 @@ REACTIONS = tuple(range(25, 401, 25))
 PATIENCE = 12.0         # seconds until an open menu closes
 LONG_PATIENCE = 60.0    # the same for the sound, because phones and cables take a while, and for the help
 SURE = 3.0              # seconds in which something has to be pressed again
+REGRET = 8.0            # seconds in which the button that has hidden a visual brings it back
 POINTER = 2.5           # seconds until the pointer of the mouse disappears
 SWIPED = {"list", "sound", "effects"}   # pages with more than has room: a finger that moves on goes through them, and one that is lifted where it came down presses
 SLACK, SWIPE, SCROLL = 16, 90, 40       # points: a finger is never quite still, how far it goes for another page, and for another row
@@ -95,7 +96,8 @@ class Desk:
         self.pick = None                # who gets the visual that is chosen in the list, if it is not for the show
         self.focus, self.idle, self.shown, self._fresh = 0, 0.0, 0.0, True
         self._behind = "", None         # what was open before the help, and who got the visual
-        self._sure = 0.0                # until when a second press puts all settings back
+        self._sure = "", 0.0            # what has to be pressed again, and until when
+        self._hidden = None, 0.0        # the visual that was hidden last, and until when the same button brings it back
         self._zoom_wheel = 0.0
         self._finger = None             # (page, where a finger came down on it, how far it has gone since then, whether that is more than a tap)
         self._flicked = None            # (seconds, points to the right, points down) of a finger on the picture
@@ -127,9 +129,10 @@ class Desk:
                    lambda: "It can only be edited while Live is off." if studio.live else "Shapes, letters and surfaces in your room, what each of them shows, and how they move."),
             Button("Effects", lambda: "Locked" if studio.live else f"{count} on" if (count := self._effects_on()) else "None", lambda: self.do("effects"), None,
                    lambda: "They can only be changed here while Live is off. The page on a phone always can." if studio.live else "Blur, trails, mirrors and more, for everything or for one layer, and the crossfader."),
-            Button("This visual", lambda: "Hide", lambda: self.do("hide"), None, "It never comes again. The page on a phone can bring it back: Library, Hidden."),
+            Button("This visual", lambda: "Bring back" if self._regrets else "Hide", lambda: self.do("hide"), None,
+                   "It never comes again. The same button brings it back at once, and later the page on a phone: Library, Hidden."),
             Button("Live", lambda: "On" if studio.live else "Off", self._go_live, None, self._about_live),
-            Button("Settings", lambda: "Sure?" if self._sure > monotonic() else "Reset", self._reset, None,
+            Button("Settings", lambda: "Sure?" if self._asks("reset") else "Reset", self._reset, None,
                    "Puts every setting back, takes away all effects and switches the mapping off. Favorites, mappings, setlists and the password stay."),
             Button("Help", lambda: "Show", lambda: self.do("help"), None, lambda: f"What each button does. {self.inputs.home if self.inputs.pads else 'F1'} opens it everywhere."),
         ]
@@ -137,7 +140,7 @@ class Desk:
             self.buttons.insert(8, Button(self._beat_from, lambda: f"{studio.clock.tempo:.0f}" if studio.clock.tempo else "Tap", lambda: self.do("tap"), self._follow,
                                           "The beat of the music. Press it in time to set the tempo. Up and down: where the beat comes from.", "sync_source"))
         if studio.home:
-            self.buttons.append(Button("Pi Home", lambda: "Leave", self._go_home, None, "Ends the show and goes back to the home screen."))
+            self.buttons.append(Button("Pi Home", lambda: "Sure?" if self._asks("home") else "Leave", self._go_home, None, "Ends the show and goes back to the home screen. Press it twice."))
         self.map, self.keys, self.sound, self.shapes, self.sheet = MapDesk(self), keypad.Keypad(gfx), SoundDesk(self), ShapePicker(self), HelpSheet(self)
         self.effects = EffectDesk(self)
         self.ready = ReadyDesk(self)
@@ -232,9 +235,7 @@ class Desk:
                 self._judge(lights.picture.id, liked=liked)
                 studio.set_toast("Added to favorites" if liked else "Removed from favorites", "good" if liked else "info")
             else:
-                self._judge(lights.picture.id, hidden=True)
-                studio.show_wish = "next"
-                studio.set_toast("Hidden. The controls can bring it back.")
+                self._hide()
         elif what == "map":
             if not studio.live:     # the audience must not see the lines of the editor
                 self.map.sight.switch(True)
@@ -332,14 +333,40 @@ class Desk:
         menu = "Hold a finger at the lower edge" if self.inputs.touched else f"Hold {buttons_of(self.inputs.playstation)['menu']}" if self.inputs.pads else "Hold Enter"
         return f"For the show in front of people: no menu and no note can appear on the projection. {menu} to open this bar then."
 
+    def _asks(self, what):
+        """Whether a button asks if somebody is sure."""
+        return self._sure[0] == what and self._sure[1] > monotonic()
+
+    def _certain(self, what):
+        """Whether somebody means it. The first press only asks, and the second one counts if it comes soon."""
+        certain = self._asks(what)
+        self._sure = ("", 0.0) if certain else (what, monotonic() + SURE)
+        return certain
+
     def _reset(self):
-        """All settings as in the beginning. It has to be asked for twice."""
-        if self._sure < monotonic():
-            self._sure = monotonic() + SURE
+        """All settings as in the beginning."""
+        if self._certain("reset"):
+            self.studio.reset()
+            self.studio.set_toast("All settings are back to their defaults", "good", 4.0)
+
+    @property
+    def _regrets(self):
+        return self._hidden[1] > monotonic()
+
+    def _hide(self):
+        """Never show this visual again. For some seconds the same button brings it back."""
+        studio, lights = self.studio, self.lights
+        if self._regrets:
+            number, self._hidden = self._hidden[0], (None, 0.0)
+            self._judge(number, hidden=False)
+            lights.recall(number)
+            studio.set_toast(f"#{number} is back", "good")
             return
-        self._sure = 0.0
-        self.studio.reset()
-        self.studio.set_toast("All settings are back to their defaults", "good", 4.0)
+        number = lights.picture.id
+        self._hidden = number, monotonic() + REGRET
+        self._judge(number, hidden=True)
+        studio.show_wish = "next"
+        studio.set_toast(f"#{number} is hidden and never comes again. The same button brings it back.", seconds=REGRET)
 
     def to_default(self, button):
         """One setting as in the beginning. The note tells what that is."""
@@ -354,7 +381,8 @@ class Desk:
         self.open = ""
 
     def _go_home(self):
-        self.studio.running = False
+        if self._certain("home"):
+            self.studio.running = False
 
     def _show(self, what):
         self.open, self.idle, self.pick = what, 0.0, None

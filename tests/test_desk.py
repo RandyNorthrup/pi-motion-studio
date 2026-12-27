@@ -723,6 +723,8 @@ def test_the_bar_leads_to_the_home_screen_if_there_is_one(stage, player):
     assert desk._under(desk._bar_places()[last][0], 652) == last
     desk.focus = last
     desk._in_bar("ok")
+    assert stage.studio.running and desk.buttons[last].value() == "Sure?"
+    desk._in_bar("ok")
     assert not stage.studio.running
     desk._worker.shutdown()
 

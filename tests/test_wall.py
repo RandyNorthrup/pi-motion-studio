@@ -229,3 +229,44 @@ def test_a_shape_that_is_lost_already_can_come_back(stage, player):
     for _ in range(40):
         desk.map._move(-20, 0)
     assert shapes.on_stage(plans.mapping.zones[0].points) == 1
+
+
+# -- what cannot be taken back asks first, and the rest can be taken back ------------------------------------
+def test_leaving_for_the_home_screen_asks_first(studio, stage, player):
+    studio.home = True
+    desk = stage.show.desk = player.desk = type(player.desk)(studio, stage.gfx, stage.show.lights)
+    desk.do("bar")
+    desk.focus = to(desk.buttons, "Pi Home")
+    player.press("A")
+    assert studio.running and desk.buttons[desk.focus].value() == "Sure?"
+    stage.run(0.1)
+    desk._sure = "home", time.monotonic() - 1
+    assert desk.buttons[desk.focus].value() == "Leave", "after some seconds it asks again"
+    player.press("A")
+    desk.focus = to(desk.buttons, "Settings")
+    player.press("A")
+    assert studio.running and desk.buttons[desk.focus].value() == "Sure?" and to(desk.buttons, "Pi Home", "Leave"), "another button asks for itself"
+    desk.focus = to(desk.buttons, "Pi Home")
+    player.press("A", "A")
+    assert not studio.running
+
+
+def test_the_button_that_has_hidden_a_visual_brings_it_back(stage, player):
+    desk, lights, studio = player.desk, stage.show.lights, stage.studio
+    studio.apply({"show_order": "loop"})
+    first = lights.picture.id
+    desk.do("bar")
+    desk.focus = to(desk.buttons, "This visual")
+    player.press("A")
+    assert f"#{first} is hidden" in studio.toast[0] and "same button brings it back" in studio.toast[0]
+    assert stage.run(5, until=lambda: lights.picture.id != first and lights.library.opinion(first)[1])
+    assert desk.buttons[desk.focus].value() == "Bring back"
+    player.press("A")
+    assert stage.run(5, until=lambda: lights.picture.id == first and not lights.library.opinion(first)[1])
+    assert f"#{first} is back" in studio.toast[0] and desk.buttons[desk.focus].value() == "Hide" and studio.show_order == "loop"
+    player.press("A", "A")
+    stage.run(1)
+    assert lights.picture.id == first and not lights.library.opinion(first)[1], "so quickly that the next one has not come yet"
+    player.press("A")
+    desk._hidden = first, time.monotonic() - 1
+    assert desk.buttons[desk.focus].value() == "Hide", "later it hides the visual that is on then"

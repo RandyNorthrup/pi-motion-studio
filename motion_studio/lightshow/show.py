@@ -110,6 +110,13 @@ class LightShow(Player):
         if self._chosen and not self._nothing:
             self._ask(self._next)
 
+    def recall(self, number):
+        """Bring back a visual that was on, without holding it. If it still is, it stays."""
+        self._asked = self.picture is None or self.picture.id != number
+        self._coming = self._getting_ready = None
+        if self._asked:
+            self._ask(number)
+
     def _choose(self):
         studio, wish = self.studio, self.studio.show_wish
         studio.show_wish = None
