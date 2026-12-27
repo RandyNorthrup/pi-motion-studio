@@ -54,6 +54,14 @@ class Guest:
             self.page.wait_for_timeout(20)
         raise AssertionError(code)
 
+    def arrives(self, there, seconds=5):
+        """Wait until the studio has what somebody did on the page, which shows it before."""
+        for _ in range(round(seconds * 50)):
+            if there():
+                return
+            self.page.wait_for_timeout(20)
+        raise AssertionError("it has not arrived")
+
     def button(self, words, inside="body"):
         """The button with these words, among those that can be seen."""
         return self.page.locator(f"{inside} button:visible").filter(has_text=re.compile(rf"^\s*{re.escape(words)}\s*$")).first
@@ -394,6 +402,21 @@ def test_a_slider_follows_the_music(guest, size):
     page.until("document.querySelector('.moves').textContent === 'Bass'")
     page.page.wait_for_timeout(300)
     assert page.studio.plans.mapping.effects[0].moves[0].source == "bass"
+
+
+def test_the_projection_can_be_made_darker_from_the_page(guest):
+    page = guest()
+    slider = page.page.locator("[data-setting=brightness]")
+    assert slider.input_value() == "100"
+    slider.fill("40")
+    page.arrives(lambda: page.studio.brightness == 40)
+    assert page.page.locator("label:has([data-setting=brightness]) output").inner_text() == "40 %"
+    slider.fill("0")
+    page.until("!document.querySelector('.screen .why').hidden")
+    assert "Brightness is at 0 %" in page.page.inner_text("[data-page=show] .why")
+    page.tap("Back to default: 100 %")
+    page.arrives(lambda: page.studio.brightness == 100)
+    page.until("document.querySelector('.screen .why').hidden")
 
 
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
