@@ -124,6 +124,137 @@ def test_several_can_move_the_picture_together(listening):
     assert later(seconds=2) == "Stereo" and sounds.auto
 
 
+def test_the_best_input_is_never_one_that_a_mute_or_a_solo_silences(listening):
+    later, sounds = listening.later, listening.studio.sounds
+    assert later(WEBCAM, STEREO) == "Stereo"
+    sounds.set("webcam", solo=True)
+    assert later() == "Webcam", "the other one is silent as long as this Solo is on"
+    sounds.set("webcam", solo=False)
+    assert later(seconds=2) == "Stereo"
+    sounds.set("stereo", mute=True)
+    assert later() == "Webcam"
+
+
+def test_the_best_input_takes_over_and_gives_back_what_was_chosen(listening):
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    later(WEBCAM, STEREO, PHONE)
+    sounds.listen("webcam", "stereo")
+    assert later() == "Webcam + Stereo"
+    assert hearing.lead(True) == "The best input moves the picture now, instead of Webcam + Stereo. The same button brings that back."
+    assert later(seconds=2) == "Phone" and sounds.auto and not hearing.lead(True), "it is on already"
+    assert hearing.lead(False) == "Chosen for the picture: Webcam + Stereo"
+    assert later() == "Webcam + Stereo" and not sounds.auto
+
+
+def test_without_a_choice_before_the_best_input_stays(listening):
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    assert "no input to choose" in hearing.lead(False) and sounds.auto
+    assert later(STEREO) == "Stereo"
+    assert hearing.lead(False) == "Chosen for the picture: Stereo" and sounds.chosen == ["stereo"]
+    hearing.show("stereo", False)
+    assert hearing.lead(True) == "The best input moves the picture now." and later() == "Stereo"
+
+
+# -- why nothing can be heard ----------------------------------------------------------------------------
+def why(hearing):
+    trouble = hearing.trouble()
+    return trouble and (trouble.text, trouble.end)
+
+
+def test_a_solo_that_silences_the_picture_is_named_and_ends_in_one_press(listening):
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    later(WEBCAM, STEREO)
+    sounds.listen("stereo")
+    later()
+    assert why(hearing) is None
+    sounds.set("webcam", solo=True)
+    later()
+    assert why(hearing) == ("Solo is on: Webcam", "End Solo") and hearing.status()["trouble"] == {"text": "Solo is on: Webcam", "end": "End Solo"}
+    hearing.mend()
+    later()
+    assert why(hearing) is None and not sounds.channel("webcam")["solo"] and hearing.status()["trouble"] is None
+    sounds.set("stereo", solo=True)
+    assert why(hearing) is None, "the one that moves the picture is the one that is heard"
+
+
+def test_mutes_and_faders_that_silence_the_picture_are_named(listening):
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    later(WEBCAM, STEREO)
+    sounds.set("stereo", mute=True)
+    assert why(hearing) is None, "the webcam takes its place"
+    sounds.set("webcam", mute=True)
+    later()
+    assert why(hearing) == ("Muted: Webcam + Stereo", "Unmute")
+    hearing.mend()
+    later()
+    assert why(hearing) is None and not sounds.channel("webcam")["mute"] and not sounds.channel("stereo")["mute"]
+    sounds.listen("stereo")
+    sounds.set("stereo", level=-60)
+    later()
+    assert why(hearing) == ("Level is off: Stereo", "Set it to 0 dB")
+    hearing.mend()
+    assert why(hearing) is None and sounds.channel("stereo")["level"] == 0
+
+
+def test_one_that_has_a_solo_and_a_mute_is_muted(listening):
+    listening.later(WEBCAM, STEREO)
+    listening.studio.sounds.listen("stereo")
+    listening.studio.sounds.set("stereo", solo=True, mute=True)
+    listening.later()
+    assert why(listening.ears) == ("Muted: Stereo", "Unmute")
+
+
+def test_a_silent_calm_picture_is_no_trouble(listening):
+    listening.later(WEBCAM, STEREO)
+    listening.studio.sounds.set("stereo", mute=True)
+    for number in "webcam", "stereo":
+        listening.ears.show(number, False)
+    assert listening.later() == "" and why(listening.ears) is None, "somebody wants it calm"
+
+
+def test_speakers_that_stay_silent_say_why(listening):
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    hearing.speakers = [JACK, HDMI]
+    later(PHONE, STEREO)
+    sounds.play_to()
+    later()
+    assert why(hearing) == ("All outputs are off", "Switch one on")
+    hearing.mend()
+    later()
+    assert why(hearing) is None and sounds.out is None
+    sounds.set_way("jack", mute=True)
+    assert why(hearing) == ("Muted: Audio jack", "Unmute")
+    hearing.mend()
+    sounds.set_master(-60)
+    assert why(hearing) == ("Level is off: All outputs", "Set it to 0 dB")
+    hearing.mend()
+    assert why(hearing) is None and sounds.master == 0
+    sounds.play_to()
+    sounds.set(PHONE.id, speaker=False)
+    assert why(hearing) is None, "nothing should come out, so nothing is missing"
+
+
+def test_nothing_comes_out_while_no_output_plays(listening):
+    hearing, sounds = listening.ears, listening.studio.sounds
+    hearing.speakers = [JACK]
+    listening.later(PHONE)
+    assert hearing.total()[0] > 0.2
+    sounds.set_way("jack", mute=True)
+    assert hearing.total() == (0.0, 0.0) and hearing.meters()["sum"][:2] == [0.0, 0.0]
+    sounds.set_way("jack", mute=False)
+    sounds.play_to()
+    listening.later()
+    assert hearing.total() == (0.0, 0.0), "all outputs are off"
+
+
+def test_a_phone_that_is_connected_but_sends_no_music_is_known(listening):
+    hearing = listening.ears
+    hearing.bluetooth = SimpleNamespace(ready=True, visible=0, paired=[("1", "Phone", True), ("2", "Watch", True), ("3", "Tablet", False)], close=lambda: None)
+    hearing.found = [PHONE]
+    assert hearing.phones() == [("1", "Phone", True, True), ("2", "Watch", True, False), ("3", "Tablet", False, False)]
+    assert [phone["plays"] for phone in hearing.status()["phones"]] == [True, False, False]
+
+
 def test_what_the_raspberry_pi_plays_is_only_open_when_somebody_wants_it(listening):
     later, hearing = listening.later, listening.ears
     assert later(INSIDE) == "" and not listening.opened

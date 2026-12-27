@@ -1044,7 +1044,7 @@ class Layout:
     def moves(self, frame):
         """What moves the picture, and how loud that is."""
         auto, now, level = split(frame, *((150, 1, 60) if self.phone else (230, 0.5, 0.5)))
-        self.switch(auto, "/sound/auto", "Best by itself" if self.phone else None)
+        self.switch(auto, "/sound/auto")
         self.text(now, "", "/sound/input", align=1, size=self.usual, lines=self.phone)
         self.add(meter(inset(level, 8), "/sound/level"))
 

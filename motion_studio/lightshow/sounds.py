@@ -93,6 +93,7 @@ class Sounds:
         self.names = {str(key): str(name)[:60] for key, name in (saved.get("names") or {}).items()} if isinstance(saved.get("names"), dict) else {}
         strips, ways = (saved.get(name) if isinstance(saved.get(name), dict) else {} for name in ("strips", "ways"))
         self._strips = {str(key): _kept(STRIP, one) for key, one in strips.items()}
+        self.before = []                # what somebody had chosen for the picture when the best took over
         self._ways = {str(key): _kept(WAY, one) for key, one in ways.items()}
         if input:
             self._strips.setdefault(input, {})["picture"] = True
@@ -182,6 +183,8 @@ class Sounds:
     def listen(self, *numbers):
         """Let only these move the picture, or whatever is best if there are none."""
         with self.lock:
+            if not numbers and not self.auto:
+                self.before = self.chosen
             self.auto = not numbers
             for number in {*self._strips, *numbers}:
                 self._strips.setdefault(number, {}).pop("picture", None)

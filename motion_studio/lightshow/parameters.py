@@ -283,7 +283,7 @@ def _sound(add, studio):
     for number in range(OUTPUTS):
         strip(f"/sound/out/{number + 1}", {"on": Switch(True), **WAY}, partial(board.played, number), set_output)
     add("/sound/out/level", "float", "All outputs", lambda: share(sounds.master), lambda place: sounds.set_master(level_at(place)), text=False)
-    add("/sound/auto", "bool", "Best input by itself", lambda: sounds.auto, lambda on: sounds.listen(*() if on or studio.ears is None else studio.ears.heard))
+    add("/sound/auto", "bool", "Choose by itself", lambda: sounds.auto, lambda on: studio.ears.lead(on) if studio.ears else sounds.listen())
 
 
 def going_to(studio):

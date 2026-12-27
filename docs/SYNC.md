@@ -145,7 +145,7 @@ Whoever has sent something gets every change back for the next minutes, on the p
 | `/sound/1/level`, `/mute`, `/solo`, `/picture`, `/speaker` | For inputs 1 to 8 of the sound mixer, by their places there. The level is where the fader is: 0 is silent, 0.75 is 0 dB, 1 is +10 dB. `/picture` lets an input move the picture, and `/speaker` lets it be heard. |
 | `/sound/1/gain`, `/low_cut`, `/bass`, `/middle`, `/middle_at`, `/treble`, `/pan`, `/side`, `/even`, `/gate`, `/voice` | The same inputs: −20 to 40 dB; 0 (off) to 400 Hz; three times −15 to 15 dB, and 200 to 6000 Hz for the middle; −100 (left) to 100; `both`, `mixed`, `left`, `right`, `swapped`; 0 to 100 percent; −80 (off) to −20 dB; a switch: the others get softer while somebody speaks |
 | `/sound/out/1/on`, `/level`, `/mute`, `/side`, `/late` | For outputs 1 to 4. `/late` is a delay from 0 to 500 ms. |
-| `/sound/out/level`, `/sound/auto` | The volume of all outputs together. A switch: the best input that has music moves the picture. |
+| `/sound/out/level`, `/sound/auto` | The volume of all outputs together. A switch: the best input that has music moves the picture. Off brings back what was chosen before. |
 
 Beside the values there is something to show:
 

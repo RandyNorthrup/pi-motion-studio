@@ -17,7 +17,7 @@ import time
 from .bluetooth import Bluetooth
 from .link import Link
 from .soundmix import OUTPUTS, RATE, Mixer
-from .sounds import SIDES, times
+from .sounds import OFF, SIDES, times
 from .sources import AHEAD, DEAF, PATIENT, PIECE, STOCK, Input, Music, clicks, play_test, player, record, sound_inputs, speakers
 
 log = logging.getLogger(__name__)
@@ -34,6 +34,7 @@ KINDS = "computer", "phone", "line", "camera"
 NONE_FOUND = "No audio input. The visuals move to music of their own."
 
 Heard = namedtuple("Heard", "input")            # what moves the picture. Several of them have their names together
+Trouble = namedtuple("Trouble", "text end act") # why nothing can be heard although everything is there: the reason, what a button that ends it is called, and what that does
 
 
 class Line:
@@ -251,9 +252,19 @@ class Ears:
         return line.program
 
     # -- who moves the picture -----------------------------------------------------------------
+    def _alone(self):
+        """The inputs whose Solo is on. All others are silent then."""
+        return [number for number in self._lines if self.sounds.channel(number)["solo"]]
+
+    def _sounding(self, numbers):
+        """Those of some inputs that neither a Mute nor the Solo of another one silences."""
+        alone = self._alone()
+        return [number for number in numbers if not self.sounds.channel(number)["mute"] and (not alone or number in alone)]
+
     def _best(self):
         """The one that moves the picture while nobody has chosen."""
-        inputs = [sound for sound in self.found if sound.id in self._lines and sound.kind in KINDS and not self.sounds.channel(sound.id)["mute"]]
+        sounding = self._sounding(self._lines)
+        inputs = [sound for sound in self.found if sound.id in sounding and sound.kind in KINDS]
         inputs.sort(key=lambda sound: KINDS.index(sound.kind))
         now = next((sound for sound in inputs if (sound.id,) == self.heard), None)
         for sound in inputs:
@@ -311,6 +322,73 @@ class Ears:
         """Let one input more move the picture, or one less."""
         self.sounds.show(number, on, self.heard)
         self._soon()
+
+    def lead(self, on):
+        """Let the best input move the picture by itself, or again what somebody had chosen before. Returns what to tell them."""
+        sounds = self.sounds
+        if on == sounds.auto:
+            return ""
+        if on:
+            dropped = self._names(sounds.chosen)
+            sounds.listen()
+            self._soon()
+            return f"The best input moves the picture now, instead of {dropped}. The same button brings that back." if dropped else "The best input moves the picture now."
+        again = [number for number in sounds.before if number in sounds.names] or self.heard
+        if not again:
+            return "There is no input to choose. The visuals move to music of their own."
+        sounds.listen(*again)
+        self._soon()
+        return f"Chosen for the picture: {self._names(again)}"
+
+    def _names(self, numbers):
+        """The names of some inputs, in the order of all of them."""
+        names = {**{sound.id: sound.name for sound in self.found}, **self.sounds.names}
+        return " + ".join(name for number, name in names.items() if number in numbers)
+
+    # -- why nothing can be heard ------------------------------------------------------------------
+    def trouble(self):
+        """What somebody has set that keeps the picture or the speakers silent, as a ``Trouble``. None if it is nothing like that."""
+        with self._lock:
+            sounds, moving = self.sounds, [number for number in self.heard if number in self._lines]
+            if not self._sounding(moving) and not set(moving) & set(sounds.chosen):         # another one takes its place at once, if there is one that sounds
+                moving = [sound.id for sound in self.found if sound.id in self._lines and sound.kind in KINDS and (sounds.auto or sounds.chosen)]
+            playing = [number for number in self._lines if number != "inside" and sounds.channel(number)["speaker"]]
+            return self._silenced(moving) or self._silenced(playing) or (self._closed() if playing or self._clicking else None)
+
+    def _silenced(self, numbers):
+        """Why none of some inputs can be heard."""
+        sounds, alone, sounding = self.sounds, self._alone(), self._sounding(numbers)
+
+        def every(which, **changes):
+            return lambda: [sounds.set(number, **changes) for number in which]
+        if not numbers or any(sounds.channel(number)["level"] > OFF for number in sounding):
+            return None
+        if sounding:
+            return Trouble(f"Level is off: {self._names(sounding)}", "Set it to 0 dB", every(sounding, level=0))
+        if alone and not set(alone) & set(numbers):
+            return Trouble(f"Solo is on: {self._names(alone)}", "End Solo", every(alone, solo=False))
+        muted = [number for number in alone or numbers if number in numbers and sounds.channel(number)["mute"]]
+        return Trouble(f"Muted: {self._names(muted)}", "Unmute", every(muted, mute=False))
+
+    def _closed(self):
+        """Why nothing comes out, although an input should be heard at the speakers."""
+        sounds, on = self.sounds, self.sounds.outputs(self.speakers)
+        if not self.speakers:
+            return None
+        if not on:
+            return Trouble("All outputs are off", "Switch one on", lambda: sounds.play_to(None))
+        ways, names = {device: sounds.way(device) for device in on}, {speaker.id: speaker.name for speaker in self.speakers}
+        if all(way["mute"] for way in ways.values()):
+            return Trouble(f"Muted: {' + '.join(names[device] for device in on)}", "Unmute", lambda: [sounds.set_way(device, mute=False) for device in on])
+        if sounds.master <= OFF:
+            return Trouble("Level is off: All outputs", "Set it to 0 dB", lambda: sounds.set_master(0))
+        return None
+
+    def mend(self):
+        """End what keeps everything silent."""
+        trouble = self.trouble()
+        if trouble:
+            trouble.act()
 
     def test(self, device=""):
         """Play two notes at an output, or at the first one that is on. Returns whether that worked."""
@@ -383,20 +461,31 @@ class Ears:
         lines = [(line, self.mixer.heard) for line in list(self._lines.values())] + [(line, self.mixer.played) for line in list(self._players.values())]
         return {line.id: (*meters[line.place].peak, meters[line.place].clips) for line, meters in lines}
 
+    def total(self):
+        """How loud everything together comes out, left and right. Nothing does while no output plays."""
+        sounds = any(not self.sounds.way(device)["mute"] for device in list(self._players))
+        return self.mixer.total()[:2] if sounds else (0.0, 0.0)
+
     def _read_meters(self):
         def read(meter):
             return [round(meter.peak[0], 4), round(meter.peak[1], 4), round(meter.held, 3), meter.clips]
         return {"in": {line.id: read(self.mixer.heard[line.place]) for line in self._lines.values()}, "out": {line.id: read(self.mixer.played[line.place]) for line in self._players.values()},
-                "sum": [round(number, 4) for number in self.mixer.total()], "picture": round(self.loudness.level, 3)}
+                "sum": [round(number, 4) for number in (*self.total(), *self.mixer.total()[2:])], "picture": round(self.loudness.level, 3)}
+
+    def phones(self):
+        """All phones that know the studio, as (address, name, whether it is connected, whether it can send its music)."""
+        ready = {sound.id for sound in self.found if sound.kind == "phone"}
+        return [(address, name, on, f"phone:{address}" in ready) for address, name, on in (list(self.bluetooth.paired) if self.bluetooth else ())]
 
     def status(self):
-        studio, bluetooth = self.studio, self.bluetooth
+        studio, bluetooth, trouble = self.studio, self.bluetooth, self.trouble()
         return {
             "now": self.source.input._asdict() if self.source else None, "auto": self.sounds.auto, "wanted": studio.input,
             "strangers": [{"id": sound.id, "name": sound.name} for sound in self.found if sound.kind == "computer" and sound.id not in studio.computers],
             "channels": self.channels(), "outputs": self.outputs(), "usual": self.sounds.out is None, "master": self.sounds.master, "clicks": self._clicking,
             "bluetooth": bool(bluetooth and bluetooth.ready), "visible": bluetooth.visible if bluetooth else 0,
-            "phones": [{"id": address, "name": name, "on": on} for address, name, on in (bluetooth.paired if bluetooth else ())],
+            "phones": [{"id": address, "name": name, "on": on, "plays": plays} for address, name, on, plays in self.phones()],
+            "trouble": {"text": trouble.text, "end": trouble.end} if trouble else None,
         }
 
     def close(self):

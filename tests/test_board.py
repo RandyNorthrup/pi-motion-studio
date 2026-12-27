@@ -305,7 +305,10 @@ def test_the_mixer_from_outside(mixing):
     table.set("/sound/auto", 1)
     assert sounds.auto
     table.set("/sound/auto", 0)
-    assert set(sounds.chosen) == set(mixing.ears.heard), "what moves the picture now goes on"
+    assert set(sounds.chosen) == {"webcam", PHONE.id}, "what had been chosen before is back"
+    mixing.band.play(0.1)
+    table.set("/sound/1/solo", 1)
+    assert board.slow()["/sound/input"] == f"Solo is on: {LINE.name}", "otherwise nobody knows why the picture stands still"
 
 
 def test_the_outputs_from_outside(mixing):
