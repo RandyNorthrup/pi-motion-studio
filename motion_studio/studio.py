@@ -130,7 +130,7 @@ class Studio:
         self.sync = self.clock = None       # who follows the beat, see lightshow/sync
         self.osc_paired = [str(address) for address in _list(saved.get("osc_paired"))]
         self.download = Download()
-        self.card_wish, self.joined = 0, 0.0    # to the next code of the card for phones, and when a device has come into the hotspot
+        self.card_wish, self.card_page, self.joined = 0, None, 0.0      # to the next code of the card for phones, the code that a page shows as well, and when a device has come into the hotspot
         self.first_password = ""  # on display until somebody has signed in with it
         self.fps, self.temperature, self.power_ok, self.problem = 0.0, "n/a", True, ""
         self.toast, self.told, self.notes = ("", SOFT, 0.0), ("", 0.0), 0      # the note on the projection, the same one for control surfaces, and how many there have been
@@ -155,6 +155,8 @@ class Studio:
                     setattr(self, name, value)
                     if name == "show_order" and value != "one":
                         self.moving = value
+                    if name == "live" and value and not self.first_password:        # nothing but the show, and that begins now
+                        self.show_qr_overlay = False
                     self._dirty = self._dirty or setting.keep
         return refused
 

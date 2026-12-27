@@ -238,6 +238,12 @@ def test_the_ways_to_connect_come_one_after_the_other(artist, phone):
     assert phone().get("/api/ways").code == phone().get("/api/way.png?n=0").code == 401
 
 
+def test_the_projection_shows_the_code_of_the_page(artist, studio):
+    assert studio.card_page is None and artist.post("/api/way", {"n": 1}).code == 200 and studio.card_page == 1
+    for number in 2, -1, "1", True, None:
+        assert artist.post("/api/way", {"n": number}).code == 404 and studio.card_page == 1
+
+
 def test_the_code_of_the_page_signs_a_device_in(artist, phone, auth):
     artist.get("/api/way.png?n=1")
     fresh = phone("127.0.0.2")

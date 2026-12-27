@@ -186,7 +186,7 @@ function showWay() {
   $("way-next").hidden = way.all.length < 2;
   text("way-next", !next ? "Back to the first code" : now.joins ? "It is in the Wi-Fi now: next code" : "The device is not in this Wi-Fi");
 }
-$("way-next").onclick = () => { way.now = (way.now + 1) % way.all.length; showWay(); };
+$("way-next").onclick = () => { way.now = (way.now + 1) % way.all.length; showWay(); if (status.show_qr_overlay) post("/api/way", { n: way.now }); };
 
 async function enter(token) {
   csrf = token;
@@ -235,7 +235,7 @@ function show() {
   $("like").setAttribute("aria-pressed", String(Boolean(now.liked)));
   for (const id of ["blackout", "fade"]) {
     $(id).setAttribute("aria-pressed", String(Boolean(status[id])));
-    $(id).lastElementChild.hidden = !status[id];
+    $(id).lastElementChild.textContent = status[id] ? "Tap to bring the light back" : "";
   }
   showWhy();
   $("left").style.width = away || now.left === null || now.left === undefined ? "0" : `${now.left / status.show_seconds * 100}%`;
@@ -499,6 +499,10 @@ for (const box of all("[data-setting]")) {
     };
   } else box.onclick = (e) => { if (e.target.dataset.value) change({ [name]: e.target.dataset.value }); };
 }
+$("on-the-wall").onchange = async (e) => {        // the same code as here
+  if (e.target.checked) await post("/api/way", { n: way.now });
+  change({ show_qr_overlay: e.target.checked });
+};
 $("stay").onclick = () => change({ show_order: status.show_order === "one" ? status.moving : "one" });
 $("next").onclick = () => want({ action: "next" });
 $("back").onclick = () => want({ action: "back" });

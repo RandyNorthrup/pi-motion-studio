@@ -47,8 +47,8 @@
         <button id="back">Back</button>
         <button id="next" class="main">Next</button>
         <button id="stay" aria-pressed="false"><span id="stay-name">Stay on this one</span><small id="stay-help"></small></button>
-        <button id="blackout" aria-pressed="false">Blackout<small hidden>Tap to bring the light back</small></button>
-        <button id="fade" aria-pressed="false">Fade out<small hidden>Tap to bring the light back</small></button>
+        <button id="blackout" aria-pressed="false">Blackout<small></small></button>
+        <button id="fade" aria-pressed="false">Fade out<small></small></button>
         <button id="like" aria-pressed="false">Favorite</button>
         <button id="hide">Hide</button>
       </div>
@@ -164,7 +164,7 @@
       <div class="panel stack">
         <h3>In front of people</h3>
         <label class="switch">Only the show on the projection <input type="checkbox" data-setting="live"></label>
-        <p>Keeps menus, notes and the outlines of the mapping off the projection. Nothing else changes, and this page works as always. At the projection, this is called Live, and the bar with the menus then opens when somebody holds the Menu button, Enter or the right mouse button.</p>
+        <p>Keeps menus, notes, codes and the outlines of the mapping off the projection. Nothing else changes, and this page works as always. At the projection, this is called Live, and the bar with the menus then opens when somebody holds the Menu button, Enter or the right mouse button.</p>
       </div>
       <div id="collection" class="panel stack" hidden>
         <h3 id="collection-title"></h3>
@@ -248,7 +248,7 @@
           <figcaption><b id="way-line"></b><span id="way-detail"></span></figcaption>
         </figure>
         <button id="way-next" hidden></button>
-        <label class="switch">Show this on the projection <input type="checkbox" data-setting="show_qr_overlay"></label>
+        <label class="switch">Show this on the projection <input id="on-the-wall" type="checkbox" data-setting="show_qr_overlay"></label>
       </div>
       <div class="panel stack">
         <h3>Defaults</h3>

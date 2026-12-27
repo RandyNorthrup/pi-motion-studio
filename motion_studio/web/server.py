@@ -285,6 +285,15 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.json({"ok": True})
 
+    def post_way(self, data):
+        """The code that somebody has on their page. While the projection has the card with the codes, it shows the same one."""
+        number = data.get("n")
+        if type(number) is not int or not 0 <= number < len(self._ways()):
+            self.refuse(404, "There is no such code")
+            return
+        self.studio.card_page = number
+        self.json({"ok": True})
+
     def post_reset(self, _data):
         """All settings as in the beginning, without any effect. What somebody has made stays."""
         self.studio.reset()
@@ -404,7 +413,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/login": (post_login, True), "/api/link": (post_link, True), "/api/logout": (post_logout, True), "/api/password": (post_password, False),
         "/api/config": (post_config, False), "/api/reset": (post_reset, False), "/api/lights": (post_lights, False), "/api/audio": (post_audio, False), "/api/home": (post_home, False),
         "/api/mapping": (mapping.post_mapping, False), "/api/ready": (shows.post_ready, False),
-        "/api/sync": (post_sync, False),
+        "/api/sync": (post_sync, False), "/api/way": (post_way, False),
     }
 
 

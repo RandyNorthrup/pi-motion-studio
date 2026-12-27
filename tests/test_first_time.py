@@ -82,10 +82,12 @@ class Guest:
 
 
 @pytest.fixture()
-def guest(browser, studio, tmp_path):
+def guest(browser, studio, tmp_path, monkeypatch):
     """Opens the page in a size, signed in."""
     auth = AuthManager(tmp_path / "auth.json")
     password = auth.first_password
+    monkeypatch.setattr(web, "load_wifi_info", lambda: {
+        "ssid": "TestNet", "password": "example-password", "portal_url": "http://192.168.4.1", "eth_url": "http://192.168.88.2:8080", "ap_enabled": True})
     studio.library, studio.show = Library(engine(), tmp_path / "lightshow.db"), {"id": 1, "name": "Aurora Tunnel", "left": None}
     running, contexts, guests = web.start_studio_server(studio, auth, port=0, host="127.0.0.1"), [], []
 
@@ -265,7 +267,23 @@ def test_the_button_that_made_it_dark_tells_the_way_back(guest, size):
     assert "Tap to bring the light back" in page.page.inner_text("#blackout") and "Tap" not in page.page.inner_text("#fade")
     assert page.page.locator("#blackout").bounding_box()["height"] == high, "nothing below it jumps"
     page.page.locator("#blackout").tap()
-    page.until("!status.blackout && $('blackout').lastElementChild.hidden")
+    page.until("!status.blackout && $('blackout').textContent === 'Blackout'")
+
+
+def test_the_projection_gets_the_code_that_the_page_shows(guest):
+    page = guest(tab="system")
+    page.until("way.all.length === 2 && $('way-next').textContent")
+    page.page.locator("#way-next").tap()
+    assert page.studio.card_page is None, "the projection has no card now"
+    page.page.locator("#on-the-wall").tap()
+    page.until("told.show_qr_overlay")
+    assert page.studio.card_page == 1
+    page.page.locator("#way-next").tap()
+    page.until("way.now === 0")
+    page.page.wait_for_timeout(200)
+    assert page.studio.card_page == 0
+    page.page.locator("[data-setting=live]").tap()
+    page.until("told.live && !$('on-the-wall').checked")
 
 
 def test_a_second_tap_on_start_chooses_nothing_behind_the_dialog(guest):
