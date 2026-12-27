@@ -1,0 +1,17 @@
+/* The help. Colors and keys come from portal.css. */
+#help { flex: none; min-width: 88px; }
+.help-how, .help-parts { display: grid; gap: 6px; }
+.help-how details { background: var(--key); border-radius: 6px; }
+.help-how summary { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 16px; font-weight: 600; cursor: pointer; list-style: none; }
+.help-how summary::-webkit-details-marker { display: none; }
+.help-how summary::before { content: "+"; flex: none; width: 1em; color: var(--amber); font-size: 1.3rem; line-height: 1; text-align: center; }
+.help-how [open] summary::before { content: "\2212"; }
+.help-how ol, .help-how p { margin: 0; padding: 0 16px 14px 46px; color: var(--bone); }
+.help-how ol { padding-left: 62px; }
+.help-how li { padding: 3px 0; }
+.help-how li::marker { color: var(--amber); font-weight: 600; }
+.help-parts button { display: grid; grid-template-columns: 11.5em minmax(0, 1fr); gap: 2px 16px; padding: 12px 16px; text-align: left; font-weight: 500; }
+.help-parts span { color: var(--soft); }
+@media (max-width: 560px) { .help-parts button { grid-template-columns: minmax(0, 1fr); } }
+@keyframes here { 50% { outline-color: transparent; } }
+.here { outline: 4px solid var(--amber); outline-offset: 4px; border-radius: 6px; animation: here .6s 6; }

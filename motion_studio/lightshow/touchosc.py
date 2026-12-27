@@ -729,10 +729,14 @@ class Layout:
             self.text(last, "Back to the show", size=self.small, color=BONE)
         self.within(area, fill, name="for a layer", visible=False)
 
-    def mapping(self, area):
+    def mapping(self, area, outlines=False):
         """The switch of the mapping, and what it means that it is off. Returns the area below."""
         head, rest = split(area, 48 if self.phone else 56, 1, across=False)
-        on, words = split(head, 110 if self.phone else 170, 1)
+        if outlines:
+            on, lines, words = split(head, *((110, 110) if self.phone else (170, 220)), 1)
+            self.switch(lines, "/mapping/outlines", "Outlines" if self.phone else "Outlines on the wall")
+        else:
+            on, words = split(head, 110 if self.phone else 170, 1)
         self.switch(on, "/mapping/on", "Mapping")
         self.text(words, "", "/mapping/hint", align=1, lines=True)
         return rest
@@ -876,7 +880,7 @@ class Layout:
         self.level(body, path)
 
     def zones(self, area):
-        rest = self.mapping(inset(area, 10 if self.phone else 12))
+        rest = self.mapping(inset(area, 10 if self.phone else 12), outlines=True)
         count = 4 if self.phone else 8
 
         def page(first):

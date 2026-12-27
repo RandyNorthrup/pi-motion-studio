@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/effects.css">
 <link rel="stylesheet" href="/sync.css">
 <link rel="stylesheet" href="/shows.css">
+<link rel="stylesheet" href="/help.css">
 </head>
 <body data-tab="show">
 
@@ -30,6 +31,7 @@
     <nav id="tabs" aria-label="Sections">
       <button data-tab="show">Show</button><button data-tab="library">Library</button><button data-tab="mapping">Mapping</button><button data-tab="effects">Effects</button><button data-tab="system">System</button>
     </nav>
+    <button id="help">Help</button>
   </header>
 
   <div class="pages">
@@ -136,14 +138,14 @@
     <section data-page="effects" class="effects">
       <div id="fx-off" class="problem line" hidden><span id="fx-told"></span><button id="fx-zones">Mapping on</button></div>
       <div class="screen only-eye" data-eye></div>
-      <div class="panel stack fx-cross">
-        <div class="line"><h3>Crossfader</h3><span id="fx-sides"></span></div>
-        <div class="cross"><button id="fx-a">To A</button><input id="fx-mix" type="range" min="0" max="100" step="1" aria-label="Crossfader, from A to B"><button id="fx-b">To B</button></div>
-      </div>
       <div class="fx-main">
         <div id="fx-whose" class="chips" role="group" aria-label="Whose effects"></div>
         <div id="fx-head" class="line"></div>
         <div id="fx-chain" class="fx-chain"></div>
+      </div>
+      <div class="panel stack fx-cross">
+        <div class="line"><h3>Crossfader</h3><span id="fx-sides"></span></div>
+        <div class="cross"><button id="fx-a">To A</button><input id="fx-mix" type="range" min="0" max="100" step="1" aria-label="Crossfader, from A to B"><button id="fx-b">To B</button></div>
       </div>
       <div id="fx-layer" class="panel stack" hidden></div>
       <div class="panel stack fx-setup">
@@ -207,8 +209,7 @@
         <p id="osc-help"></p>
         <div id="osc-devices" class="stack"></div>
         <dl id="osc-facts"></dl>
-        <h4>In four steps</h4>
-        <ol>
+        <details><summary>How to connect TouchOSC, in four steps</summary><ol>
           <li>Open this page on the tablet or phone itself, and download the layout there: <span class="line"><a class="button" href="/api/touchosc?for=tablet" download>For a tablet</a><a class="button" href="/api/touchosc?for=phone" download>For a phone</a></span></li>
           <li>Open the file with TouchOSC.</li>
           <li>In TouchOSC, touch the chain, then OSC. Tick the box of connection 1.
@@ -216,7 +217,7 @@
             <br>With the USB cable of an iPad or iPhone: type TCP Server, receive port 9000. Trust this computer if the device asks.
             <br>On Android, switch on USB tethering. The cable is a network then, so take the way for Wi-Fi.</li>
           <li>Touch the triangle to play. The faders jump to where the show is.</li>
-        </ol>
+        </ol></details>
       </div>
       <div class="panel stack">
         <h3>Strobe filter</h3>
@@ -229,17 +230,17 @@
         <div id="device" class="choice">
           <button data-device="1" aria-pressed="true">Controller</button><button data-device="2" aria-pressed="false">Keyboard</button><button data-device="3" aria-pressed="false">Mouse</button>
         </div>
-        <dl id="keys"></dl>
+        <details><summary>What each button does</summary><dl id="keys"></dl></details>
       </div>
       <div class="panel stack">
         <h3>Connect another device</h3>
-        <div class="codes">
-          <figure id="near" hidden><img id="code-near" alt="Code to open the controls from the other network"><figcaption>In <b id="near-name"></b><span id="near-address"></span></figcaption></figure>
-          <figure id="join"><img id="code-wifi" alt="Code to join the Wi-Fi"><figcaption>Wi-Fi <b id="wifi-name"></b><span id="wifi-password"></span></figcaption></figure>
-          <figure><img id="code-address" alt="Code to open the controls"><figcaption>Controls <b id="wifi-address"></b></figcaption></figure>
-        </div>
-        <p id="other-way" hidden></p>
-        <label class="switch">Show these codes on the projection <input type="checkbox" data-setting="show_qr_overlay"></label>
+        <figure class="code">
+          <figcaption id="way-title"></figcaption>
+          <img id="way-code" alt="The code">
+          <figcaption><b id="way-line"></b><span id="way-detail"></span></figcaption>
+        </figure>
+        <button id="way-next" hidden></button>
+        <label class="switch">Show this on the projection <input type="checkbox" data-setting="show_qr_overlay"></label>
       </div>
       <div class="panel stack">
         <h3>Defaults</h3>
@@ -273,5 +274,6 @@
 <script src="/effects.js"></script>
 <script src="/mapping.js"></script>
 <script src="/shows.js"></script>
+<script src="/help.js"></script>
 </body>
 </html>

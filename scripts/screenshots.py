@@ -66,7 +66,8 @@ class Cable:
     works, heard, ahead = True, True, None
 
     def __init__(self, sound):
-        self.input, self.listen, self.close = sound, lambda dt, _ago=0.0, music=Music(): music.listen(dt), lambda: None
+        self.music = Music()
+        self.input, self.listen, self.close = sound, lambda dt, _ago=0.0: self.music.listen(dt), lambda: None
 
 
 class Scene:

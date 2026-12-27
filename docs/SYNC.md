@@ -137,7 +137,8 @@ Whoever has sent something gets every change back for the next minutes, on the p
 | `/mix/fader`, `/mix/to`, `/mix/seconds` | The crossfader, from 0 (A) to 1 (B). `/mix/to b` lets it go to that side by itself, and `/mix/seconds` is how long that takes, 0 to 60. |
 | `/layer/1/side` | `a` or `b`: the side of the crossfader that a layer is on. `always`: it is there on both sides. |
 | `/mapping/on`, `/undo`, `/redo`, `/load/1` | The mapping, and its scenes by their place in the alphabet |
-| `/map/chosen 2` | The zone with handles on this device, by its place. The projection marks it for a moment. The studio sends the same when a finger has chosen another one. |
+| `/mapping/outlines` | Whether the projection marks the zone that somebody changes. It is off at first, so that nothing but light is on the wall. |
+| `/map/chosen 2` | The zone with handles on this device, by its place. The projection marks it for a moment if `/mapping/outlines` is on. The studio sends the same when a finger has chosen another one. |
 | `/map/fingers 17 2 0.03 1 0.25 0.5 2 0.75 0.5` | All fingers on a picture of the projection: a number that grows with each message, the chosen zone or 0, how much around a corner belongs to it as a part of the width, and for each finger its number and its place, from 0 to 1 across and down. Send it whenever a finger moves, and at least twice a second while one is down. Without fingers it lets go. |
 | `/sync/tap`, `/downbeat`, `/half`, `/double`, `/earlier`, `/later`, `/source`, `/offset`, `/tempo` | The beat |
 

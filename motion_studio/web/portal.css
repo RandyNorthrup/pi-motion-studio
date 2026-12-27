@@ -108,11 +108,15 @@ body:not(.seeing) #eye, body:not(.eyes) .only-eye { display: none; }      /* the
 /* the system */
 .progress { height: 12px; border-radius: 4px; background: var(--black); overflow: hidden; }
 .progress i { display: block; height: 100%; width: 0; background: var(--amber); }
-.codes { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 14px; }
-.codes figure { max-width: 300px; }
-.codes img { border-radius: 6px; background: #fff; }
-.codes figcaption { padding-top: 8px; overflow-wrap: anywhere; }
-.codes b, .codes span { display: block; color: var(--bone); }
+.code { display: grid; gap: 10px; justify-items: center; text-align: center; margin: 0; }
+.code img { width: min(100%, 280px); aspect-ratio: 1; border-radius: 6px; background: #fff; }
+.code figcaption { overflow-wrap: anywhere; }
+.code figcaption:first-child, .code b { color: var(--bone); font-weight: 600; font-size: 1.15rem; }
+.code b, .code span { display: block; }
+.panel summary { min-height: 48px; display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; list-style: none; }
+.panel summary::-webkit-details-marker { display: none; }
+.panel summary::before { content: "+"; width: 1em; color: var(--amber); font-size: 1.3rem; line-height: 1; text-align: center; }
+.panel [open] > summary::before { content: "\2212"; }
 dl { display: grid; grid-template-columns: auto 1fr; }
 dt, dd { padding: 7px 0; border-top: 1px solid var(--line); }
 dt { padding-right: 20px; }
@@ -124,9 +128,9 @@ dt:first-of-type, dd:first-of-type { border-top: 0; }
 .gate h1 { font-size: 2rem; margin-bottom: 8px; }
 .toast {
   position: fixed; z-index: 3; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); translate: -50% 200px; width: max-content; max-width: calc(100% - 24px); padding: 12px 18px;
-  background: var(--bone); color: var(--black); font-weight: 600; border-radius: 6px; transition: translate .18s; pointer-events: none;
+  background: var(--bone); color: var(--black); font-weight: 600; border-radius: 6px; visibility: hidden; transition: translate .18s, visibility .18s; pointer-events: none;
 }
-.toast.show { translate: -50% 0; }
+.toast.show { translate: -50% 0; visibility: visible; }
 
 /* A large screen, or a phone that lies on its side. */
 @media (min-width: 1000px), (min-width: 660px) and (max-height: 500px) {
