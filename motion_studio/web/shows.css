@@ -4,6 +4,9 @@
 .ready h3 { margin-top: 6px; font-size: 1.25rem; }
 .ready-top { justify-content: flex-start; flex-wrap: nowrap; }
 .ready-top button { min-height: 46px; }
+.ready-head { display: grid; gap: 12px; align-items: start; }      /* the live picture is small here, because the shows below are what somebody has come for */
+.ready-head .only-eye { width: min(100%, 210px); }
+@media (min-width: 660px) { .eyes .ready-head { grid-template-columns: minmax(0, 1fr) 210px; } }
 .ready-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(46%, 220px), 1fr)); gap: 10px; }
 .ready-card { padding: 0; background: var(--panel); text-align: left; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
 .ready-card img, .ready-large { aspect-ratio: 16 / 9; object-fit: cover; background: #000; }
@@ -28,6 +31,8 @@
 @media (min-width: 1000px) {
   .ready-wall { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
   #ready-now > :has(> :nth-child(4):last-child) { grid-template-columns: 1fr 1fr; }
+  .eyes .ready-head { grid-template-columns: minmax(0, 1fr) 280px; }
+  .ready-head .only-eye { width: 280px; }
   .ready .ready-now:has(.ready-do) { grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px 24px; align-items: center; }
   .ready .ready-do { grid-template-columns: none; grid-auto-flow: column; grid-column: -2; }
   .ready .ready-do button { padding: 4px 18px; white-space: nowrap; }
