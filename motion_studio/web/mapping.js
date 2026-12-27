@@ -667,7 +667,11 @@ function chooseFigure(title, onPick) {
 
 function chooseText(title, now, onPick) {
   const input = el("input", { type: "text", maxLength: forms?.most || 24, value: now, placeholder: "A word, a name or a number", "aria-label": "Text", autocomplete: "off" });
-  const use = (letters) => { if (letters.trim()) { closeDialog(); onPick({ shape: "text", text: letters.trim() }); } };
+  const use = (letters) => {
+    if (!letters.trim()) { toast("Type something first, or tap a letter"); input.focus(); return; }
+    closeDialog();
+    onPick({ shape: "text", text: letters.trim() });
+  };
   input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); use(input.value); } };     // or it would press the button that gets the focus back
   openDialog(title, [
     el("div", { className: "line save" }, input, press("Use it", () => use(input.value), { className: "main" })),
@@ -900,8 +904,10 @@ function savedMappings() {
   const again = press("Start over", () => {});
   twice(again, "Tap again to start over", async () => { if (await act("start over")) { closeDialog(); zoneId = openLayer = ""; corner = stop = null; drawMapping(); } });
   const name = el("input", { type: "text", maxLength: 40, value: plan.name, placeholder: "Name, such as the venue", "aria-label": "Name" });
+  const save = async () => { if (await act("save", { name: name.value })) { closeDialog(); toast(`Saved as ${plan.name}`); } };
+  name.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } };
   openDialog("Mappings", [
-    el("div", { className: "line save" }, name, press("Save", async () => { if (await act("save", { name: name.value })) { closeDialog(); toast(`Saved as ${plan.name}`); } }, { className: "main" })),
+    el("div", { className: "line save" }, name, press("Save", save, { className: "main" })),
     ...plan.saved.map((each) => el("div", { className: "line row" }, el("b", { textContent: each }),
       el("span", {}, press("Load", async () => { if (await act("load", { name: each })) { closeDialog(); toast(`${each} is on. Undo brings back what was there.`); } }),
         press("Delete", async (e) => {
