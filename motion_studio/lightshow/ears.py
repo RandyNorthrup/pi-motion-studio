@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 LOUD = 36.0                     # how loud music gets on average, of 128. That leaves room for its beats.
 MOST_GAIN = 1500.0              # any more would turn the noise of a quiet room into a show
 NOISE, FULL = 0.006, 0.2        # the ends of the scale for ``level``
+SETTLED = 5.0                   # seconds after which everything knows a new sound card
 LOOK, REST = 2.0, 5.0           # seconds between two searches, and until an input that has failed is tried again
 KINDS = "computer", "phone", "line", "camera"
 NONE_FOUND = "No audio input. The visuals move to music of their own."
@@ -68,11 +69,14 @@ class Ears:
 
     # -- searching, in the background ------------------------------------------------
     def _search(self):
-        cables, known = [], None
+        cables, known, changed = [], None, 0.0
         while not self._over:
             try:
                 cards = _plugged_in()
                 if cards != self._cards:
+                    changed = time.monotonic()
+                if cards != self._cards or changed and time.monotonic() - changed > SETTLED:    # once more a little later, because PipeWire needs a moment for a new one
+                    changed = changed if cards != self._cards else 0.0
                     cables, self.speakers, self._cards = sound_inputs(), speakers(), cards
                 self.bluetooth.look()
                 computers = self.link.inputs()
@@ -164,9 +168,12 @@ class Ears:
             self._choose(now)
         if self.source is None:
             self._music = self._music or Music()
-        sound = (self.source or self._music).listen(dt)
+        source = self.source or self._music
+        # The picture should move when the music can be heard, and earlier if the display is late.
+        ago = 0.0 if source.ahead is None else max(0.0, source.ahead - self.studio.sync_offset / 1000)
+        sound = source.listen(dt, ago)
         if self.beat is not None and (self.source is not None or self.invent):
-            self.beat.hear(sound, now)
+            self.beat.hear(sound, now + (0.0 if source.ahead is None else source.ahead - ago))      # the clock adds what somebody has chosen by itself
         engine.hear(sound, self.loudness.gain(engine.loudness(sound), dt), fps, sensitivity)
 
     def leave(self):
