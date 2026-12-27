@@ -7,21 +7,12 @@ import time
 
 import numpy as np
 
-from .auth import load_wifi_info
+from .auth import load_wifi_info, portal_address
 from .engine.render import SCREEN_H as H, SCREEN_W as W, Region, Texture
 from .gfx import AMBER, BLACK, PANEL, SOFT, WHITE
 from .qr_util import build_wifi_qr_payload, make_qr_matrix
 
 log = logging.getLogger(__name__)
-
-
-def portal_address(wifi, own=""):
-    """Of the controls. ``own``: the address that a phone has used to get here. It can only use one in the same network."""
-    if own:
-        for address in wifi.get("addresses") or ():
-            if address.split("//")[-1].split(":")[0] == own:
-                return address
-    return wifi["portal_url"] if wifi.get("ap_enabled") else wifi["eth_url"]
 
 
 def other_way(wifi):

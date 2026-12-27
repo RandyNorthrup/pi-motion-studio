@@ -245,6 +245,7 @@ class Osc:
         self.loop, self.registry, self.announcer, self.news = loop, registry, announcer, [[look, every, 0.0, None] for look, every in news]
         self.mode, self.paired, self.port = mode, set(paired), port
         self.clients, self.asking, self.wired = {}, {}, {}      # wired: {name: how to tell it something} of what is at a cable
+        self.streams = {}                                       # {address: how to tell it something} of devices that have called, see door.py
         self.welcome, self.vouched, self.near = lambda _address: None, {}, ""      # welcome: called with a new device that needs no question. vouched: {address: until when}. near: how addresses over Bluetooth begin
         self._socket, self._usual_port, self._tried, self._problem = None, port, -60.0, ""
         self._stamp, self._due, self._names_due = 0, 0.0, 0.0
@@ -300,6 +301,18 @@ class Osc:
     def _is_known(self, address, now):
         return self.vouched.get(address, 0.0) > now or bool(self.near) and address.startswith(self.near)
 
+    # -- over TCP ------------------------------------------------------------------------------
+    def join(self, address, tell):
+        """A device in the network has called, and is told everything that way. It has to be let in like any other."""
+        self.streams[address] = tell
+        if address in self.clients:
+            self.clients[address].tell = tell
+
+    def part(self, address, tell):
+        if self.streams.get(address) == tell:
+            del self.streams[address]
+            self.clients.pop(address, None)
+
     # -- at a cable ----------------------------------------------------------------------------
     def plug(self, name, tell):
         """A device at a cable. Whoever plugs it in is in the room, so nobody has to let it in."""
@@ -330,7 +343,7 @@ class Osc:
             if len(self.clients) >= MOST_CLIENTS:
                 return
             client = self.clients[sender] = _Client(sender, now)
-            client.tell = self.wired.get(sender)
+            client.tell = self.wired.get(sender) or self.streams.get(sender)
             self._everything(client)
         client.seen = now
         try:
@@ -351,7 +364,10 @@ class Osc:
         self._answered = {address: when for address, when in self._answered.items() if now - when < BEAT}
         if packet.startswith(_text(HELLO)) and sender not in self._answered:
             self._answered[sender] = now
-            self._send(message(ASK, 1), sender, {port, BACK_PORT})
+            if sender in self.streams:
+                self.streams[sender](message(ASK, 1))
+            else:
+                self._send(message(ASK, 1), sender, {port, BACK_PORT})
 
     def _send(self, packet, address, ports):
         for port in ports:

@@ -118,6 +118,15 @@ def load_wifi_info() -> dict:
     return default
 
 
+def portal_address(wifi, own=""):
+    """Of the controls. ``own``: the address that a phone has used to get here. It can only use one in the same network."""
+    if own:
+        for address in wifi.get("addresses") or ():
+            if address.split("//")[-1].split(":")[0] == own:
+                return address
+    return wifi["portal_url"] if wifi.get("ap_enabled") else wifi["eth_url"]
+
+
 class AuthManager:
     def __init__(self, auth_path: Path | None = None):
         self.path = auth_path or AUTH_FILE

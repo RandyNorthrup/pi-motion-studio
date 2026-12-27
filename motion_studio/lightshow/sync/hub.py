@@ -5,7 +5,8 @@ import socket
 import threading
 import time
 
-from ...auth import load_wifi_info
+from ...auth import load_wifi_info, portal_address
+from ..door import Door
 from ..osc import Osc
 from ..wire import Wire
 from .ableton import AbletonLink
@@ -51,7 +52,7 @@ class Sync:
         if network:
             self.loop.members += [
                 self.announcer, Os2l(self.clock, self.loop, self.announcer), ProDj(self.clock, self.loop), AbletonLink(self.clock, self.loop),
-                StagelinQ(self.clock, self.loop), Cable(self.clock, self.loop), *([self.osc, Wire(self.loop, self.osc)] if self.osc else []),
+                StagelinQ(self.clock, self.loop), Cable(self.clock, self.loop), *([self.osc, Wire(self.loop, self.osc), Door(self.loop, self.osc, lambda own: portal_address(load_wifi_info(), own))] if self.osc else []),
             ]
             self.loop.start()
         threading.Thread(target=self._think, daemon=True, name="beat").start()
