@@ -77,8 +77,9 @@ class Sync:
         clock.tick(now)
 
     # -- for people -----------------------------------------------------------------------
-    def tap(self):
-        self.clock.tap()
+    def tap(self, at=None, by=""):
+        """``at`` and ``by``: when that was on the clock of a phone, and which one."""
+        self.clock.tap(at=at, by=by)
         if self.clock.pin == "tap":
             self.studio.apply({"sync_source": "tap"})
 

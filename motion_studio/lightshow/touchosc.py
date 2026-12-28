@@ -38,6 +38,7 @@ SIZES = {"tablet": (1280, 800), "phone": (420, 860)}
 PICTURE, RIM = (1368, 808), 44  # the projection with a little around it, and how much that is: as on the page of the controls
 CORNERS, SHOWN = MOST_POINTS, ZONES     # with a handle, and zones with a name and a frame on that picture
 HANDLE, DOT, TOUCHED = 26, 8, 24    # how wide a handle and a dot of a line are, and how far around a corner a finger may be
+ALL_OUTPUTS = "All outputs"
 CORNER = 48                     # the button of the app for its menu lies in the upper right corner
 
 
@@ -1031,70 +1032,113 @@ class Layout:
                         there=f"/mapping/load/{number}/there")
 
     def mixer(self, area):
-        """The sound: a strip for each input and each output."""
-        head, rest = split(inset(area, 12), 56, 1, across=False)
-        self.moves(head)
+        """The sound: what the show follows, and a strip for each input and each output. What does nothing now is hidden by the studio."""
+        head, line, rest = split(inset(area, 12), 56, 36, 1, across=False)
+        self.follows(head)
+        self.follow_line(line)
         columns = grid(rest, INPUTS + OUTPUTS + 1)
-        for number, frame in enumerate(columns[:INPUTS], 1):
-            self.within(frame, lambda inside, number=number: self.channel(inside, f"/sound/{number}", f"Input {number}", ("picture", "speaker", "mute", "solo")), there=f"/sound/{number}/there")
-        for number, frame in enumerate(columns[INPUTS:-1], 1):
-            self.within(frame, lambda inside, number=number: self.channel(inside, f"/sound/out/{number}", f"Output {number}", ("on", "mute")), there=f"/sound/out/{number}/there")
-        self.within(columns[-1], lambda inside: self.channel(inside, "/sound/out", "All outputs", ()))
+        for path, name, frame in self.strips(columns):
+            self.within(frame, lambda inside, path=path, name=name: self.channel(inside, path, name), there=f"{path}/there")
 
-    def moves(self, frame):
-        """What moves the picture, and how loud that is."""
-        auto, now, level = split(frame, *((150, 1, 60) if self.phone else (230, 0.5, 0.5)))
-        self.switch(auto, "/sound/auto")
-        self.text(now, "", "/sound/input", align=1, size=self.usual, lines=self.phone)
+    @staticmethod
+    def strips(frames):
+        """(address, name, place) of all inputs, outputs, and all outputs together."""
+        names = [(f"/sound/{number}", f"Input {number}") for number in range(1, INPUTS + 1)] + [(f"/sound/out/{number}", f"Output {number}") for number in range(1, OUTPUTS + 1)] + [("/sound/out", ALL_OUTPUTS)]
+        return [(path, name, frame) for (path, name), frame in zip(names, frames, strict=True)]
+
+    def follows(self, area):
+        """One choice: what the show follows. It is only there while there is something to choose."""
+        def fill(inside):
+            frames = grid(inside, *(2, 5) if self.phone else (INPUTS + 2, 1))
+            self.choice(frames[0], "/sound/follow", "auto", "Automatic")
+            for number, frame in enumerate(frames[1:-1], 1):
+                self.within(frame, lambda pad, number=number: self.choice(pad, "/sound/follow", str(number), "", f"/sound/follow/{number}/name"), there=f"/sound/{number}/there")
+            self.within(frames[-1], lambda pad: self.choice(pad, "/sound/follow", "mix", "Everything in the mix"), there="/sound/follow/mix/there")
+        self.within(area, fill, there="/sound/follow/there")
+
+    def choice(self, frame, path, name, text, address=""):
+        self.add(button(frame, [Osc(f"{path}/{name}")]))
+        self.text(inset(frame, 3), text, address, size=self.small, color=BONE, lines=True)
+
+    def follow_line(self, frame):
+        """What the show follows now, and how loud that is."""
+        now, level = split(frame, 0.5, 0.5)
+        self.text(now, "", "/sound/says", align=1, size=self.small if self.phone else self.usual, lines=self.phone)
         self.add(meter(inset(level, 8), "/sound/level"))
 
-    def channel(self, frame, path, name, switches):
-        """An input or an output with a standing fader. All have room for the same switches, so that the faders are of one length."""
+    def channel(self, frame, path, name):
+        """An input or an output with a standing fader."""
         self.add(box(frame))
-        head, level, said, *keys = split(inset(frame, 6), 64, 1, 24, *[50] * 4, across=False, gap=6)
-        self.text(head, name, "" if name == "All outputs" else f"{path}/name", color=BONE, lines=True)
+        head, state, level, said, *keys = split(inset(frame, 6), 64, 66, 1, 24, 50, 50, across=False, gap=6)
+        self.names(head, state, path, name)
         way, loud = split(level, 1, 14, gap=8)
-        self.level(way, f"{path}/level")
-        self.add(meter(loud, f"{path}/meter"))
+        self.fader_of(way, path, name)
+        self.meter_of(loud, path)
         self.text(said, "", f"{path}/level/text", color=BONE)
-        self.lamps(keys, path, switches)
+        self.keys_of(keys, path, name)
 
-    def lamps(self, frames, path, switches):
-        colors = {"picture": GREEN, "mute": RED, "solo": BLUE}
-        for frame, what in zip(frames, switches, strict=False):
-            self.switch(frame, f"{path}/{what}", {"speaker": "Speakers"}.get(what), color=colors.get(what, LIT), size=self.small)
+    def names(self, head, state, path, name):
+        everything = name == ALL_OUTPUTS
+        self.text(head, name, "" if everything else f"{path}/name", size=self.usual if self.phone else self.small, color=BONE, lines=not self.phone, align=1 if self.phone else 2)
+        if not everything:
+            self.text(state, "", f"{path}/state", size=self.small, lines=True, align=1 if self.phone else 2)
 
-    def channel_row(self, frame, path, name, switches):
-        """The same for a phone: the fader lies."""
+    def fader_of(self, frame, path, name):
+        if name == ALL_OUTPUTS:         # its strip is only there while the fader does something
+            self.level(frame, f"{path}/level")
+        else:
+            self.within(frame, lambda inside: self.level(inside, f"{path}/level"), there=f"{path}/level/there")
+
+    def meter_of(self, frame, path):
+        """An input always has one, and an output while it plays."""
+        def fill(inside):
+            self.add(meter(inside, f"{path}/meter"))
+        if path.startswith("/sound/out/"):
+            self.within(frame, fill, there=f"{path}/level/there")
+        else:
+            self.add(meter(frame, f"{path}/meter"))
+
+    def keys_of(self, frames, path, name):
+        """The one switch that each of them has, and Solo."""
+        def main(inside):
+            self.add(button(inside, [Osc(f"{path}/on")], toggle=True, color=LIT))
+            self.text(inside, "", f"{path}/on/name", size=self.small, color=BONE)
+        if name != ALL_OUTPUTS:
+            self.within(frames[0], main, there=f"{path}/on/there")
+        if not path.startswith("/sound/out"):
+            self.within(frames[1], lambda inside: self.switch(inside, f"{path}/solo", color=BLUE, size=self.small), there=f"{path}/solo/there")
+
+    def channel_row(self, frame, path, name):
+        """The same for a phone: the fader lies, and the switches are beside it."""
         self.add(box(frame))
-        if len(switches) == 4:
-            head, level, loud, keys = split(inset(frame, 5), 24, 0.5, 10, 0.5, across=False, gap=5)
-        else:       # there is room for them beside the fader
-            head, level, loud = split(inset(frame, 5), 24, 1, 10, across=False, gap=5)
-            level, keys = split(level, 0.6, 0.4)
-        words, said = split(head, 0.7, 0.3)
-        self.text(words, name, "" if name == "All outputs" else f"{path}/name", size=self.usual, color=BONE, align=1)
+        head, level, loud = split(inset(frame, 5), 42, 1, 10, across=False, gap=5)
+        words, said = split(head, 0.74, 0.26)
+        self.names(*split(words, 22, 20, across=False, gap=0), path, name)
         self.text(said, "", f"{path}/level/text", align=3)
-        self.level(level, f"{path}/level")
-        self.add(meter(loud, f"{path}/meter"))
-        self.lamps(grid(keys, len(switches) or 1, gap=6), path, switches)
+        if name == ALL_OUTPUTS:
+            self.fader_of(level, path, name)
+        else:
+            way, *keys = split(level, 0.6, 0.4) if path.startswith("/sound/out") else split(level, 0.46, 0.3, 0.24)
+            self.fader_of(way, path, name)
+            self.keys_of(keys, path, name)
+        self.meter_of(loud, path)
 
     def sound(self, area):
         """On a phone, the beat and the mixer have one page together."""
-        def inputs(first):
+        def some(first, last, rows):
             def fill(inside):
-                head, rest = split(inset(inside, 6), 48, 1, across=False)
-                self.moves(head)
-                for number, frame in enumerate(grid(rest, 1, INPUTS // 2, 6), first):
-                    self.within(frame, lambda one, number=number: self.channel_row(one, f"/sound/{number}", f"Input {number}", ("picture", "speaker", "mute", "solo")), there=f"/sound/{number}/there")
+                head, rest = split(inset(inside, 6), 36, 1, across=False)
+                self.follow_line(head)
+                for (path, name, _), frame in zip(self.strips([None] * (INPUTS + OUTPUTS + 1))[first:last], grid(rest, 1, rows, 6), strict=False):
+                    self.within(frame, lambda one, path=path, name=name: self.channel_row(one, path, name), there=f"{path}/there")
             return fill
 
-        def outputs(inside):
-            *frames, last = grid(inset(inside, 6), 1, OUTPUTS + 1, 6)
-            for number, frame in enumerate(frames, 1):
-                self.within(frame, lambda one, number=number: self.channel_row(one, f"/sound/out/{number}", f"Output {number}", ("on", "mute")), there=f"/sound/out/{number}/there")
-            self.within(last, lambda one: self.channel_row(one, "/sound/out", "All outputs", ()))
-        self.pager(area, [("Beat", self.beat), ("In 1–4", inputs(1)), ("In 5–8", inputs(5)), ("Out", outputs)], size=self.inner, name="sounds")
+        def follow(inside):
+            head, rest = split(inset(inside, 6), 36, 1, across=False)
+            self.follow_line(head)
+            self.follows(rest)
+        half = INPUTS // 2
+        self.pager(area, [("Beat", self.beat), ("Follow", follow), ("In 1–4", some(0, half, half)), ("In 5–8", some(half, INPUTS, half)), ("Out", some(INPUTS, None, OUTPUTS + 1))], size=self.inner, name="sounds")
 
     def beat(self, area):
         area = inset(area, 10 if self.phone else 12)

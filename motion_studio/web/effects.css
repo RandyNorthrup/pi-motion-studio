@@ -42,7 +42,7 @@
 .picks { display: grid; gap: 4px; }
 .picks .steps { grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); }
 .mover { grid-column: 1 / -1; margin: 6px 0 4px; padding: 12px; background: var(--black); border-radius: 6px; }
-.mover .fader input { background: linear-gradient(var(--key), var(--key)) center / 100% 6px no-repeat, repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 10%) center / calc(100% - 26px) 24px no-repeat; }
+.mover .fader input { --groove: var(--key); }
 .mover .steps { grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); }
 .mover .steps:first-child { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .mover .steps button { padding: 4px; }

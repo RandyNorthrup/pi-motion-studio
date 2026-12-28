@@ -13,7 +13,7 @@ from motion_studio.lightshow.sources import INSIDE, Input, Music, Speaker
 LINE, WEBCAM, LAPTOP = Input("line", "USB sound card", "line"), Input("webcam", "HD Webcam", "camera"), Input("computer:1", "DJ laptop", "computer")
 PHONE, OWN = Input("phone:AA", "Living room phone", "phone"), Input("inside", INSIDE, "inside")
 EVERYTHING = LINE, WEBCAM, LAPTOP, PHONE, OWN
-SPEAKERS = Speaker("hdmi", "TV or monitor (HDMI)", usual=True), Speaker("jack", "Audio jack")
+SPEAKERS = Speaker("hdmi", "TV or monitor", usual=True, kind="hdmi"), Speaker("jack", "Audio jack", kind="jack")
 AT_ONCE = 8                     # pieces of 5 ms
 HOW_LOUD = {"line": 0.8, "camera": 0.12, "computer": 0.9, "phone": 0.6, "inside": 0.3}
 
@@ -46,7 +46,7 @@ class Band:
         hearing.record = hearing.player = Program
         self.ears, ears.mixer = ears, Mixer(alone=True)
         ears.link = SimpleNamespace(chosen=frozenset(), close=lambda: None)
-        ears.found, ears.speakers = list(inputs), list(speakers)
+        ears.found, ears.speakers, ears.others = list(inputs), list(speakers), OWN in inputs
         self._music, self._rest, self._played, self._tended = {}, 0.0, 0, 0.0
         self.soft = {}                  # how loud one of them is, from 0 to 1, by its id
         for sound in inputs:

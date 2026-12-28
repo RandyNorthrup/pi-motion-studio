@@ -216,26 +216,24 @@ class Desk:
         """What somebody has chosen comes first, and only then what can be heard. In a quiet room, up and down would change nothing otherwise."""
         ears = self.lights.ears
         trouble, quiet, missing, name = ears.trouble(), ears.quiet, ears.missing(), ears.source.input.name if ears.source else "nothing"
-        others = "Up and down: another one." if len(ears.found) > 1 else "It is the only one."
-        if not ears.found:
+        another = " Up and down: another one." if ears.choices() else " It is the only one."
+        sounds = self.studio.sounds
+        several = bool(ears.choices()) and (sounds.auto or sounds.mix)      # it may be the same input as when somebody chooses that alone
+        called = next((one["name"] for one in ears.choices() if one["on"]), "nothing")
+        if not ears.choices() and not ears.source and not trouble:
             return f"{NOTHING} Press for phones and outputs."
         if trouble:
-            return f"{trouble.text}, so nothing can be heard. Press for the mixer, which ends that. Up and down: the input, now {missing or name}."
+            return f"{trouble.text}, so nothing can be heard. Press for the mixer, which ends that.{f' Up and down: what the show follows, now {called}.' if ears.choices() else another}"
         if missing:
-            return f"Now {missing} gives no sound, {f'and {quiet}' if quiet else f'so {name} moves the picture'}. Press for the mixer. {others}"
+            return f"Now {missing} gives no sound, {f'and {quiet}' if quiet else f'so the show follows {name}'}. Press for the mixer.{another}"
         if quiet:
-            return f"{quiet}. {ears.advice} Press for the mixer. {others}"
-        return f"What the show listens to: {'the best input, now ' if self.studio.sounds.auto else ''}{name}. Press for all inputs, phones and outputs. {others}"
+            return f"{f'{called}: ' if several else ''}{quiet}. {ears.advice} Press for the mixer.{another}"
+        return f"The show follows {f'{called}, now {name}' if several else name}.{another} Press for all inputs and outputs."
 
     def _listen(self, by):
-        """Go to another audio input."""
-        ears = self.lights.ears
-        inputs = {sound.id: sound for sound in ears.found}
-        if inputs:
-            now = self.studio.input or ears.source and ears.source.input.id     # what is chosen may not give any sound, and another one takes its place then
-            sound = inputs[beside(inputs, now, by, around=True) if now in inputs else next(iter(inputs))]
-            self.studio.choose_input(sound.id, sound.name)
-            self.studio.set_toast(f"Audio input: {sound.name}")
+        """The show follows something else."""
+        if self.lights.ears.choices():
+            self.studio.set_toast(f"The show follows: {self.lights.ears.turn(by)}")
 
     def _about_beat(self):
         """Who shall give the beat, and only then who does. In a quiet room nobody does, whoever is chosen."""

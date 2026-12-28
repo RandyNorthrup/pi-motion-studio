@@ -3,15 +3,13 @@
 /* The Sound page: a mixer. Everything that is connected has a strip of its own, and so has every output. The faders take
    several fingers at once. The meters come as a stream of their own while somebody looks. */
 
-const SOUND_KINDS = { line: "Cable", camera: "Webcam microphone", phone: "Bluetooth", computer: "Network", inside: "On this Raspberry Pi" };
 const TAPER = [[0, -60], [0.25, -30], [0.5, -12], [0.75, 0], [1, 10]];       // where a fader is, and what that means in dB. The most room is where it matters
 const LOWEST = -60;                     // dB. There, a fader is silent, and a meter empty
 const NEAR = 1.5;                       // dB. As near to 0, a fader in the hand stays there
 const LOW_CUTS = [0, 40, 50, 60, 70, 80, 90, 100, 110, 120, 140, 160, 180, 200, 250, 300, 350, 400];     // Hz. Below 40 nobody hears a difference
 const SIDE_NAMES = { both: "Stereo", mixed: "Mono", left: "Only left", right: "Only right", swapped: "Swapped" };
-const FIRST_SOUND = { gain: 0, low_cut: 0, bass: 0, middle: 0, middle_at: 1000, treble: 0, pan: 0, even: 0, gate: -80, late: 0 };
+const FIRST_SOUND = { level: 0, gain: 0, low_cut: 0, bass: 0, middle: 0, middle_at: 1000, treble: 0, pan: 0, even: 0, gate: -80, late: 0 };
 const decibels = (value) => (value <= LOWEST ? "Off" : `${value > 0 ? "+" : ""}${Math.round(value * 10) / 10} dB`);
-const ALREADY = "What other apps play comes out of the speakers already. Here it only moves the picture.";
 const sideways = (value) => (value === 0 ? "Center" : `${Math.abs(value)} % ${value < 0 ? "left" : "right"}`);
 const hertz = (value) => (value >= 1000 ? `${value / 1000} kHz` : `${value} Hz`);
 
@@ -56,32 +54,32 @@ async function sendSound() {
 }
 
 const soundOf = (each, name) => { const own = ownSound.get(`${each.id} ${name}`); return own && own[1] > Date.now() ? own[0] : each[name]; };
-const flip = (kind, each, name) => setSound(kind, each.id, name, !soundOf(each, name));
 
 /* ---------- a fader ---------- */
-/* It moves by as much as the finger does, so a touch alone changes nothing. */
-function verticalFader(label, read, write) {
-  const cap = el("i"), says = el("output"), track = el("div", { className: "ride", role: "slider", tabIndex: 0, "aria-label": label, "aria-valuemin": LOWEST, "aria-valuemax": 10, "aria-orientation": "vertical" },
-    ...[10, 0, -12, -30, LOWEST].map((mark) => el("small", { textContent: mark === LOWEST ? "Off" : mark > 0 ? `+${mark}` : mark, style: { "--at": faderAt(mark) } })), cap);
+/* It moves by as much as the finger does, so a touch alone changes nothing. A finger has to take it by its knob: beside that it scrolls the page, and nobody makes the room silent by accident. */
+/* It stands, or it lies down in a strip that has the row to itself. */
+function mixerFader(label, read, write) {
+  const knob = el("i"), says = el("output"), track = el("div", { className: "ride", role: "slider", tabIndex: 0, "aria-label": label, "aria-valuemin": LOWEST, "aria-valuemax": 10, "aria-orientation": "vertical" }, ...marks([10, 0, -12, -30, LOWEST], faderAt), knob);
   let from = null, tapped = 0;
-  const to = (value) => write(Math.min(10, Math.max(LOWEST, Math.round(value * 2) / 2)));
+  const lies = () => track.getAttribute("aria-orientation") === "horizontal";
+  const to = (value) => write(Math.min(10, Math.max(LOWEST, Math.round(value))));
   track.onpointerdown = (e) => {
-    if (e.button) return;
+    if (e.button || e.pointerType === "touch" && e.target !== knob) return;
     e.preventDefault();
     track.setPointerCapture(e.pointerId);
     track.focus({ preventScroll: true });
-    from = { y: e.clientY, at: faderAt(read()), moved: false };
+    from = { x: e.clientX, y: e.clientY, at: faderAt(read()), moved: false, knob: e.target === knob };
   };
   track.onpointermove = (e) => {
     if (!from) return;
-    const way = from.y - e.clientY;
+    const way = lies() ? e.clientX - from.x : from.y - e.clientY;
     if (!from.moved && Math.abs(way) < 4) return;
     from.moved = true;
-    const value = faderSays(from.at + way / track.clientHeight);
+    const value = faderSays(from.at + way / (lies() ? track.clientWidth : track.clientHeight));
     to(Math.abs(value) < NEAR ? 0 : value);
   };
   track.onpointerup = track.onpointercancel = () => {
-    if (from && !from.moved) {
+    if (from && !from.moved && from.knob) {
       if (Date.now() - tapped < 400) to(0);
       tapped = Date.now();
     }
@@ -98,9 +96,10 @@ function verticalFader(label, read, write) {
     track.setAttribute("aria-valuetext", decibels(value));
     if (says.textContent !== decibels(value)) says.textContent = decibels(value);
   };
-  return { track, says, show };
+  return { track, says, show, held: () => from !== null, lie: (flat) => track.setAttribute("aria-orientation", flat ? "horizontal" : "vertical") };
 }
 
+const marks = (values, at) => values.map((mark) => el("small", { textContent: mark === LOWEST && at === faderAt ? "Off" : mark > 0 ? `+${mark}` : mark, style: { "--at": at(mark) } }));
 const meterBars = () => { const bars = [el("i"), el("i")], box = el("div", { className: "bars", "aria-hidden": "true" }, bars); return { box, bars, tops: [0, 0] }; };
 
 function toggle(label, title, act) {
@@ -108,116 +107,108 @@ function toggle(label, title, act) {
 }
 
 /* ---------- the strips ---------- */
-function inputStrip(each) {
-  const now = () => (status.audio.channels.find((one) => one.id === each.id) || each);
-  const ride = verticalFader(`Level of ${each.name}`, () => soundOf(now(), "level"), (value) => setSound("set", each.id, "level", value)), meter = meterBars();
+/* The studio says what there is to do about each device, see channels() in ears.py. The rest of its strip is not there. */
+function deviceStrip(each, out) {
+  const now = () => (out ? status.audio.outputs : status.audio.channels).find((one) => one.id === each.id) || each;
+  const ride = mixerFader(`Level of ${each.name}`, () => soundOf(now(), "level"), (value) => setSound(out ? "way" : "set", each.id, "level", value)), meter = meterBars();
   const parts = {
-    ride, meter, says: el("small", { className: "state" }),
-    picture: toggle("Picture", "It moves the picture", () => audio({ action: "picture", id: each.id, on: !now().picture })),
-    speaker: toggle("Speakers", "It comes out of the speakers", () => (each.kind === "inside" ? toast(ALREADY) : flip("set", now(), "speaker"))),
-    mute: toggle("Mute", "Silent, for the picture and the speakers", () => flip("set", now(), "mute")),
-    solo: toggle("Solo", "Only this one", () => flip("set", now(), "solo")),
-    more: toggle("More", "Tone, sides and more", () => moreOf(each.id)),
+    ride, meter, about: el("span", { className: "kind" }), says: el("small", { className: "state" }), scale: el("div", { className: "scale", "aria-hidden": "true" }, ...marks([0, -20, -40, LOWEST], (value) => 1 - value / LOWEST)),
+    main: toggle("", "", () => audio({ action: out ? "output" : "play", id: each.id, on: !now().on })),
+    solo: toggle("Solo", "Only this one at the speakers", () => setSound("set", each.id, "solo", !soundOf(now(), "solo"))),
+    more: toggle("", "", () => (now().details.length ? detailsOf(each.id) : testOf(parts.more, each.id))),
   };
-  parts.box = el("article", { className: "desk-strip", "aria-label": each.name, data: { id: each.id } },
-    el("h4", { textContent: each.name }), parts.says, el("div", { className: "column" }, ride.track, meter.box), ride.says, parts.picture, parts.speaker, el("div", { className: "pair" }, parts.mute, parts.solo), parts.more);
-  return parts;
-}
-
-function outputStrip(each) {
-  const now = () => (status.audio.outputs.find((one) => one.id === each.id) || each);
-  const ride = verticalFader(`Volume of ${each.name}`, () => soundOf(now(), "level"), (value) => setSound("way", each.id, "level", value)), meter = meterBars();
-  const parts = {
-    ride, meter, says: el("small", { className: "state" }),
-    on: toggle("On", "The speakers get their sound here", () => audio({ action: "output", id: each.id, on: !now().on })),
-    mute: toggle("Mute", "Silent, until you tap again", () => flip("way", now(), "mute")),
-    test: toggle("Test", "Two short notes", async (e) => { e.target.disabled = true; await audio({ action: "test", id: each.id }); e.target.disabled = false; }),
-    more: toggle("More", "Delay and sides", () => moreOf(each.id)),
-  };
-  parts.box = el("article", { className: "desk-strip out", "aria-label": each.name, data: { id: each.id } },
-    el("h4", { textContent: each.name }), parts.says, el("div", { className: "column" }, ride.track, meter.box), ride.says, parts.on, parts.mute, parts.test, parts.more);
+  parts.main.className = "power";
+  parts.solo.className = "solo";
+  parts.more.className = "details";
+  parts.column = el("div", { className: "column" }, ride.track, parts.scale, meter.box);
+  parts.box = el("article", { className: out ? "desk-strip out" : "desk-strip", "aria-label": each.name, data: { id: each.id } }, el("h4", { textContent: each.name }), parts.about, parts.says, parts.main, parts.column, ride.says, parts.solo, parts.more);
   return parts;
 }
 
 function masterStrip() {
-  const ride = verticalFader("Volume of all outputs", () => soundOf({ id: "master", level: status.audio.master }, "level"), (value) => setSound("master", "master", "level", value)), meter = meterBars();
+  const ride = mixerFader("Level of all outputs", () => soundOf({ id: "master", level: status.audio.master }, "level"), (value) => setSound("master", "master", "level", value)), meter = meterBars();
   const limit = el("small", { className: "state" });
-  return { ride, meter, says: limit, box: el("article", { className: "desk-strip master", "aria-label": "All outputs", data: { id: "master" } }, el("h4", { textContent: "All outputs" }), limit, el("div", { className: "column" }, ride.track, meter.box), ride.says) };
-}
-
-/* Why nobody can hear an input or an output, in short. The projection says the same. */
-function whySilent(each, solo) {
-  return soundOf(each, "mute") ? "Muted" : solo && soundOf(each, "solo") === false ? "Silent: Solo is on elsewhere" : soundOf(each, "level") <= LOWEST ? "Level is off" : each.turned_down ? "Its own volume is\u00a00" : "";
+  return { ride, meter, says: limit, box: el("article", { className: "desk-strip master", "aria-label": "All outputs", data: { id: "master" } }, el("h4", { textContent: "All outputs" }), el("span", { className: "kind" }), limit, el("div", { className: "power" }), el("div", { className: "column" }, ride.track, meter.box), ride.says) };
 }
 
 const pressed = (button, on) => button.setAttribute("aria-pressed", String(Boolean(on)));
 
-function inputState(each) {
-  if (!each.there) return "Not connected";
-  if (each.failed) return "Not working";
-  if (each.kind === "inside" && !each.open) return "Off until you tap Picture";
-  return "";
+function showStrip(each) {
+  const parts = strips.get(each.id), power = each.button === "on" || each.button === undefined;       // an output is on or off as well
+  say(parts.about, each.about);
+  say(parts.says, each.state);
+  say(parts.main, power ? (each.on ? "On" : "Off") : "Speakers");
+  pressed(parts.main, each.on);
+  pressed(parts.solo, soundOf(each, "solo"));
+  parts.main.hidden = each.button === "";
+  parts.ride.track.hidden = parts.ride.says.hidden = !each.fader;
+  parts.scale.hidden = each.fader;
+  parts.column.hidden = each.button === undefined ? !each.fader : each.button === "on" && !each.on;
+  parts.column.classList.toggle("still", !each.fader);
+  parts.solo.hidden = !each.solos;
+  parts.more.hidden = each.button !== undefined && !each.details.length;
+  say(parts.more, each.details.length ? "Details" : "Test");          // an output that has nothing to set now can still be tried
+  parts.more.title = each.details.length ? "What else can be set" : "Two short notes there";
+  parts.more.classList.toggle("changed", each.changed);
+  parts.ride.show(soundOf(each, "level"));
+  parts.box.classList.toggle("leads", Boolean(each.leads));
+  parts.box.classList.toggle("lit", each.on);
+  parts.box.classList.toggle("bad", each.mood === "bad");
 }
 
-/* What moves the picture, in a sentence. */
-function whatMoves({ channels = [], auto, trouble, quiet, advice, now, missing }) {
-  if (trouble && !now) return `${trouble.text}.`;
-  if (quiet && !trouble) return `${quiet}. ${advice}`;
-  if (missing) return now ? `Until ${missing} is back, ${now.name} moves the picture.` : `Until ${missing} is back, the visuals move to music of their own.`;
-  if (auto) return now ? `The best input that has music moves the picture. Now: ${now.name}` : "Nothing is connected, so the visuals move to music of their own.";
-  const chosen = channels.filter((each) => each.picture).map((each) => each.name).join(" + ");
-  return chosen ? `Chosen for the picture: ${chosen}` : "Nothing moves the picture. Tap Picture at an input, or Choose by itself.";
+const say = (box, words) => { if (box.textContent !== words) box.textContent = words; };
+
+/* The one choice at the top. */
+function showFollow({ follow = [], hint = "", says = "" }) {
+  const box = $("follow"), known = JSON.stringify(follow.map((each) => [each.id, each.name, each.there]));
+  if (box.dataset.known !== known) {
+    box.dataset.known = known;
+    box.replaceChildren(...follow.map((each) => press(each.there ? each.name : `${each.name}, not connected`, () => audio({ action: "follow", id: each.id }))));
+  }
+  follow.forEach((each, at) => { pressed(box.children[at], each.on); box.children[at].classList.toggle("away", !each.there); });
+  box.parentElement.hidden = !follow.length;       // with only one input there is nothing to choose
+  text("follow-hint", hint);
+  text("mixer-now", says);
 }
 
 /* Strips are only built again when something has come or gone. */
 function showMixer() {
-  const { channels = [], outputs = [], master = 0, auto, trouble } = status.audio || {}, solo = channels.some((each) => each.open && soundOf(each, "solo"));
+  const { channels = [], outputs = [], master = 0, sum, trouble, usual = {}, silence = "", away = [] } = status.audio || {};
   if (document.body.dataset.tab !== "sound") return;
-  const known = JSON.stringify([channels.map((each) => [each.id, each.name, each.kind]), outputs.map((each) => [each.id, each.name])]), box = $("mixer-in");
+  const known = JSON.stringify([channels.map((each) => [each.id, each.name]), outputs.map((each) => [each.id, each.name])]), box = $("mixer-in");
   if (box.dataset.known !== known) {
     box.dataset.known = known;
     strips.clear();
-    for (const each of channels) strips.set(each.id, inputStrip(each));
-    for (const each of outputs) strips.set(each.id, outputStrip(each));
+    for (const each of channels) strips.set(each.id, deviceStrip(each, false));
+    for (const each of outputs) strips.set(each.id, deviceStrip(each, true));
     strips.set("master", masterStrip());
-    const halves = box.closest(".desk-halves");
-    halves.style.setProperty("--in", `${Math.max(channels.length, 2)}fr`);
-    halves.style.setProperty("--out", `${outputs.length + 1}fr`);
     box.replaceChildren(...channels.map((each) => strips.get(each.id).box));
-    $("mixer-out").replaceChildren(...[...outputs.map((each) => each.id), ...outputs.length ? ["master"] : []].map((id) => strips.get(id).box));
+    $("mixer-out").replaceChildren(...outputs.map((each) => strips.get(each.id).box), strips.get("master").box);
   }
-  for (const each of channels) {
-    const parts = strips.get(each.id), silent = whySilent(each, solo), says = inputState(each) || silent || (each.instead ? "Moves the picture for now" : SOUND_KINDS[each.kind]);
-    parts.ride.show(soundOf(each, "level"));
-    for (const name of ["speaker", "mute", "solo"]) pressed(parts[name], soundOf(each, name));
-    pressed(parts.picture, each.picture);
-    parts.picture.classList.toggle("auto", Boolean(auto && each.picture));
-    parts.speaker.setAttribute("aria-disabled", String(each.kind === "inside"));
-    parts.box.classList.toggle("gone", !each.there || each.failed);
-    parts.box.classList.toggle("quiet", Boolean(silent));
-    parts.more.classList.toggle("changed", Object.entries(FIRST_SOUND).some(([name, first]) => name !== "late" && soundOf(each, name) !== first) || soundOf(each, "side") !== "both" || soundOf(each, "voice"));
-    if (parts.says.textContent !== says) parts.says.textContent = says;
+  const all_out = strips.get("master"), halves = box.closest(".desk-halves");
+  all_out.box.hidden = !(sum || all_out.ride.held());         // a hand at it brings it to 0, and it must not disappear under that
+  all_out.ride.show(soundOf({ id: "master", level: master }, "level"));
+  halves.style.setProperty("--in", `${Math.max(channels.length, 2)}fr`);
+  halves.style.setProperty("--out", `${Math.max(outputs.length + !all_out.box.hidden, 2)}fr`);
+  for (const each of [...channels, ...outputs]) showStrip(each);
+  for (const [row, many] of [[channels, channels.length], [outputs, outputs.length + !all_out.box.hidden]]) {
+    for (const each of row) { const { box: strip, ride } = strips.get(each.id); strip.classList.toggle("lies", many === 1); ride.lie(many === 1); }       // the whole row is there for one, and what comes below is seen earlier
   }
-  for (const each of outputs) {
-    const parts = strips.get(each.id), silent = whySilent(each), says = each.failed ? "Not working" : each.on ? silent || (each.waits ? "Waiting for sound" : soundOf(each, "late") ? `${soundOf(each, "late")} ms later` : "") : "Off";
-    parts.ride.show(soundOf(each, "level"));
-    pressed(parts.on, each.on);
-    pressed(parts.mute, soundOf(each, "mute"));
-    parts.box.classList.toggle("gone", !each.on || each.failed);
-    parts.box.classList.toggle("quiet", Boolean(silent));
-    parts.more.classList.toggle("changed", Boolean(soundOf(each, "late")) || soundOf(each, "side") !== "both");
-    if (parts.says.textContent !== says) parts.says.textContent = says;
-  }
-  strips.get("master")?.ride.show(soundOf({ id: "master", level: master }, "level"));
-  pressed($("mixer-auto"), auto);
-  text("mixer-now", whatMoves(status.audio || {}));
+  showFollow(status.audio || {});
   $("mixer-trouble").hidden = !trouble;
   if (trouble) { $("mixer-trouble").firstElementChild.textContent = trouble.text; $("mixer-trouble").lastElementChild.textContent = trouble.end; }
-  $("mixer-none").hidden = channels.some((each) => each.there && each.kind !== "inside");
+  $("mixer-none").hidden = channels.some((each) => each.kind !== "inside");
   $("mixer-outs").hidden = !outputs.length;
-  $("out-usual").disabled = Boolean(status.audio?.usual);        // it keeps its place, so that nothing else gets there under a finger
-  text("out-usual", status.home ? "As set in Pi Home" : "Back to the usual one");
-  $("mixer-silent").hidden = !outputs.length || channels.some((each) => each.there && soundOf(each, "speaker"));
+  $("out-home").hidden = !(usual.on && usual.home);
+  $("out-usual").hidden = Boolean(usual.on);
+  text("out-usual", `Back to ${usual.name}`);
+  text("mixer-silent", silence);
+  $("mixer-silent").hidden = !silence;
+  $("away").hidden = !away.length;
+  if ($("away-list").dataset.known !== JSON.stringify(away)) {
+    $("away-list").dataset.known = JSON.stringify(away);
+    $("away-list").replaceChildren(...away.map(({ id, name }) => el("div", { className: "line" }, name, press("Forget", () => inTurn({ action: "remove", id }, id)))));
+  }
   followMore();
 }
 
@@ -271,8 +262,8 @@ function followMore() {
   if (!more) return;
   const each = [...status.audio.channels, ...status.audio.outputs].find((one) => one.id === more.id);
   if (!$("map-dialog").open || !more.parts[0].isConnected) more = null;       // closed, or another one has taken its place
-  else if (each) for (const part of more.parts) part.follow(each);
-  else closeDialog();         // somebody else has taken it from the mixer
+  else if (each?.details.length) for (const part of more.parts) part.follow(each);
+  else closeDialog();         // it has been unplugged, or has nothing to set now
 }
 
 const following = (node, follow) => Object.assign(node, { follow });
@@ -303,32 +294,39 @@ function sideChoice(kind, each, names) {
   return following(el("div", { className: "choice wrap", role: "group", "aria-label": "Sides" }, buttons), (now) => names.forEach((name, at) => pressed(buttons[at], soundOf(now, "side") === name)));
 }
 
-function moreOf(id) {
-  const channel = status.audio.channels.find((each) => each.id === id), output = status.audio.outputs.find((each) => each.id === id);
-  if (output) {
-    openMore(output, [
-      soundSlider("way", output, "late", "Later than the others", [0, 500, 5], (value) => `${value} ms`, "For speakers that are heard too early, such as the ones on the stage when the TV is late. The picture waits for the first output that is on. For headphones with Bluetooth, the others wait by themselves."),
-      el("h3", { textContent: "Sides" }), sideChoice("way", output, ["both", "mixed", "left", "right"]), el("p", { textContent: "Mono is right for one single speaker." }),
-    ]);
-    return;
-  }
-  const slider = (...rest) => soundSlider("set", channel, ...rest), db = (low, high) => [low, high, 1], voice = el("input", { type: "checkbox", onChange: (e) => setSound("set", id, "voice", e.target.checked) });
-  const remove = press("Remove from the mixer", () => { closeDialog(); inTurn({ action: "remove", id }, id); });
-  openMore(channel, [
-    channel.kind === "inside" ? el("p", { textContent: ALREADY }) : null,
+async function testOf(button, id) {
+  button.disabled = true;
+  await audio({ action: "test", id });
+  button.disabled = false;
+}
+
+/* All that there can be about one kind of thing. What does nothing at the moment is hidden, as the studio says it, and comes while the dialog is open. */
+function detailsOf(id) {
+  const output = status.audio.outputs.find((each) => each.id === id), each = output || status.audio.channels.find((one) => one.id === id), kind = output ? "way" : "set", room = each.kind === "camera";
+  const about = (names, part) => { const { follow } = part; return following(part, (now) => { part.hidden = !names.some((name) => now.details.includes(name)); follow?.(now); }); };
+  const slider = (name, ...rest) => about([name], soundSlider(kind, each, name, ...rest)), db = (low, high) => [low, high, 1], title = (words, ...names) => about(names, el("h3", { textContent: words }));
+  const voice = el("input", { type: "checkbox", onChange: (e) => setSound("set", id, "voice", e.target.checked) });
+  const speaks = about(["voice"], el("div", { className: "stack tight" }, el("label", { className: "switch" }, room ? "Use it as a voice through the speakers" : "A voice: the others get softer while it speaks", voice),
+    room ? el("p", { textContent: "The music gets softer while somebody speaks. Keep the microphone away from the speakers, or it howls." }) : null)), { follow } = speaks;
+  following(speaks, (now) => { voice.checked = soundOf(now, "voice"); follow(now); });
+  const restore = following(press("Back to defaults", async () => { if (await inTurn({ action: "default", id }, id)) toast("As in the beginning, and as loud as before"); }), (now) => { restore.hidden = !now.changed; });
+  const sides = (names) => about(["side"], sideChoice(kind, each, names));
+  openMore(each, output ? [
+    slider("late", "Later than the others", [0, 500, 5], (value) => `${value} ms`, "For speakers that are heard too early, such as the ones on the stage when the TV is late. The show waits for the first output that is on. For headphones with Bluetooth, the others wait by themselves."),
+    title("Sides", "side"), sides(["both", "mixed", "left", "right"]), about(["side"], el("p", { textContent: "Mono is right for one single speaker." })),
+    press("Play a test sound", (e) => testOf(e.target, id)),
+  ] : [
+    room ? speaks : null,
     slider("gain", "Gain", db(-20, 40), decibels, "Before everything else. Raise it for a soft microphone until the meter is mostly green."),
-    el("h3", { textContent: "Tone" }),
+    title("Tone", "low_cut", "bass", "middle", "treble"),
     slider("low_cut", "Low cut", [], (value) => (value ? hertz(value) : "Off"), "Takes away rumble and hum. 80 to 120 Hz for voices.", LOW_CUTS),
     slider("bass", "Bass", db(-15, 15), decibels), slider("middle", "Middle", db(-15, 15), decibels), slider("middle_at", "Middle frequency", [200, 6000, 100], hertz), slider("treble", "Treble", db(-15, 15), decibels),
-    el("h3", { textContent: "Sides" }), sideChoice("set", channel, Object.keys(SIDE_NAMES)),
+    title("Sides", "side", "pan"), sides(Object.keys(SIDE_NAMES)),
     slider("pan", "Balance", [-100, 100, 5], sideways),
-    el("h3", { textContent: "Voice and noise" }),
-    following(el("label", { className: "switch" }, "A voice: the others get softer while it speaks", voice), (now) => { voice.checked = soundOf(now, "voice"); }),
+    title("Voice and noise", ...room ? [] : ["voice"], "even", "gate"), room ? null : speaks,
     slider("even", "Even out", [0, 100, 5], (value) => `${value} %`, "Loud parts softer, soft parts louder."),
-    slider("gate", "Gate", [-80, -20, 2], (value) => (value <= -80 ? "Off" : `${value} dB`), "Silent below this level, so that the noise of a room does not move the picture."),
-    el("div", { className: "line row" },
-      press("Back to defaults", async () => { if (await inTurn({ action: "default", id }, id)) toast("As in the beginning"); }),
-      following(remove, (now) => { remove.hidden = now.there; })),
+    slider("gate", "Gate", [-80, -20, 2], (value) => (value <= -80 ? "Off" : `${value} dB`), "Silent below this level, so that the noise of a room does not move the show."),
+    restore,
   ]);
 }
 
@@ -342,7 +340,7 @@ function showAudio({ strangers = [], no_phones, visible, phones = [], clicks }) 
   }
   text("bluetooth-help", no_phones ? `${no_phones}.`
     : visible ? `Open the Bluetooth settings of the phone and choose Motion Studio. ${visible} seconds left.`
-      : "The studio works like a Bluetooth speaker: play music on the phone, and it moves the picture. The phone itself is silent then, so its music comes out of the outputs above.");
+      : "The studio works like a Bluetooth speaker: play music on the phone, and the show follows it. The phone itself is silent then, so its music comes out of the outputs above.");
   text("bluetooth", visible ? "Stop" : "Connect a phone");
   $("bluetooth").hidden = Boolean(no_phones);
   $("bluetooth").classList.toggle("main", !visible);
@@ -359,7 +357,6 @@ function showAudio({ strangers = [], no_phones, visible, phones = [], clicks }) 
   followMeters();
 }
 
-$("mixer-auto").onclick = () => audio({ action: "auto", on: !status.audio.auto });
 $("mixer-trouble").lastElementChild.onclick = () => inTurn({ action: "mend" });
 $("out-usual").onclick = () => audio({ action: "usual" });
 /* Whoever goes to another page does not want to hear the clicks any more that this one has begun. */
@@ -370,11 +367,11 @@ function endClicks() {
 }
 $("clicks").onclick = () => { clicking = !status.audio.clicks; audio({ action: "click", on: clicking }); };
 $("scan").onclick = async () => {
-  const before = new Set((status.audio.channels || []).filter((each) => each.there).map((each) => each.id));
+  const before = new Set((status.audio.channels || []).map((each) => each.id));
   toast("Searching…");
   await audio({ action: "scan" });
   setTimeout(() => {
-    const there = status.audio.channels.filter((each) => each.there), fresh = there.filter((each) => !before.has(each.id));
+    const there = status.audio.channels, fresh = there.filter((each) => !before.has(each.id));
     toast(fresh.length ? `Found: ${fresh.map((each) => each.name).join(", ")}` : there.length ? `${there.length} found, nothing new` : "Nothing found");
   }, 3000);
 };

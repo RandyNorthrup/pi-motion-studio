@@ -57,7 +57,8 @@ typedef struct {
     float gain, level, pan;             /* times, times, -1 left to 1 right */
     float low_cut, bass, middle, middle_at, treble;     /* Hz or 0, dB, dB, Hz, dB */
     float even, gate;                   /* 0 to 1, and from how loud on it is let through */
-    int32_t mute, solo, picture, speaker, side, voice;  /* side: 0 both, 1 mixed, 2 the left one, 3 the right one, 4 exchanged */
+    int32_t solo, picture, speaker, side, voice;        /* side: 0 both, 1 mixed, 2 the left one, 3 the right one, 4 exchanged */
+                                        /* picture: 0 it does not move the show, 1 as it comes in, 2 as loud as it is in the mix */
 } Strip;
 
 typedef struct {
@@ -96,7 +97,7 @@ typedef struct {
     int32_t used, file, bands[BANDS];
     uint8_t part[4];
     int32_t parts;
-    float now[2], to_picture, to_speaker, open, envelope;     /* how loud it is at this moment. They follow slowly, or it would click */
+    float now[2], as_it_is, in_the_mix, to_speaker, open, envelope;     /* how loud it is at this moment. They follow slowly, or it would click */
 } Channel;
 
 typedef struct {
@@ -394,7 +395,7 @@ API void mix_open(Desk *desk, int number, int file, int stock) {
     memset(c->past, 0, sizeof c->past);
     stock_start(&c->stock, stock);
     c->parts = 0;
-    c->now[0] = c->now[1] = c->to_picture = c->to_speaker = c->open = c->envelope = 0;
+    c->now[0] = c->now[1] = c->as_it_is = c->in_the_mix = c->to_speaker = c->open = c->envelope = 0;
     c->file = file;
     c->used = 1;
     unlock(desk);
@@ -484,8 +485,9 @@ static void step(Desk *desk) {
     memset(speaker, 0, sizeof speaker);
     for (int n = 0; n < CHANNELS; n++) {
         Channel *c = &desk->channel[n];
-        alone |= c->used && c->set.solo;
-        if (c->used && c->set.voice && !c->set.mute && c->meter.loud * c->set.level > 0.012f) voice = 1;
+        int plays = c->used && c->set.speaker;
+        alone |= plays && c->set.solo;
+        if (plays && c->set.voice && c->meter.loud * c->set.level > 0.012f) voice = 1;
     }
     desk->duck += voice ? (DUCKED - desk->duck) * 0.08f : (1 - desk->duck) * 0.008f;    /* 60 ms and 600 ms */
     for (int n = 0; n < CHANNELS; n++) {
@@ -504,22 +506,23 @@ static void step(Desk *desk) {
             hold(c, sound);
         }
         measure(&c->meter, sound);
-        float on = c->set.mute || (alone && !c->set.solo) ? 0 : c->set.level, pan = clip(c->set.pan, -1, 1);
+        float on = alone && !c->set.solo && (c->set.speaker || c->set.picture != 2) ? 0 : c->set.level, pan = clip(c->set.pan, -1, 1);
         float to[2] = {on * (pan > 0 ? 1 - pan : 1), on * (pan < 0 ? 1 + pan : 1)};
-        float shown = c->set.picture ? 1 : 0, played = c->set.speaker ? (c->set.voice ? 1 : desk->duck) : 0;
-        if (!there && !before) { c->now[0] = to[0]; c->now[1] = to[1]; c->to_picture = shown; c->to_speaker = played; continue; }
+        float shown = c->set.picture == 1, mixed = c->set.picture == 2, played = c->set.speaker ? (c->set.voice ? 1 : desk->duck) : 0;
+        if (!there && !before) { c->now[0] = to[0]; c->now[1] = to[1]; c->as_it_is = shown; c->in_the_mix = mixed; c->to_speaker = played; continue; }
         float (*bus)[2] = picture[c->set.speaker != 0];
         for (int side = 0; side < 2; side++) {
             float now = c->now[side], by = (to[side] - now) * 0.25f / PIECE;      /* about 20 ms until it is there */
-            float seen = c->to_picture, seen_by = (shown - seen) * 0.25f / PIECE, out = c->to_speaker, out_by = (played - out) * 0.25f / PIECE;
+            float seen = c->as_it_is, seen_by = (shown - seen) * 0.25f / PIECE, in = c->in_the_mix, in_by = (mixed - in) * 0.25f / PIECE, out = c->to_speaker, out_by = (played - out) * 0.25f / PIECE;
             for (int i = 0; i < PIECE; i++) {
                 float x = sound[i][side] * (now + by * (float)i);
-                bus[i][side] += x * (seen + seen_by * (float)i);
+                bus[i][side] += sound[i][side] * (seen + seen_by * (float)i) + x * (in + in_by * (float)i);
                 speaker[i][side] += x * (out + out_by * (float)i);
             }
             c->now[side] = now + by * PIECE;
         }
-        c->to_picture += (shown - c->to_picture) * 0.25f;
+        c->as_it_is += (shown - c->as_it_is) * 0.25f;
+        c->in_the_mix += (mixed - c->in_the_mix) * 0.25f;
         c->to_speaker += (played - c->to_speaker) * 0.25f;
     }
     if (desk->sample) {

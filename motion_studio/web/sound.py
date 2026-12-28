@@ -4,6 +4,8 @@ import json
 import socket
 import time
 
+from ..lightshow.sounds import MIX
+
 METERS = 1 / 14         # seconds between two looks at the meters
 LONGEST = 600.0         # seconds until the page has to ask again
 KEPT = 4096             # bytes that the system may hold back for a slow device. More would only make the meters late
@@ -36,35 +38,32 @@ def _changes(data):
 
 
 def _act(studio, data):  # noqa: C901, PLR0912 (a table of what there is)
-    """Do what the page asks for. Returns what to tell somebody who may not expect all of it, or nothing."""
+    """Do what the page asks for."""
     ears, sounds, action, number = studio.ears, studio.sounds, data.get("action"), str(data.get("id", ""))
     devices = [speaker.id for speaker in ears.speakers]
     channels = {one["id"]: one for one in ears.channels()}
-    if action == "auto":
-        return ears.lead(_switch(data) if "on" in data else True)
-    if action == "picture":
-        return ears.show(_known(channels, number), _switch(data))
-    if action == "mend":
+    if action == "follow":
+        ears.follow(_known(["", MIX, *channels, *sounds.chosen], number))
+    elif action == "play":
+        ears.play(_known([one["id"] for one in channels.values() if one["button"]], number), _switch(data))
+    elif action == "mend":
         ears.mend()
     elif action == "set":
-        sounds.set(_known(channels, number), **_changes(data))
-    elif action == "only":          # this one alone
-        names = {sound.id: sound.name for sound in ears.found}
-        studio.choose_input(_known(names, number), names[number])
-    elif action == "use":           # a computer that nobody has chosen before
+        ears.set(_known(channels, number), **_changes(data))
+    elif action == "use":           # a computer that nobody has let in before
         names = {sound.id: sound.name for sound in ears.found}
         studio.know(_known(names, number), names[number])
         ears.look()
     elif action == "default":
-        sounds.restore(_known(channels, number))
+        ears.restore(_known(channels, number))
     elif action == "remove":
-        if channels[_known(channels, number)]["there"]:
+        if number in channels:
             raise Refused("Unplug it first", 409)
-        sounds.forget(number)
+        sounds.forget(_known([one for one, _name in ears.away()], number))
     elif action == "output":
         sounds.switch(_known(devices, number), _switch(data), ears.speakers)
     elif action == "usual":
-        sounds.play_to(None)
+        sounds.as_usual(ears.speakers)
     elif action == "way":
         sounds.set_way(_known(devices, number), **_changes(data))
     elif action == "master":
@@ -84,16 +83,15 @@ def _act(studio, data):  # noqa: C901, PLR0912 (a table of what there is)
             raise Refused("This is not there any more")
     else:
         raise Refused("Unknown action")
-    return ""
 
 
 def post_audio(handler, data):
     try:
-        said = _act(handler.studio, data)
+        _act(handler.studio, data)
     except (ValueError, TypeError, OverflowError) as error:
         handler.refuse(getattr(error, "code", 400), str(error) or "That is not possible")
         return
-    handler.json({"ok": True, "says": said})
+    handler.json({"ok": True})
 
 
 def get_meters(handler, _query):

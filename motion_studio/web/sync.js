@@ -103,7 +103,7 @@ function blink() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {  // portal.js is there by then
-  const tap = () => { tapping = Date.now() + 2500; return sync({ action: "tap" }); };
+  const tap = () => { tapping = Date.now() + 2500; return sync({ action: "tap", at: performance.timeOrigin + performance.now() }); };       // when it was, because the way to the studio takes a different time each time
   $("tap").onpointerdown = tap;
   $("tap").onkeydown = (e) => { if (!e.repeat && (e.key === " " || e.key === "Enter")) tap(); };
   $("downbeat").onclick = () => sync({ action: "downbeat" });

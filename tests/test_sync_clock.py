@@ -219,6 +219,31 @@ def test_tapping_gives_tempo_and_bar():
     assert abs((clock.bar_position - (clock._now - 1.0) * clock.tempo / 60 + 2) % 4 - 2) < 0.25
 
 
+def test_a_slow_way_to_the_studio_is_no_other_tempo():
+    """A message from a phone needs 5 to 180 ms, more so while the Raspberry Pi is busy. The clock of the phone has another time of day."""
+    clock, chance, beat = Clock(now=0.0), random.Random(3), 60 / 128
+    for number in range(8):
+        tapped = 1.0 + number * beat
+        clock.tap(tapped + chance.uniform(0.005, 0.18), at=tapped + 9e8, by="phone")
+        if number:
+            clock.tick(tapped + 0.2)
+            assert clock.tempo == pytest.approx(128, abs=0.01)
+    place = (clock.beat - (clock._now - 1.0) / beat + 0.5) % 1 - 0.5
+    assert abs(place) * beat < 0.05, "the quickest message tells how far the clocks are apart"
+
+
+def test_each_phone_taps_on_its_own_clock():
+    clock = Clock(now=0.0)
+    for now, at, by in ((1.0, 50.0, "one"), (1.5, 50.5, "one"), (2.0, 7000.0, "two"), (2.75, 7000.75, "two"), (3.5, 7001.5, "two")):
+        clock.tap(now, at=at, by=by)
+    clock.tick(3.6)
+    assert clock.tempo == pytest.approx(80)
+    for now in (4.0, 4.5, 5.0):
+        clock.tap(now)
+    clock.tick(5.1)
+    assert clock.tempo == pytest.approx(120), "the T of a keyboard is on the clock of the studio"
+
+
 def test_one_tap_and_double_taps_mean_nothing():
     clock = Clock(now=0.0)
     clock.tap(1.0)

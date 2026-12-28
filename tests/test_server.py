@@ -324,16 +324,16 @@ def test_mixing_from_the_page(artist, mixing):
 
     sounds = mixing.sounds
     status = artist.get("/api/status").json["audio"]
-    assert [one["name"] for one in status["channels"]] == [LINE.name, WEBCAM.name, PHONE.name] and status["auto"] and status["usual"] and status["strangers"] == [{"id": "computer:9", "name": "Laptop"}]
-    assert do("set", id="line", set={"level": -6, "bass": 3, "mute": True}) == 200 and sounds.channel("line")["level"] == -6 and sounds.channel("line")["mute"]
-    assert do("picture", id="webcam", on=True) == 200 and set(sounds.chosen) == {"webcam", PHONE.id}
-    assert do("only", id="line") == 200 and sounds.chosen == ["line"] and do("auto") == 200 and sounds.auto
-    assert do("default", id="line") == 200 and sounds.channel("line")["level"] == 0
+    assert [one["name"] for one in status["channels"]] == [LINE.name, WEBCAM.name, PHONE.name] and status["auto"] and status["usual"] == {"name": "TV or monitor", "on": True, "home": True} and status["strangers"] == [{"id": "computer:9", "name": "Laptop"}]
+    assert do("set", id="line", set={"level": -6, "bass": 3}) == 200 and sounds.channel("line")["level"] == -6
+    assert do("play", id="line", on=True) == 200 and sounds.plays("line") and do("play", id="webcam", on=False) == 200 and sounds.channel("webcam")["mute"] and not sounds.plays("webcam")
+    assert do("follow", id="webcam") == 200 and sounds.chosen == ["webcam"] and not sounds.channel("webcam")["mute"], "whoever chooses it wants it on"
+    assert do("follow", id="mix") == 200 and sounds.mix and [one["on"] for one in artist.get("/api/status").json["audio"]["follow"]] == [False, False, False, False, True]
+    assert do("follow", id="") == 200 and sounds.auto
+    assert do("default", id="line") == 200 and sounds.channel("line")["bass"] == 0 and sounds.channel("line")["level"] == -6 and sounds.plays("line")
     assert do("output", id="jack", on=True) == 200 and sounds.out == ["hdmi", "jack"] and do("usual") == 200 and sounds.out is None
-    assert artist.post("/api/audio", {"action": "picture", "id": "webcam", "on": True}).json["says"] == f"Chosen for the picture: {WEBCAM.name} + {PHONE.name}"
-    assert "instead of" in artist.post("/api/audio", {"action": "auto", "on": True}).json["says"] and do("auto", on=False) == 200 and set(sounds.chosen) == {"webcam", PHONE.id}
-    assert do("set", id="line", set={"solo": True}) == 200 and artist.get("/api/status").json["audio"]["trouble"] == {"text": f"Solo is on: {LINE.name}", "end": "End Solo"}
-    assert do("mend") == 200 and not sounds.channel("line")["solo"] and artist.get("/api/status").json["audio"]["trouble"] is None
+    assert do("output", id="hdmi", on=False) == 200 and artist.get("/api/status").json["audio"]["trouble"] == {"text": "All outputs are off", "end": "Switch one on"}
+    assert do("mend") == 200 and sounds.out is None and artist.get("/api/status").json["audio"]["trouble"] is None
     assert do("way", id="jack", set={"late": 30}) == 200 and sounds.way("jack")["late"] == 30 and do("master", level=-3) == 200 and sounds.master == -3
     assert do("use", id="computer:9") == 200 and mixing.computers["computer:9"] == "Laptop"
     assert do("remove", id="line") == 409, "it is plugged in"
@@ -343,8 +343,8 @@ def test_mixing_from_the_page(artist, mixing):
 
 @pytest.mark.parametrize("wrong", [
     {"action": "set", "id": "line", "set": {"nothing": 1}}, {"action": "set", "id": "line", "set": {"level": "loud"}}, {"action": "set", "id": "line", "set": 5}, {"action": "set", "id": "gone", "set": {"level": 1}},
-    {"action": "picture", "id": "line", "on": "yes"}, {"action": "output", "id": "moon", "on": True}, {"action": "way", "id": "jack", "set": {"late": None}}, {"action": "master"}, {"action": "master", "level": "x"},
-    {"action": "only", "id": ["line"]}, {"action": "input"}, {}, {"action": "auto", "on": "yes"}, {"action": "test", "id": "moon"}, {"action": "click", "on": 1},
+    {"action": "play", "id": "line", "on": "yes"}, {"action": "play", "id": "gone", "on": True}, {"action": "follow", "id": "gone"}, {"action": "output", "id": "moon", "on": True}, {"action": "way", "id": "jack", "set": {"late": None}}, {"action": "master"}, {"action": "master", "level": "x"},
+    {"action": "follow", "id": ["line"]}, {"action": "input"}, {}, {"action": "auto", "on": "yes"}, {"action": "test", "id": "moon"}, {"action": "click", "on": 1},
 ])
 def test_what_makes_no_sense_changes_nothing_at_the_mixer(artist, mixing, wrong):
     before = mixing.sounds.saved()
@@ -632,12 +632,13 @@ def test_nobody_has_to_follow_the_beat(studio, artist):
 
 
 def test_the_beat_is_tapped_and_moved(synced, artist):
-    for _ in range(3):
-        assert artist.post("/api/sync", {"action": "tap"}).code == 200
-        time.sleep(0.4)
+    for at in (5000, 5500, 6000.5):         # on the clock of the phone: how long the messages need does not count
+        assert artist.post("/api/sync", {"action": "tap", "at": at}).code == 200
     synced.sync.tick(time.monotonic())
     state = artist.get("/api/status").json["sync"]
-    assert state["source"] == "tap" and 110 < state["tempo"] < 160 and 0 <= state["place"] < 4
+    assert state["source"] == "tap" and state["tempo"] == pytest.approx(120, abs=0.1) and 0 <= state["place"] < 4
+    for at in ("now", None, True, [1], 1e300):
+        assert artist.post("/api/sync", {"action": "tap", "at": at}).code == 200, "whoever has no clock can tap as well"
     assert artist.post("/api/sync", {"action": "nudge", "by": 10}).code == 200 and synced.sync_offset == 10
     assert artist.post("/api/sync", {"action": "nudge", "by": -30}).code == 200 and synced.sync_offset == -20
     assert artist.post("/api/sync", {"action": "downbeat"}).code == 200

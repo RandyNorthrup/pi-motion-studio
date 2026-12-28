@@ -76,6 +76,7 @@ class Scene:
         self.studio.ears = Ears(self.studio, invent=True)
         self.studio.choose_input(band.LINE.id)
         self.band = band.Band(self.studio.ears)
+        self.studio.sounds.play_to(*(speaker.id for speaker in band.SPEAKERS))         # a TV and some loudspeakers, as on a small stage
         self.studio.sync = Sync(self.studio, network=False)
         self.studio.clock = self.studio.sync.clock
         self.show, self.now = Show(self.studio, self.gfx, self.studio.ears), time.monotonic()
@@ -141,7 +142,7 @@ class Scene:
         return actions.ACTIONS[action](self.studio, {"action": action, **data})
 
     def turn_down(self, phone):
-        """Let this phone move the picture, and turn it down to nothing."""
+        """Let the show follow this phone, and turn it down to nothing."""
         ears = self.studio.ears
         self.studio.choose_input(phone.id)
         self.band.soft[phone.id] = 0
@@ -244,9 +245,13 @@ def sound_at_the_projection(scene):
     snap("sound", 2)
     press("GUIDE")
     snap("help-sound")
-    press("GUIDE", "A")
-    snap("sound-input")
+    press("GUIDE")
+    own.set(band.LINE.id, speaker=True)         # everything that a cable can have is there while it is played
+    desk.sound.focus(band.LINE.id)
+    press("A")
+    snap("sound-input", 1)
     press("B")
+    own.set(band.LINE.id, speaker=False)
     for key, name in (band.SPEAKERS[0].id, "output"), ("phones", "phones"), ("together", "together"):
         desk.sound.focus(key)
         press("A")
@@ -255,9 +260,11 @@ def sound_at_the_projection(scene):
     snap("sound-more")
     desk.open = ""
     desk.do("sound")
-    own.set(band.WEBCAM.id, solo=True)
-    snap("sound-solo", 12)       # until what was heard before has gone from the meters
-    own.set(band.WEBCAM.id, solo=False)
+    out = own.out
+    own.play_to()
+    ears.look()
+    snap("sound-outputs-off", 12)       # until what was heard before has gone from the meters
+    own.play_to(*out)
     desk.sound.focus(band.PHONE.id)
     scene.turn_down(band.PHONE)
     snap("sound-own-volume")
@@ -543,7 +550,7 @@ def panels_on_a_phone(page):
         page.snap(f"page-{name}", page.panel(title), 10)
     page.tab("sound")
     page.snap("page-bluetooth", page.panel("Phones, with Bluetooth"), 10)
-    page.snap("page-together", page.panel("Picture and sound together"), 10)
+    page.snap("page-together", page.panel("Show and sound together"), 10)
     page.map(zone("z5"))
     page.snap("panel-zone", "#map-zones", 10)
     page.map("() => { part = 'layers'; openLayer = 'l2'; drawMapping(); }")
@@ -552,17 +559,20 @@ def panels_on_a_phone(page):
     page.snap("panel-setlist", "#map-setlists", 10)
 
 
-def sound_in_the_browser(page):
+def sound_in_the_browser(page, scene):
     """The mixer on a phone, what is behind its buttons, and on a tablet with everything in view."""
     page.open(PHONE)
     page.tab("sound")
     page.page.wait_for_timeout(1500)        # until the meters are up
     page.page.evaluate("() => $('mixer-in').scrollIntoView()")
     page.snap("page-sound")
-    page.page.evaluate("() => moreOf('line')")
+    scene.studio.sounds.set(band.LINE.id, speaker=True)
+    page.page.wait_for_function("() => status.audio.channels.find((each) => each.id === 'line').speaker")
+    page.page.evaluate("() => detailsOf('line')")
     page.snap("page-sound-more")
-    page.page.evaluate("() => { closeDialog(); moreOf('hdmi'); }")
+    page.page.evaluate("() => { closeDialog(); detailsOf('jack'); }")
     page.snap("page-sound-output", "#map-dialog")
+    scene.studio.sounds.set(band.LINE.id, speaker=False)
     page.open(TABLET)
     page.tab("sound")
     page.page.wait_for_timeout(1500)
@@ -658,7 +668,7 @@ def page(scene):
                 controls = Page(browser, address, scene.out, auth.first_password)
                 on_a_phone(controls, scene)
                 panels_on_a_phone(controls)
-                sound_in_the_browser(controls)
+                sound_in_the_browser(controls, scene)
                 on_a_computer(controls)
                 ready_in_the_browser(controls)
                 dressed = threading.Event()

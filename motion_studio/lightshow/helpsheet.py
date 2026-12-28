@@ -28,8 +28,8 @@ SCREENS = {
         "l2": "Search name or number", "r2": "Next page", "view": "Blackout"}),
     "keys": ("While you type", {"cross": "Choose a key", "left": "The same", "a": "Type it", "b": "Cancel", "x": "Delete", "y": "Small, large letters", "menu": "Done", "view": "Blackout"}),
     "sound": ("At the sound mixer", {
-        "cross": "Choose. Left, right: level", "left": "The same", "a": "Tone, sides and more", "b": "Back", "x": "It moves the picture", "y": "Mute", "l1": "React less, or the one before", "r1": "React more, or the next one",
-        "l2": "Solo", "r2": "Speakers", "l3": "Sound back, if silent", "right": "Turn the fader", "r3": "Back to its default", "menu": "Close", "view": "Blackout"}),
+        "cross": "Choose. Left, right: level", "left": "The same", "a": "Details", "b": "Back", "x": "The show follows this", "y": "Speakers, or on and off", "l1": "React less, or the one before", "r1": "React more, or the next one",
+        "l2": "Solo", "r2": "Speakers, or on and off", "l3": "Sound back, if silent", "right": "Turn the fader", "r3": "Back to its default", "menu": "Close", "view": "Blackout"}),
     "effects": ("Effects", {
         "cross": "Choose. Left, right: change", "left": "The same", "a": "Open, or change", "b": "Back", "x": "On or off", "y": "Undo", "l1": "Layer before", "r1": "Next layer", "l2": "Work earlier",
         "r2": "Work later", "right": "Turn the knob", "r3": "Back to its default", "menu": "Close", "view": "Blackout"}),

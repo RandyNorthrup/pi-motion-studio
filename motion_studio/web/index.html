@@ -187,15 +187,17 @@
 
     <section data-page="sound" class="stack">
       <div class="panel sound-top">
-        <div><h3>What moves the picture</h3><p id="mixer-now"></p></div>
-        <button id="mixer-auto" aria-pressed="true">Choose by itself</button>
-        <div class="meter" aria-hidden="true"><i id="mixer-level"></i></div>
-        <label class="fader">Sensitivity <output></output><input type="range" min="0" max="100" step="any" data-bend="25 400 25" data-setting="show_sensitivity" data-unit=" %"></label>
+        <div class="follow"><h3>The show follows</h3><div id="follow" class="choice" role="group" aria-label="The show follows"></div><p id="follow-hint"></p></div>
+        <div class="heard">
+          <p id="mixer-now" role="status"></p>
+          <div class="meter" aria-hidden="true"><i id="mixer-level"></i></div>
+          <label class="fader">Sensitivity <output></output><input type="range" min="0" max="100" step="any" data-bend="25 400 25" data-setting="show_sensitivity" data-unit=" %"></label>
+        </div>
       </div>
       <p id="mixer-none" class="problem" hidden>Nothing that gives sound is connected. Plug a recorder, an audio interface or a webcam into the Raspberry Pi and switch it on, or connect a phone below. It appears here by itself.</p>
       <div class="desk-halves">
         <div><div class="strip-head"><h3>What comes in</h3></div><div id="mixer-in" class="mixer"></div></div>
-        <div id="mixer-outs"><div class="strip-head"><h3>Where it comes out</h3><button id="out-usual"></button></div><div id="mixer-out" class="mixer"></div><p id="mixer-silent">Nothing comes out at the moment. Tap Speakers at an input to hear it.</p></div>
+        <div id="mixer-outs"><div class="strip-head"><h3>Where it comes out</h3><span id="out-home">As set in Pi Home</span><button id="out-usual" hidden></button></div><div id="mixer-out" class="mixer"></div><p id="mixer-silent"></p></div>
       </div>
       <div id="mixer-trouble" class="trouble" role="status" hidden><b></b><button></button></div>
       <div class="sound-more">
@@ -207,16 +209,21 @@
           <div id="phones" class="stack"></div>
         </div>
         <div id="together" class="panel stack">
-          <h3>Picture and sound together</h3>
-          <p>Play the clicks. The picture should jump exactly when you hear one. If it comes too late, move the slider to the right.</p>
+          <h3>Show and sound together</h3>
+          <p>Play the clicks. The show should jump exactly when you hear one. If it comes too late, move the slider to the right.</p>
           <button id="clicks" aria-pressed="false">Play one click a second</button>
-          <label class="fader">Picture ahead of the sound <output></output><input type="range" min="-500" max="500" step="10" data-setting="sync_offset" data-unit=" ms"></label>
+          <label class="fader">Show ahead of the sound <output></output><input type="range" min="-500" max="500" step="10" data-setting="sync_offset" data-unit=" ms"></label>
         </div>
         <div class="panel stack">
           <h3>With a cable</h3>
           <p>For a mixer, a guitar or a phone with a cable, plug a USB sound adapter with a line input into the Raspberry Pi. A recorder or an audio interface with USB works as well. The round jack of the Raspberry Pi only plays sound: it has nothing inside to record with.</p>
-          <p>Other apps that play on the Raspberry Pi at the same time can move the picture too. They have a strip of their own above.</p>
+          <p>The show can also follow other apps that play on the Raspberry Pi. They appear above while they do.</p>
           <button id="scan">Search again</button>
+        </div>
+        <div id="away" class="panel stack" hidden>
+          <h3>Not connected now</h3>
+          <p>How they are set waits for them.</p>
+          <div id="away-list" class="stack"></div>
         </div>
         <div class="panel stack">
           <h3>Music from a computer</h3>
