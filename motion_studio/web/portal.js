@@ -164,6 +164,8 @@ if (word) history.replaceState(null, "", "/");
 async function start() {
   try {
     let me = await get("/api/me");
+    $("picture").hidden = !me.picture;
+    $("picture").href = `//${location.hostname}${me.picture || "/"}`;
     if (word && !me.signed_in) {
       me = await post("/api/link", { word });
       word = "";

@@ -22,6 +22,7 @@ from ..overlays import ConnectCard
 from ..settings import beside
 from . import keypad
 from .effectdesk import EDGE, KEYS as EFFECTS, WIDE, EffectDesk
+from .glass import Glass
 from .helpsheet import Button, HelpSheet, buttons_of
 from .inputs import Inputs
 from .mapdesk import KEYS as MAP, PATIENCE as MAP_PATIENCE, MapDesk
@@ -165,6 +166,7 @@ class Desk:
         self.map, self.keys, self.sound, self.shapes, self.sheet = MapDesk(self), keypad.Keypad(gfx), SoundDesk(self), ShapePicker(self), HelpSheet(self)
         self.effects = EffectDesk(self)
         self.ready = ReadyDesk(self)
+        self.glass = Glass()
 
     # -- what can be done -----------------------------------------------------------
     def _liked(self):
@@ -779,6 +781,8 @@ class Desk:
         self.studio.resting = self.map.resting if self.open == "map" else ""
         if (self.open == "list" or self.open == "keys" and self.keys.back == "list") and self.lights.library is not None:
             self._fetch()
+        card, says = self.studio.show_qr_overlay, {"sound": self.sound, "effects": self.effects}.get(self.open)
+        self.glass.tell("card" if card else self.open, self.studio.live, says.useful if says and not card else None)
 
     def wait(self, dt):
         """The projection shows patterns for a camera. Any button ends that."""

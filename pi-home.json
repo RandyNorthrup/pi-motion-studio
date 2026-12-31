@@ -4,6 +4,8 @@
   "cover": "docs/cover.jpg",
   "command": ["python3", "-u", "-m", "motion_studio.app"],
   "handover": true,
+  "colors": {"ground": "#0d0c0b", "accent": "#ffab2e"},
+  "controls": {"way": "stick", "buttons": {"a": "Next", "b": "Before", "x": "Splash", "y": "Favorite", "lb": "Calmer", "rb": "Wilder", "select": "Blackout", "start": "Menu"}},
   "packages": ["gcc", "python3-opencv", "alsa-utils", "bluez-alsa-utils", "libasound2-plugin-bluez", "usbmuxd"],
   "data": [".motion_studio_config.json", ".motion_studio_auth.json", ".motion_studio_mapping.json", ".local/share/motion_studio", ".cache/motion_studio"],
   "cache": [".cache/motion_studio", ".local/share/motion_studio/lightshow.download"]

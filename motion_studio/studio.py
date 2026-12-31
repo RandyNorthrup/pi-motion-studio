@@ -60,6 +60,7 @@ class Studio:
         self.lock = threading.RLock()
         self.running = True
         self.home = bool(os.environ.get("PI_HOME"))  # whether a home screen has started the studio, and waits for its end
+        self.picture = os.environ.get("PI_HOME_WATCH_PAGE", "")     # where the home screen shows this picture on a phone: what comes behind the address
         saved = config.load()
         kept = _table(saved.get("settings"))
         if saved.get("edition", 1) == 1 and kept.get("osc") == "off":      # nobody has chosen that: it was the default before edition 2

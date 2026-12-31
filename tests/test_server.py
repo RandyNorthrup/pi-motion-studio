@@ -126,8 +126,15 @@ def test_strangers_see_nothing(phone, path):
 
 
 def test_who_am_i(phone, artist):
-    assert phone().get("/api/me").json == {"signed_in": False, "csrf": ""}
-    assert artist.get("/api/me").json == {"signed_in": True, "csrf": artist.token}
+    assert phone().get("/api/me").json == {"signed_in": False, "csrf": "", "picture": ""}
+    assert artist.get("/api/me").json == {"signed_in": True, "csrf": artist.token, "picture": ""}
+
+
+def test_the_page_leads_to_the_picture_of_pi_home(phone, studio):
+    studio.picture = ":8082/"
+    assert phone().get("/api/me").json["picture"] == ":8082/", "also for somebody who is not signed in: the picture asks for a proof of its own"
+    html = phone().get("/").content.decode()
+    assert html.index('id="picture"') < html.index('id="gate"') < html.index('id="studio"'), "it is the first thing on the page"
 
 
 def test_the_first_password_leaves_the_screen_with_the_first_sign_in(phone, auth, studio):

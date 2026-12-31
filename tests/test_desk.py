@@ -1,6 +1,7 @@
 """Working the show at the projection: the bar, the library, numbers, the sound and the mapping, by controller, keyboard and mouse."""
 
 from dataclasses import asdict
+import json
 import math
 import threading
 import time
@@ -13,8 +14,8 @@ import pytest
 from motion_studio import overlays
 from motion_studio.engine.render import SCREEN_H as H, SCREEN_W as W, Texture
 from motion_studio.gfx import AMBER, BLACK, GREEN, SOFT
-from motion_studio.lightshow import ears as hearing, finder, keypad, mapdesk, shapepicker, shapes
-from motion_studio.lightshow.desk import Desk
+from motion_studio.lightshow import ears as hearing, effectdesk, finder, glass, keypad, mapdesk, shapepicker, shapes, sounddesk
+from motion_studio.lightshow.desk import BAR, DIRECT, Desk, MENU
 from motion_studio.lightshow.mapdesk import FOUND, LAYERS, MAPPING, MOVEMENT, ROW, STRIP, ZONES
 from motion_studio.lightshow.mapping import Mapping, Zone
 from motion_studio.lightshow.sources import Input
@@ -48,6 +49,32 @@ def test_a_controller_changes_visuals_and_moves_them(stage, player):
     stage.run(0.5)
     assert not pad.open, "otherwise its file stays open for good"
     assert not desk.inputs.pads and abs(lights.steer._now[0]) < 0.05 and "disconnected" in studio.toast[0]
+
+
+def test_a_phone_that_shows_the_picture_learns_what_the_buttons_do(stage, player, tmp_path):
+    studio, desk = stage.studio, player.desk
+    desk.glass.file = tmp_path / "controls.json"
+
+    def told():
+        stage.run(0.1)
+        return json.loads(desk.glass.file.read_text(encoding="utf-8"))
+    show = told()
+    assert show["buttons"]["a"] == "Next" and show["buttons"]["start"] == "Menu" and not show["menu"]
+    player.press("START")
+    assert told()["buttons"] == {"a": "OK", "b": "Close", "lb": "Calmer", "rb": "Wilder", "lt": "Before", "rt": "Next", "select": "Blackout"} and told()["menu"]
+    desk.ask_number()
+    assert told()["typing"] and told()["buttons"]["start"] == "Done", "the keyboard of the phone comes up"
+    desk.close_menu()
+    desk.open = ""
+    studio.apply({"live": True})
+    assert told()["buttons"]["start"] == "Hold: Menu", "nothing opens by accident then"
+    studio.show_qr_overlay = True
+    assert told()["buttons"] == {"a": "OK"}
+    for screen, (_, buttons) in glass.SCREENS.items():
+        assert all(0 < len(words) <= 14 for words in buttons.values()), screen
+        table = {"bar": BAR, "map": mapdesk.KEYS, "keys": keypad.WORDS, "effects": effectdesk.KEYS, "sound": sounddesk.KEYS}.get(screen, MENU) if screen else DIRECT
+        names = {"lb": "l1", "rb": "r1", "lt": "l2", "rt": "r2", "select": "view", "start": "menu"}
+        assert all(f"pad {names.get(button, button)}" in table for button in buttons), screen
 
 
 def test_the_bar_sets_everything_and_closes_by_itself(stage, player):
@@ -1197,10 +1224,12 @@ def test_the_hints_follow_what_somebody_works_with(sound, monkeypatch):
         return next(said for said in words() if ": close" in said or ": back" in said)
     go(sound, PHONE.name, "DPAD_LEFT")
     assert hints().split("     ") == ["X: the show follows this", "RT: speakers", "Right stick: level, press it: 0 dB", "LB, RB: sensitivity", "B: close"]
+    assert sound.desk.useful() == {"a": "OK", "b": "Close", "x": "Follow this", "rt": "Speakers", "lb": "Calmer", "rb": "Wilder"}, "a phone says the same"
     sound.ears.play(LINE.id, True)
     assert "LT: solo" in hints().split("     ")
     go(sound, "Search again", "DPAD_LEFT")
     assert hints().split("     ") == ["LB, RB: sensitivity", "B: close"], "only what works in this row"
+    assert sound.desk.useful() == {"a": "OK", "b": "Close", "lb": "Calmer", "rb": "Wilder"}
     player.type("DOWN")
     player.type("DOWN")
     assert hints().split("     ") == ["Home: default", "Page up, down: sensitivity", "Esc: close"], "the controller lies there, but somebody uses the keys"

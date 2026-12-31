@@ -190,7 +190,7 @@ class Handler(BaseHTTPRequestHandler):
     # -- GET ----------------------------------------------------------------------------
     def get_me(self, _query):
         session = self.session()
-        self.json({"signed_in": session is not None, "csrf": session["csrf"] if session else ""})
+        self.json({"signed_in": session is not None, "csrf": session["csrf"] if session else "", "picture": self.studio.picture})
 
     def get_status(self, _query):
         self.seen[self.client] = time.monotonic()

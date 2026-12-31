@@ -71,6 +71,8 @@ Everything for a show also works with a game controller, a keyboard or a mouse a
 
 On a touch screen, tap the lower edge for the bar, and **<** and **>** on a button for the value before and after. A quick stroke to the side brings another visual, or the one before. Tap the picture beside a menu to go back, and swipe through long lists. While the show is live, hold a finger at the lower edge for a second.
 
+**On a phone, a tablet or a computer, with Pi Home:** open the address of the Raspberry Pi and tap *See the picture on this screen*. The projection appears there with its sound, your fingers work as on a touch screen, and the buttons beside it say what they do right now.
+
 At the first start, a card with a code for your phone is on the projection. Any button or a tap on it begins without a phone. The hints on the projection follow what you have used last: a controller, a keyboard or a finger. The shoulders and the triggers do the same with the bar open, and turn the pages of everything larger.
 
 The triggers follow the sequence: with Shuffle, another visual is a random one, and the one before is always the one that was really on. Quick presses count, and the number of what comes is there at once. Rude words in the names of visuals are shown as \*\*\*. [All buttons of the controller](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Controller) · [All keys](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Keyboard-and-Mouse)
