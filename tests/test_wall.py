@@ -866,7 +866,7 @@ def test_the_name_of_an_input_is_not_cut(stage, player, monkeypatch):
     monkeypatch.setattr(stage.show.lights.ears, "source", SimpleNamespace(input=sound))
     assert desk._input() in ("USB", "USB Audio")
     desk.focus = to(desk.buttons, "Sound")
-    assert "now USB Audio Interface Analog Stereo" in desk.buttons[desk.focus].about()
+    assert "The show follows USB Audio Interface Analog Stereo." in desk.buttons[desk.focus].about()
 
 
 # -- small things ---------------------------------------------------------------------------------

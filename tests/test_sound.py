@@ -120,16 +120,16 @@ def test_a_microphone_that_nobody_needs_rests(listening):
     assert later(WEBCAM, STEREO, seconds=1) == "Stereo" and awake(hearing) == {STEREO.id}
     assert all(program.what is not WEBCAM for program in listening.opened), "it was not even switched on for a moment"
     webcam = next(one for one in hearing.channels() if one["id"] == WEBCAM.id)
-    assert webcam["there"] and not webcam["failed"], "people see it at the mixer all the same"
+    assert webcam["rests"] and not webcam["failed"], "people see it at the mixer all the same"
     listening.playing.clear()
     assert later(seconds=20) == "Stereo" and awake(hearing) == {STEREO.id}, "also when the music pauses"
-    for name in "speaker", "solo":
-        sounds.set(WEBCAM.id, **{name: True})
+    for on in True, False:
+        sounds.set(WEBCAM.id, speaker=on)
         later()
-        assert awake(hearing) == {WEBCAM.id, STEREO.id}, name
-        sounds.set(WEBCAM.id, **{name: False})
-        later()
-        assert awake(hearing) == {STEREO.id}, name
+        assert awake(hearing) == {STEREO.id, *[WEBCAM.id] * on}
+    sounds.set(WEBCAM.id, solo=True)
+    later()
+    assert awake(hearing) == {STEREO.id}, "nobody hears it, so there is nothing to play alone"
     hearing.show(WEBCAM.id, True)
     assert later() == "Webcam + Stereo"
     hearing.show(WEBCAM.id, False)
@@ -179,8 +179,6 @@ def test_one_that_is_silent_makes_room_for_the_next_best(listening):
     assert later(seconds=0.2) == "Webcam" and later(seconds=2) == "Stereo", "there it is, and it is better"
     playing.clear()
     assert later(seconds=20) == "Stereo", "with silence everywhere nothing changes"
-    listening.studio.sounds.set("stereo", mute=True)
-    assert later() == "Webcam"
 
 
 def test_what_somebody_has_chosen_comes_first(listening):
@@ -208,35 +206,399 @@ def test_several_can_move_the_picture_together(listening):
     assert later(seconds=2) == "Stereo" and sounds.auto
 
 
-def test_the_best_input_is_never_one_that_a_mute_or_a_solo_silences(listening):
+def test_a_solo_leads_and_what_the_speakers_do_does_not(listening):
     later, sounds = listening.later, listening.studio.sounds
-    assert later(WEBCAM, STEREO) == "Stereo"
-    sounds.set("webcam", solo=True)
-    assert later() == "Webcam", "the other one is silent as long as this Solo is on"
-    sounds.set("webcam", solo=False)
-    assert later(seconds=2) == "Stereo"
-    sounds.set("stereo", mute=True)
+    assert later(PHONE, STEREO, seconds=1) == "Phone"
+    sounds.set("stereo", speaker=True, solo=True)
+    assert later() == "Stereo", "it is all that people hear"
+    sounds.set("stereo", solo=False)
+    assert later(seconds=2) == "Phone"
+    sounds.set(PHONE.id, speaker=False)
+    assert later(seconds=2) == "Phone", "the show goes on while the speakers have a pause"
+    sounds.set(PHONE.id, level=-60)
+    assert later(seconds=2) == "Phone" and why(listening.ears) is None
+
+
+def test_a_microphone_that_is_off_is_never_open(listening):
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    hearing.found = [WEBCAM]
+    hearing.play("webcam", False)
+    hearing.looked()
+    assert later(WEBCAM) == "" and not listening.opened and sounds.places == ["webcam"], "not even for its meter, but it has its place"
+    [strip] = hearing.channels()
+    assert (strip["button"], strip["on"], strip["state"], strip["rests"], strip["failed"]) == ("on", False, "Hears nothing", False, False)
+    assert why(hearing) == ("Webcam is off", "Switch it on")
+    assert later(WEBCAM, STEREO) == "Stereo" and why(hearing) is None
+    hearing.follow("webcam")
+    assert later() == "Webcam" and hearing.channels()[0]["on"], "whoever chooses it wants it on"
+    hearing.play("webcam", False)
+    assert later() == "Stereo" and hearing.moves() == ("Webcam is off. Now: Stereo", True) and all(program.closed for program in listening.opened if program.what is WEBCAM)
+    later(WEBCAM)
+    hearing.mend()
     assert later() == "Webcam"
 
 
-def test_the_best_input_takes_over_and_gives_back_what_was_chosen(listening):
+# -- the one choice at the top ---------------------------------------------------------------------------
+def chosen(hearing):
+    return [one["name"] for one in hearing.choices() if one["on"]]
+
+
+def test_the_show_follows_one_input_the_best_or_everything_that_is_played(listening):
+    later, hearing, sounds, mixer = listening.later, listening.ears, listening.studio.sounds, listening.ears.mixer
+    assert hearing.choices() == [] == chosen(hearing) and not hearing.hint
+    later(WEBCAM)
+    assert hearing.choices() == [] and hearing.moves() == ("The show follows: Webcam", False), "Automatic and the only one are the same, so there is nothing to choose"
+    hearing.follow("webcam")
+    later(WEBCAM)
+    assert hearing.choices() == [] and not sounds.auto
+    later(WEBCAM, STEREO)
+    assert chosen(hearing) == ["Webcam"] and hearing.moves()[0] == "Now: Webcam", "with the second one there is a choice, and this was made before"
+    hearing.follow("")
+    assert [one["name"] for one in hearing.choices()] == ["Automatic", "Webcam", "Stereo"], "nothing is played, so there is no mix"
+    later(WEBCAM, STEREO, PHONE)
+    assert [one["name"] for one in hearing.choices()] == ["Automatic", "Webcam", "Stereo", "Phone"], "a mix of one is only that one"
+    listening.studio.know(LAPTOP.id, LAPTOP.name)
+    later(WEBCAM, STEREO, PHONE, LAPTOP)
+    later(seconds=2)
+    assert [one["name"] for one in hearing.choices()] == ["Automatic", "Webcam", "Stereo", "Phone", "Laptop", "Everything in the mix"] and hearing.heard == (LAPTOP.id,)
+    hearing.follow(PHONE.id)
+    sounds.set(PHONE.id, level=-60)
+    assert later() == "Phone" and chosen(hearing) == ["Phone"] and mixer.strips[hearing._lines[PHONE.id].place].picture == 1
+    hearing.follow("mix")
+    later()
+    assert chosen(hearing) == ["Everything in the mix"] and set(hearing.heard) == {PHONE.id, LAPTOP.id} and not sounds.auto
+    assert [mixer.strips[hearing._lines[number].place].picture for number in (PHONE.id, LAPTOP.id, "webcam", "stereo") if number in hearing._lines] == [2, 2], "as loud as each of them is"
+    sounds.set("stereo", speaker=True)
+    later()
+    assert set(hearing.heard) == {PHONE.id, LAPTOP.id, "stereo"}
+    for number in PHONE.id, LAPTOP.id, "stereo":
+        hearing.play(number, False)
+    assert later(seconds=1) == "Laptop" and chosen(hearing) == ["Everything in the mix"] and mixer.strips[hearing._lines[LAPTOP.id].place].picture == 1, "with nothing in the mix it is the best one"
+    hearing.follow("")
+    later()
+    assert chosen(hearing) == ["Automatic"] and [one["name"] for one in hearing.choices()][-1] == "Laptop"
+
+
+def test_one_more_in_the_mix_does_not_make_the_show_begin_anew(listening):
+    hearing, begun = listening.ears, []
+    hearing.beat = SimpleNamespace(hear=lambda *_: None, forget=lambda: begun.append(1))
+    listening.later(PHONE, STEREO)
+    hearing.follow("mix")
+    listening.later()
+    begun.clear()
+    loudness = hearing.loudness
+    hearing.play("stereo", True)
+    listening.later()
+    assert set(hearing.heard) == {PHONE.id, "stereo"} and not begun and hearing.loudness is loudness
+    hearing.follow("")
+    hearing.play(PHONE.id, False)
+    hearing.follow("webcam")
+    listening.later(WEBCAM)
+    assert hearing.heard == ("webcam",) and begun
+
+
+def test_a_choice_that_makes_a_difference_can_be_taken_back_with_only_one_input(listening):
     later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    later(PHONE, STEREO)
+    hearing.follow("mix")
+    later(PHONE)
+    assert [(one["name"], one["on"]) for one in hearing.choices()] == [("Automatic", False), ("Phone", False), ("Everything in the mix", True)], "its fader moves the show"
+    sounds.listen(PHONE.id)
+    sounds.set(PHONE.id, picture=False)
+    later(PHONE)
+    assert not chosen(hearing) and [one["name"] for one in hearing.choices()] == ["Automatic", "Phone"], "it follows nothing"
+    hearing.follow("stereo")
+    later()
+    hearing.sounds.forget(PHONE.id)
+    listening.ears.found = []
+    assert [(one["name"], one["on"], one["there"]) for one in hearing.choices()] == [("Automatic", False, True), ("Stereo", True, False)]
+    hearing.follow("")
+    assert hearing.choices() == []
+
+
+def test_what_was_chosen_and_is_gone_stays_among_the_choices(listening):
+    later, hearing = listening.later, listening.ears
+    later(WEBCAM, STEREO)
+    hearing.follow("stereo")
+    later(WEBCAM)
+    assert [(one["name"], one["on"], one["there"]) for one in hearing.choices()] == [("Automatic", False, True), ("Webcam", False, True), ("Stereo", True, False)]
+    assert hearing.moves() == ("Now: Webcam, until Stereo is back", True) and hearing.away() == [("stereo", "Stereo")]
+    assert hearing.channels()[0]["state"] == "The show follows this for now"
+
+
+def test_a_control_surface_may_still_choose_several(listening):
+    """One button for each input, as it was before. What had been chosen comes back after the best one."""
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    hearing.speakers = [HDMI]
     later(WEBCAM, STEREO, PHONE)
     sounds.listen("webcam", "stereo")
-    assert later() == "Webcam + Stereo"
-    assert hearing.lead(True) == "The best input moves the picture now, instead of Webcam + Stereo. The same button brings that back."
-    assert later(seconds=2) == "Phone" and sounds.auto and not hearing.lead(True), "it is on already"
-    assert hearing.lead(False) == "Chosen for the picture: Webcam + Stereo"
+    assert later() == "Webcam + Stereo" and chosen(hearing) == ["Webcam + Stereo"] and [one["fader"] for one in hearing.channels()] == [True, True, True], "how loud each of them is does something then"
+    assert [hearing.mixer.strips[hearing._lines[number].place].picture for number in ("webcam", "stereo")] == [2, 2], "and moves the show"
+    hearing.lead(True)
+    assert later(seconds=2) == "Phone" and sounds.auto
+    hearing.lead(False)
     assert later() == "Webcam + Stereo" and not sounds.auto
+    hearing.follow("mix")
+    hearing.lead(True)
+    hearing.lead(False)
+    assert sounds.mix and not sounds.auto
 
 
 def test_without_a_choice_before_the_best_input_stays(listening):
     later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
-    assert "no input to choose" in hearing.lead(False) and sounds.auto
+    hearing.lead(False)
+    assert sounds.auto, "there is nothing to choose"
     assert later(STEREO) == "Stereo"
-    assert hearing.lead(False) == "Chosen for the picture: Stereo" and sounds.chosen == ["stereo"]
+    hearing.lead(False)
+    assert sounds.chosen == ["stereo"]
     hearing.show("stereo", False)
-    assert hearing.lead(True) == "The best input moves the picture now." and later() == "Stereo"
+    assert hearing.moves() == ("The show follows nothing.", True) and not chosen(hearing)
+    hearing.lead(True)
+    assert later() == "Stereo"
+
+
+# -- what there is to do about each of them ---------------------------------------------------------------
+def test_each_input_has_what_does_something_for_it_and_nothing_else(listening):
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    hearing.others, hearing.speakers = True, [HDMI]
+    hearing.looked()
+    later(WEBCAM, STEREO, PHONE, INSIDE)
+
+    def strip(number):
+        one = next(one for one in hearing.channels() if one["id"] == number)
+        return one["button"], one["on"], one["fader"], one["solos"], one["details"]
+    assert strip("webcam") == ("on", True, False, False, ["voice", "gate"])
+    assert strip("stereo") == ("speaker", False, False, False, ["gain", "gate"]), "its level does nothing before it is played"
+    assert strip(PHONE.id) == ("speaker", True, True, False, ["bass", "middle", "treble", "pan"]), "there is nobody to play alone against"
+    assert strip("inside") == ("", False, False, False, [])
+    hearing.play("stereo", True)
+    assert strip("stereo") == ("speaker", True, True, True, ["gain", "low_cut", "bass", "middle", "treble", "side", "pan", "voice", "even", "gate"]) and strip(PHONE.id)[3]
+    sounds.set(PHONE.id, middle=3)
+    assert "middle_at" in strip(PHONE.id)[4], "now there is a middle that can be moved"
+    hearing.play(PHONE.id, False)
+    assert strip(PHONE.id) == ("speaker", False, False, False, ["middle", "middle_at"]), "the meter and the show still hear that"
+    assert "voice" not in strip("stereo")[4], "there are no others that could get softer"
+    hearing.restore(PHONE.id)
+    assert strip(PHONE.id)[4] == [], "so there is no button for details"
+    hearing.play(PHONE.id, True)
+    hearing.set("webcam", voice=True)
+    assert strip("webcam") == ("speaker", True, True, True, ["voice", "gain", "low_cut", "bass", "middle", "treble", "pan", "even", "gate"]) and sounds.plays("webcam")
+    hearing.play("webcam", False)
+    assert strip("webcam")[:3] == ("speaker", False, False), "it is still a voice"
+    hearing.set("webcam", voice=False)
+    assert strip("webcam")[:2] == ("on", True) and not sounds.plays("webcam")
+    hearing.play("webcam", False)
+    assert strip("webcam") == ("on", False, False, False, [])
+    hearing.play("webcam", True)
+    hearing.set("webcam", voice=True)
+    hearing.restore("webcam")
+    assert strip("webcam")[:2] == ("on", True) and not sounds.plays("webcam"), "a microphone in the room never comes out of the speakers by itself"
+
+
+def test_what_somebody_has_changed_can_be_undone_where_it_does_nothing(listening):
+    hearing, sounds = listening.ears, listening.studio.sounds
+    listening.later(STEREO)
+    sounds.set("stereo", speaker=True, bass=6, side="mixed")
+    hearing.play("stereo", False)
+    [strip] = hearing.channels()
+    assert strip["details"] == ["gain", "bass", "side", "gate"] and strip["changed"], "the show hears it with more bass"
+    sounds.set("stereo", level=-20, pan=30)
+    assert hearing.channels()[0]["details"] == strip["details"], "both only count at the speakers"
+    hearing.restore("stereo")
+    [strip] = hearing.channels()
+    assert strip["details"] == ["gain", "gate"] and not strip["changed"] and not strip["on"]
+    assert (strip["level"], strip["pan"]) == (-20, 0), "it must not get loud because somebody wants the tone back"
+
+
+HISS = (np.random.default_rng(5).normal(0, 5000, (RATE, 2)) * np.where(np.arange(RATE) % 22050 < 11025, 1, 0.02)[:, None]).astype("<i2")        # it has all tones, two sides, and parts that are nearly silent
+VALUES = {
+    "level": (-20, 6), "gain": (-9, 12), "low_cut": (0, 200), "bass": (-9, 9), "middle": (-9, 9), "middle_at": (300, 4000), "treble": (-9, 9), "side": ("mixed", "both"), "pan": (-60, 60), "voice": (False, True),
+    "even": (0, 80), "gate": (-80, -24), "solo": (False, True), "late": (0, 100),
+}
+STATES = {              # what is there, and what somebody has done
+    "only a webcam": ((WEBCAM,), lambda ears, sounds: None),
+    "a webcam that is off": ((WEBCAM,), lambda ears, sounds: ears.play("webcam", False)),
+    "a webcam as a voice": ((WEBCAM,), lambda ears, sounds: ears.set("webcam", voice=True)),
+    "a voice over music": ((WEBCAM, PHONE), lambda ears, sounds: ears.set("webcam", voice=True)),
+    "a cable": ((STEREO,), lambda ears, sounds: None),
+    "a cable that is played": ((STEREO,), lambda ears, sounds: ears.play("stereo", True)),
+    "a phone": ((PHONE,), lambda ears, sounds: None),
+    "a phone that is not played": ((PHONE,), lambda ears, sounds: ears.play(PHONE.id, False)),
+    "a phone with bass that is not played": ((PHONE,), lambda ears, sounds: (ears.play(PHONE.id, False), sounds.set(PHONE.id, bass=6))),
+    "all of them": ((WEBCAM, STEREO, PHONE), lambda ears, sounds: (ears.play("stereo", True), sounds.switch("jack", True, ears.speakers))),
+    "the mix": ((WEBCAM, STEREO, PHONE), lambda ears, sounds: (ears.play("stereo", True), ears.follow("mix"))),
+    "a group": ((WEBCAM, STEREO, PHONE), lambda ears, sounds: (ears.show("webcam", True), ears.show("stereo", True))),
+    "no outputs": ((WEBCAM, STEREO, PHONE), lambda ears, sounds: sounds.switch("hdmi", False, ears.speakers)),
+    "the clicks": ((WEBCAM,), lambda ears, sounds: ears.click(True)),
+    "a delay": ((PHONE,), lambda ears, sounds: sounds.set_way("hdmi", late=40)),
+    "all outputs softer": ((PHONE,), lambda ears, sounds: sounds.set_master(-6)),
+}
+
+
+def looks_and_sounds(hearing):
+    """All that somebody can hear or see of the mixer as it is set now: the meters, the sound for the show, and what each output plays."""
+    mixer, lines, players = Mixer(alone=True), list(hearing._lines.values()), list(hearing._players.values())
+    mixer.strips, mixer.ways, mixer.master = hearing.mixer.strips, hearing.mixer.ways, hearing.mixer.master
+    mixer.settle()
+    for line in lines:
+        mixer.open(line.place)
+    for line in players:
+        mixer.play_to(line.place)
+    if hearing.clicking:
+        mixer.sample(HISS[:2000].tobytes())
+    made = []
+    for piece in range(190):
+        for number, line in enumerate(lines):
+            mixer.feed(line.place, np.roll(HISS, number * 5000, 0)[piece * MIXED:(piece + 1) * MIXED].tobytes())
+        mixer.step(now=100.0)
+        made += [mixer.take(line.place) for line in players]
+    heard, played, _ = mixer.meters()
+    made += [mixer.picture(RATE // 2, 100.0), *(tuple(heard[line.place].peak) for line in lines), *(tuple(played[line.place].peak) for line in players)]
+    mixer.close()
+    return made
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_all_that_there_is_to_set_does_something_just_then(listening, state):
+    """Each control that people see is moved, and something has to sound or look different. What only counts at the speakers has to be hidden where it does nothing."""
+    later, hearing, sounds, (there, act) = listening.later, listening.ears, listening.studio.sounds, STATES[state]
+    hearing.speakers = [HDMI._replace(usual=True), JACK]
+    later(*there)
+    act(hearing, sounds)
+    hearing.looked()            # as the page does, so that nothing rests
+    later(seconds=1)
+
+    def acts(name, now, send):
+        found = []
+        for value in VALUES[name]:
+            send(value)
+            later(seconds=0.1)
+            found.append(looks_and_sounds(hearing))
+        send(now)
+        later(seconds=0.1)
+        return found[0] != found[1]
+    does = {}
+    for one in hearing.channels():
+        for name in [name for name in VALUES if name != "late"]:
+            shown = one["fader"] if name == "level" else one["solos"] if name == "solo" else name in one["details"]
+            if shown or name in ("level", "pan", "solo"):           # the tone of what is not played moves its meter, but nobody needs that
+                does[one["id"], name] = shown, acts(name, one[name], lambda value, one=one, name=name: hearing.set(one["id"], **{name: value}))
+    for one in hearing.outputs():
+        for name in "level", "side", "late":
+            shown = one["fader"] if name == "level" else name in one["details"]
+            does[one["id"], name] = shown, acts(name, one[name], lambda value, one=one, name=name: sounds.set_way(one["id"], **{name: value}))
+    does["all outputs", "level"] = hearing.shows_master, acts("level", sounds.master, sounds.set_master)
+    alone = sum(one["fader"] for one in hearing.outputs()) == 1         # its fader does the same as that for all of them, and its delay only makes everything later
+    assert {what: shown for what, (shown, _) in does.items()} == {what: acted and not (alone and what[1] == "late" and not shown or alone and what[0] == "all outputs" and not shown) for what, (shown, acted) in does.items()}
+
+
+def test_what_does_not_work_has_nothing_to_set(listening):
+    hearing, sounds = listening.ears, listening.studio.sounds
+    hearing.speakers = [HDMI._replace(usual=True), JACK]
+    listening.later(PHONE, STEREO)
+    hearing.play("stereo", True)
+    sounds.switch("jack", True, hearing.speakers)
+    listening.later()
+    hearing._fail("stereo", ears.time.monotonic())
+    hearing._fail("jack", ears.time.monotonic())
+    one = next(one for one in hearing.channels() if one["id"] == "stereo")
+    assert (one["state"], one["button"], one["on"], one["fader"], one["solos"], one["details"]) == ("Not working", "speaker", True, False, False, [])
+    one = next(one for one in hearing.outputs() if one["id"] == "jack")
+    assert (one["state"], one["on"], one["fader"], one["details"]) == ("Not working", True, False, [])
+
+
+def test_a_solo_ends_with_what_it_is_about(listening):
+    hearing, sounds = listening.ears, listening.studio.sounds
+    listening.later(PHONE, STEREO)
+    hearing.play("stereo", True)
+    sounds.set("stereo", solo=True)
+    listening.later()
+    assert [(one["id"], one["state"]) for one in hearing.channels()] == [(PHONE.id, "Silent: Solo is on elsewhere"), ("stereo", "The show follows this")]
+    hearing.play("stereo", False)
+    hearing.play("stereo", True)
+    assert not sounds.channel("stereo")["solo"], "nobody expects the others to fall silent"
+
+
+def test_each_output_has_what_does_something_for_it(listening):
+    hearing, sounds = listening.ears, listening.studio.sounds
+    hearing.speakers = [HDMI._replace(usual=True), JACK]
+
+    def ways():
+        return [(one["on"], one["fader"], one["details"], one["state"]) for one in hearing.outputs()]
+    sounds.set_way("jack", level=-20, late=40)
+    assert ways() == [(True, False, [], "Nothing to play"), (False, False, [], "")] and not hearing.shows_master and hearing.usual == ("HDMI", True), "only the test sound does anything there"
+    sounds.set_master(-3)
+    assert not hearing.shows_master
+    hearing.click(True)
+    assert ways()[0][:3] == (True, True, ["side"]) and hearing.shows_master, "the clicks can be too loud as well"
+    hearing.click(False)
+    sounds.set_master(0)
+    listening.later(PHONE)
+    sounds.switch("jack", True, hearing.speakers)
+    sounds.set_way("jack", late=40)
+    listening.later()
+    assert ways() == [(True, True, ["side", "late"], ""), (True, True, ["side", "late"], "40 ms later")] and hearing.shows_master and hearing.usual == ("HDMI", False)
+    sounds.switch("hdmi", False, hearing.speakers)
+    listening.later()
+    assert ways() == [(False, False, [], ""), (True, True, ["side", "late"], "40 ms later")] and not hearing.shows_master, "a delay that somebody has set can be undone"
+    sounds.set_master(-3)
+    assert hearing.shows_master
+    sounds.switch("hdmi", True, hearing.speakers)
+    sounds.switch("jack", False, hearing.speakers)
+    assert sounds.out is None and hearing.usual == ("HDMI", True), "as set in Pi Home, and it follows that again"
+
+
+def test_an_output_that_was_just_switched_off_is_back_at_once(listening):
+    hearing, sounds, later = listening.ears, listening.studio.sounds, listening.later
+    hearing.speakers = [HDMI._replace(usual=True), JACK]
+    later(PHONE)
+    for on in True, False:
+        sounds.switch("jack", on, hearing.speakers)
+        later(seconds=1)
+        line = hearing._players["jack"]
+        assert bool(hearing.mixer.ways[line.place].mute) != on and (hearing.mixer.meters()[1][line.place].peak[0] > 0.1) == on
+    assert [one["on"] for one in hearing.outputs()] == [True, False] and hearing.loud()["master"][0] > 0.1
+    later(seconds=ears.LINGER + 1)
+    assert list(hearing._players) == ["hdmi"], "after a while somebody else may have it"
+
+
+def test_what_a_control_surface_mutes_is_as_before_after_it(listening):
+    """``mute 0`` for every channel, as many surfaces send it when they start, never brings anything to the speakers that was not there."""
+    hearing, sounds = listening.ears, listening.studio.sounds
+    listening.later(PHONE, STEREO)
+    for mute in True, False:
+        for number in PHONE.id, "stereo":
+            sounds.set(number, mute=mute)
+        assert [one["on"] for one in hearing.channels()] == [not mute, False]
+    sounds.set(PHONE.id, mute=True)
+    listening.later()
+    assert not hearing.mixer.strips[0].speaker and hearing.source.input.name == "Phone", "the show goes on"
+    hearing.play(PHONE.id, True)
+    assert sounds.plays(PHONE.id) and not sounds.channel(PHONE.id)["mute"]
+    hearing.speakers = [HDMI._replace(usual=True), JACK]
+    for mute in True, False:
+        sounds.set_way("hdmi", mute=mute)
+        sounds.set_way("jack", mute=mute)
+        assert [one["on"] for one in hearing.outputs()] == [not mute, False]
+
+
+def test_settings_from_before_that_choice_still_hold():
+    """What they become is in the wiki, under Sound."""
+    old = {"auto": False, "places": ["stereo", "phone:1", "webcam", "computer:1"], "names": {"stereo": "Stereo"}, "out": ["jack", "hdmi"], "master": -3,
+           "strips": {"stereo": {"picture": True, "level": -4, "bass": 3}, "phone:1": {"mute": True, "level": -6}, "webcam": {"mute": True}}, "ways": {"jack": {"mute": True, "late": 40}}}
+    sounds = Sounds(json.loads(json.dumps(old)))
+    assert sounds.chosen == ["stereo"] and sounds.channel("stereo")["level"] == -4 and sounds.channel("stereo")["bass"] == 3 and sounds.master == -3
+    assert not sounds.plays("phone:1") and sounds.channel("phone:1")["level"] == -6, "a mute is Speakers off"
+    assert sounds.outputs([JACK, HDMI]) == ["hdmi"] and sounds.way("jack")["late"] == 40
+    assert not sounds.plays("computer:1"), "it was not heard before, so nobody should be startled"
+    assert Sounds(sounds.saved()).saved() == sounds.saved() and Sounds({}).plays("computer:1") and Sounds({"mix": False}).plays("computer:2")
+    several = Sounds({"auto": False, "strips": {"a": {"picture": True}, "b": {"picture": True}}})
+    assert several.chosen == ["a", "b"] and not several.auto and not several.mix
+    assert Sounds({"auto": False}).chosen == [] and not Sounds({"auto": False}).auto, "somebody wanted it calm"
+    everything = Sounds()
+    everything.listen("mix")
+    kept = Sounds(json.loads(json.dumps(everything.saved())))
+    assert kept.mix and not kept.auto and not kept.chosen and everything.saved()["auto"], "a version from before goes on with the best"
 
 
 # -- why nothing can be heard ----------------------------------------------------------------------------
@@ -245,52 +607,45 @@ def why(hearing):
     return trouble and (trouble.text, trouble.end)
 
 
-def test_a_solo_that_silences_the_picture_is_named_and_ends_in_one_press(listening):
+def test_a_solo_that_silences_what_was_chosen_is_named_and_ends_in_one_press(listening):
+    """Only several inputs from settings that are older can be silenced so. One alone moves the show as it comes in."""
     later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
-    later(WEBCAM, STEREO)
-    sounds.listen("stereo")
+    later(WEBCAM, STEREO, PHONE)
+    sounds.listen("stereo", "webcam")
+    for number in "stereo", "webcam":
+        sounds.set(number, speaker=True)
     later()
     assert why(hearing) is None
-    sounds.set("webcam", solo=True)
+    sounds.set(PHONE.id, solo=True)
     later()
-    assert why(hearing) == ("Solo is on: Webcam", "End Solo") and hearing.status()["trouble"] == {"text": "Solo is on: Webcam", "end": "End Solo"}
+    assert why(hearing) == ("Solo is on: Phone", "End Solo") and hearing.status()["trouble"] == {"text": "Solo is on: Phone", "end": "End Solo"}
     hearing.mend()
     later()
-    assert why(hearing) is None and not sounds.channel("webcam")["solo"] and hearing.status()["trouble"] is None
-    sounds.set("stereo", solo=True)
-    assert why(hearing) is None, "the one that moves the picture is the one that is heard"
+    assert why(hearing) is None and not sounds.channel(PHONE.id)["solo"] and hearing.status()["trouble"] is None
+    sounds.set(PHONE.id, solo=True)
+    hearing.follow("stereo")
+    assert later() == "Stereo" and why(hearing) is None and hearing.loudness.heard > 0.05, "it goes on, whatever plays at the speakers"
 
 
-def test_mutes_and_faders_that_silence_the_picture_are_named(listening):
+def test_faders_that_silence_everything_that_is_played_are_named(listening):
     later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
-    later(WEBCAM, STEREO)
-    sounds.set("stereo", mute=True)
-    assert why(hearing) is None, "the webcam takes its place"
-    sounds.set("webcam", mute=True)
+    later(PHONE, STEREO)
+    sounds.set(PHONE.id, level=-60)
     later()
-    assert why(hearing) == ("Muted: Webcam + Stereo", "Unmute")
+    assert why(hearing) == ("Level is off: Phone", "Set it to 0 dB") and hearing.source.input.name == "Phone"
     hearing.mend()
+    assert why(hearing) is None and sounds.channel(PHONE.id)["level"] == 0
+    sounds.set("stereo", speaker=True, level=-60)
     later()
-    assert why(hearing) is None and not sounds.channel("webcam")["mute"] and not sounds.channel("stereo")["mute"]
-    sounds.listen("stereo")
-    sounds.set("stereo", level=-60)
+    assert why(hearing) is None, "the other one can be heard"
+    sounds.set("stereo", solo=True)
     later()
     assert why(hearing) == ("Level is off: Stereo", "Set it to 0 dB")
-    hearing.mend()
-    assert why(hearing) is None and sounds.channel("stereo")["level"] == 0
-
-
-def test_one_that_has_a_solo_and_a_mute_is_muted(listening):
-    listening.later(WEBCAM, STEREO)
-    listening.studio.sounds.listen("stereo")
-    listening.studio.sounds.set("stereo", solo=True, mute=True)
-    listening.later()
-    assert why(listening.ears) == ("Muted: Stereo", "Unmute")
 
 
 def test_a_silent_calm_picture_is_no_trouble(listening):
     listening.later(WEBCAM, STEREO)
-    listening.studio.sounds.set("stereo", mute=True)
+    listening.studio.sounds.set("webcam", mute=True)
     for number in "webcam", "stereo":
         listening.ears.show(number, False)
     assert listening.later() == "" and why(listening.ears) is None, "somebody wants it calm"
@@ -307,7 +662,11 @@ def test_speakers_that_stay_silent_say_why(listening):
     later()
     assert why(hearing) is None and sounds.out is None
     sounds.set_way("jack", mute=True)
-    assert why(hearing) == ("Muted: Audio jack", "Unmute")
+    assert why(hearing) == ("All outputs are off", "Switch one on"), "from a control surface, or from older settings"
+    hearing.mend()
+    assert why(hearing) is None and not sounds.way("jack")["mute"]
+    sounds.set_way("jack", level=-60)
+    assert why(hearing) == ("Level is off: Audio jack", "Set it to 0 dB")
     hearing.mend()
     sounds.set_master(-60)
     assert why(hearing) == ("Level is off: All outputs", "Set it to 0 dB")
@@ -341,11 +700,15 @@ def test_a_phone_that_is_connected_but_sends_no_music_is_known(listening):
 
 def test_what_the_raspberry_pi_plays_is_only_open_when_somebody_wants_it(listening):
     later, hearing = listening.later, listening.ears
-    assert later(INSIDE) == "" and not listening.opened
-    channel = hearing.channels()[0]
-    assert channel["id"] == "inside" and channel["there"] and not channel["open"]
-    hearing.show("inside", True)
-    assert later() == INSIDE.name and listening.opened[0].what == INSIDE
+    hearing.looked()
+    assert later(INSIDE) == "" and not listening.opened and not hearing.channels(), "no app plays, so there is nothing to show"
+    hearing.others = True
+    later()
+    assert [one["id"] for one in hearing.channels()] == ["inside"] and listening.opened.pop(0).what == INSIDE, "its meter moves for whoever looks"
+    later(seconds=ears.LOOKED + 1)
+    assert not hearing.channels() and not hearing._lines, "that takes some of the processor"
+    hearing.follow("inside")
+    assert later() == INSIDE.name and listening.opened[0].what == INSIDE and hearing.channels()[0]["state"] == "The show follows this"
     with pytest.raises(ValueError, match="already"):
         listening.studio.sounds.set("inside", speaker=True)
     listening.studio.choose_input("")
@@ -490,18 +853,18 @@ def test_music_of_a_phone_comes_out_somewhere(listening):
     later(STEREO)
     assert not hearing._players, "the sound of a cable is heard somewhere else already"
     later(STEREO, PHONE)
-    assert list(hearing._players) == ["hdmi"] and listening.ears.status()["usual"], "the one that Pi Home uses"
+    assert list(hearing._players) == ["hdmi"] and listening.ears.status()["usual"] == {"name": "HDMI", "on": True, "home": True}, "the one that Pi Home uses"
     listening.studio.choose_speaker("jack")
     sounds.switch("hdmi", True, hearing.speakers)
     later()
-    assert sorted(hearing._players) == ["hdmi", "jack"] and [one["on"] for one in hearing.outputs()] == [True, True, False] and not hearing.status()["usual"]
+    assert sorted(hearing._players) == ["hdmi", "jack"] and [one["on"] for one in hearing.outputs()] == [True, True, False] and not hearing.status()["usual"]["on"]
     assert any(memoryview(hearing.mixer.take(1, 8)).cast("h")), "and there it is"
     sounds.switch("hdmi", False, hearing.speakers)
-    later()
+    later(seconds=ears.LINGER + 1)
     assert list(hearing._players) == ["jack"]
     for wanted, real in (("off", []), ("unplugged", ["hdmi"])):
         listening.studio.choose_speaker(wanted)
-        later()
+        later(seconds=ears.LINGER + 1)
         assert list(hearing._players) == real
     later(STEREO, seconds=ears.LINGER + 1)
     assert not hearing._players and all(program.closed for program in listening.opened if program.what in ("jack", "hdmi")), "others may have them now"
@@ -538,7 +901,7 @@ def test_what_is_set_reaches_the_mixer_at_once(listening):
     sounds.set(PHONE.id, gain=20, level=-6, pan=-50, low_cut=80, bass=3, even=40, gate=-40, side="mixed", voice=True, mute=True)
     sounds.set_way("jack", level=-60, late=100, side="left")
     assert [round(number, 3) for number in (strip.gain, strip.level, strip.pan, strip.low_cut, strip.bass, strip.even, strip.gate)] == [10, 0.501, -0.5, 80, 3, 0.4, 0.01]
-    assert (strip.side, strip.voice, strip.mute, way.level, way.late, way.side) == (1, 1, 1, 0, 4410, 2)
+    assert (strip.side, strip.voice, strip.speaker, way.level, way.late, way.side) == (1, 1, 0, 0, 4410, 2)
 
 
 def test_everything_is_as_before_after_a_restart(listening):
@@ -581,9 +944,9 @@ def test_a_device_keeps_its_place(listening):
     later(WEBCAM, STEREO)
     later(STEREO)
     channels = listening.ears.channels()
-    assert [(one["place"], one["name"], one["there"]) for one in channels] == [(0, "Webcam", False), (1, "Stereo", True)], "its fader does not move to another one"
+    assert [(one["place"], one["name"]) for one in channels] == [(1, "Stereo")] and listening.ears.away() == [("webcam", "Webcam")], "its fader does not move to another one"
     sounds.forget("webcam")
-    assert [(one["place"], one["id"]) for one in listening.ears.channels()] == [(1, "stereo")]
+    assert [(one["place"], one["id"]) for one in listening.ears.channels()] == [(1, "stereo")] and not listening.ears.away()
     later(STEREO, PHONE)
     assert sounds.places == [PHONE.id, "stereo"]
     others = [Input(f"line{number}", f"Line {number}", "line") for number in range(PLACES)]
@@ -883,11 +1246,111 @@ def test_the_music_goes_where_pi_home_says(monkeypatch, tmp_path, usual, plays):
     monkeypatch.setattr(sources.shutil, "which", lambda name: name)
     monkeypatch.setattr(sources.subprocess, "run", lambda *_, **__: SimpleNamespace(stdout=json.dumps(things)))
     found = sources.speakers()
-    assert [speaker.name for speaker in found] == ["TV or monitor (HDMI)", "Audio jack", "Player"] and [speaker.usual for speaker in found] == plays
+    assert [(speaker.name, speaker.kind) for speaker in found] == [("TV or monitor", "hdmi"), ("Audio jack", "jack"), ("Player", "usb")] and [speaker.usual for speaker in found] == plays
     assert found[1].id == "pipewire:NODE=alsa_output.platform-3f00b840.mailbox.stereo-fallback"
     monkeypatch.setattr(sources, "MIXER", tmp_path / "nothing")
     monkeypatch.setattr(sources, "_listing", lambda _program: [("Headphones", "bcm2835 Headphones", 0, 0)])
-    assert sources.speakers() == [("sysdefault:CARD=Headphones", "Audio jack", False)]
+    assert sources.speakers() == [Speaker("sysdefault:CARD=Headphones", "Audio jack", kind="jack")]
+
+
+def test_an_output_with_nothing_plugged_in_is_not_there(monkeypatch, tmp_path):
+    """Nobody can hear anything there, so it is only one more thing that does not work."""
+    def device(number, *routes):
+        return {"id": number, "info": {"params": {"EnumRoute": [{"direction": way, "devices": [plug], "available": there} for way, plug, there in routes]}}}
+
+    def sink(number, plug, name, card=""):
+        return {"id": number + 50, "info": {"props": {"media.class": "Audio/Sink", "node.name": name, "alsa.card_name": card, "device.id": number, "card.profile.device": plug}}}
+    things = [device(1, ("Output", 3, "no"), ("Input", 3, "yes")), sink(1, 3, "alsa_output.platform-1.hdmi.hdmi-stereo"), device(2, ("Output", 0, "yes")), sink(2, 0, "alsa_output.platform-2.hdmi.hdmi-stereo"),
+              device(3, ("Output", 0, "unknown")), sink(3, 0, "alsa_output.usb-One", "Player"), sink(4, 0, "alsa_output.usb-Two", "Player")]
+    monkeypatch.setattr(sources, "MIXER", tmp_path)
+    monkeypatch.setattr(sources.shutil, "which", lambda name: name)
+    monkeypatch.setattr(sources.subprocess, "run", lambda *_, **__: SimpleNamespace(stdout=json.dumps(things)))
+    assert [(speaker.name, speaker.id[14:]) for speaker in sources.speakers()] == [("TV or monitor", "alsa_output.platform-2.hdmi.hdmi-stereo"), ("Player", "alsa_output.usb-One"), ("Player (2)", "alsa_output.usb-Two")]
+    monkeypatch.setattr(sources, "MIXER", tmp_path / "nothing")
+    monkeypatch.setattr(sources, "_listing", lambda _program: [("vc4hdmi0", "vc4-hdmi-0", 0, 0), ("vc4hdmi1", "vc4-hdmi-1", 1, 0), ("Headphones", "bcm2835 Headphones", 2, 0)])
+    for plugged, names in ({}, ["TV or monitor", "TV or monitor (2)", "Audio jack"]), ({0: False, 1: True}, ["TV or monitor", "Audio jack"]), ({0: False, 1: False}, ["Audio jack"]):
+        monkeypatch.setattr(sources, "displays", lambda plugged=plugged: plugged)
+        assert [speaker.name for speaker in sources.speakers()] == names
+
+
+def test_another_app_that_begins_to_play_is_noticed_by_whoever_looks(monkeypatch):
+    says = {"pw-metadata": """update: id:0 key:'default.audio.sink' value:'{"name":"hdmi"}' type:'Spa:String:JSON'""", "pw-link": LINKS}
+    monkeypatch.setattr(sources.subprocess, "run", lambda command, **_: SimpleNamespace(stdout=says[command[0]]))
+    assert sources.others_play()
+    says["pw-link"] = "\n".join(line for line in LINKS.splitlines() if "Browser" not in line and "Game" not in line)
+    assert not sources.others_play(), "only we play there, and an alarm somewhere else. The output of Pi Home for the TV and the jack is always connected"
+    says["pw-link"] += "\n  45 pi_home_both:playback_FL\n  93   |<-   94 Film:output_FL"
+    assert sources.others_play(), "that comes out of the TV as well"
+
+
+# -- headphones with Bluetooth ----------------------------------------------------------------------------
+PHONES = Speaker("pipewire:NODE=bluez_output.AA_00_00_00_00_11.1", "My Headphones", True, 0.3)
+
+
+@pytest.mark.parametrize(("says", "late"), [([{"direction": "Input", "minNs": 320187499}, {"direction": "Output", "minNs": 0}], 0.32), ([{"direction": "Input", "minNs": 0}], sources.FAR), ([], sources.FAR), (None, sources.FAR), ([{"direction": "Input", "minNs": 9e12}], 1.0)])
+def test_headphones_are_one_more_output_and_say_how_late_they_are(monkeypatch, tmp_path, says, late):
+    """They do so from the first time on that they play. Before that, what is usual counts."""
+    things = [{"info": {"props": {"media.class": "Audio/Sink", "node.name": name, "alsa.card_name": card}, "params": {"Latency": [{"direction": "Input", "minNs": 5000000}]}}} for name, card in SINKS]
+    things.append({"info": {"props": {"media.class": "Audio/Sink", "node.name": "bluez_output.AA_00_00_00_00_11.1", "node.description": "My Headphones"}, "params": {} if says is None else {"Latency": says}}})
+    things.append({"metadata": [{"key": "default.audio.sink", "value": {"name": "bluez_output.AA_00_00_00_00_11.1"}}]})
+    monkeypatch.setattr(sources, "MIXER", tmp_path)
+    monkeypatch.setattr(sources.shutil, "which", lambda name: name)
+    monkeypatch.setattr(sources.subprocess, "run", lambda *_, **__: SimpleNamespace(stdout=json.dumps(things)))
+    assert {speaker.name: (speaker.usual, speaker.late) for speaker in sources.speakers()} == {"TV or monitor": (False, 0), "Audio jack": (False, 0), "Player": (False, 0), "My Headphones": (True, pytest.approx(late))}
+
+
+def test_the_others_and_the_picture_wait_for_the_headphones(listening):
+    """Or the TV would be heard first, and the picture would move before anybody with the headphones hears why."""
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    hearing.speakers = [HDMI]
+    later(PHONE)
+    alone = hearing.lag
+    hearing.speakers = [HDMI, PHONES]
+    later()
+    assert [one["id"] for one in hearing.outputs() if one["on"]] == [PHONES.id] and hearing.mixer.ways[hearing._players[HDMI.id].place].mute, "where all sound is now"
+    assert hearing.lag == pytest.approx(alone + PHONES.late + sources.LONGER, abs=0.02)
+    for first in HDMI, PHONES:
+        sounds.play_to(HDMI.id, PHONES.id)
+        sounds.set_way(HDMI.id, late=40)
+        hearing.speakers = [first, PHONES if first is HDMI else HDMI]
+        later()
+        assert {line.id: hearing.mixer.ways[line.place].late for line in hearing._players.values()} == {HDMI.id: round(0.34 * RATE), PHONES.id: 0}
+        assert [out["late"] for out in hearing.outputs() if out["id"] == HDMI.id] == [40], "what somebody has set stays as it is"
+        sounds.set_way(HDMI.id, late=0)
+    hearing.speakers = [HDMI]
+    later()
+    assert list(hearing._players) == [HDMI.id] and [hearing.mixer.ways[line.place].late for line in hearing._players.values()] == [0], "nobody has to wait any more"
+
+
+def test_an_output_that_somebody_has_chosen_stays_when_headphones_come(listening):
+    later, hearing, sounds = listening.later, listening.ears, listening.studio.sounds
+    hearing.speakers = [HDMI._replace(usual=True), JACK]
+    sounds.play_to("jack")
+    later(PHONE)
+    hearing.speakers = [HDMI, JACK, PHONES]
+    later()
+    assert list(hearing._players) == ["jack"]
+    sounds.switch(PHONES.id, True, hearing.speakers)
+    later()
+    assert set(hearing._players) == {"jack", PHONES.id}
+    hearing.speakers = [HDMI._replace(usual=True), JACK]
+    later()
+    assert list(hearing._players) == ["jack"], "they are off"
+    hearing.speakers = [HDMI, JACK, PHONES]
+    later()
+    assert set(hearing._players) == {"jack", PHONES.id}, "and back"
+
+
+def test_headphones_that_come_are_noticed_and_asked_again_when_they_play(listening, monkeypatch, tmp_path):
+    monkeypatch.setattr(bluetooth, "RADIOS", tmp_path)
+    before = ears._plugged_in()
+    (tmp_path / "hci0-12").mkdir()
+    assert ears._plugged_in() != before
+    hearing = listening.ears
+    for speaker, again in (HDMI, False), (PHONES, True):
+        hearing._cards, hearing.speakers = before, [speaker]
+        listening.later(PHONE)
+        assert list(hearing._players) == [speaker.id] and (hearing._cards is None) == again
 
 
 # -- Bluetooth -------------------------------------------------------------------------------------------
@@ -995,6 +1458,17 @@ def test_a_controller_is_no_phone(bus):
     bus.phone("hci0", "AA:BB:CC:DD:EE:00", "Pixel", Icon="phone")
     radio.look()
     assert radio.paired == [("AA:BB:CC:DD:EE:00", "Pixel", True)] and not radio.forget("AA:BB:CC:DD:EE:FF")
+
+
+@pytest.mark.parametrize(("facts", "phone"), [
+    ({"Icon": "audio-headphones"}, False), ({"Icon": "audio-headset", "UUIDs": ["0000110b-0000-1000-8000-00805f9b34fb", "0000111e-0000-1000-8000-00805f9b34fb"]}, False), ({"UUIDs": ["0000110B-0000-1000-8000-00805F9B34FB"]}, False),
+    ({"Icon": "audio-card", "UUIDs": ["0000110a-0000-1000-8000-00805f9b34fb"]}, True), ({"Icon": "computer", "UUIDs": ["0000110a-0000-1000-8000-00805f9b34fb", "0000110b-0000-1000-8000-00805f9b34fb"]}, True), ({"Icon": "phone"}, True), ({}, True)])
+def test_headphones_are_no_phone(bus, facts, phone):
+    """They want to get music and send none. A record player with Bluetooth sends some, and a computer can do both."""
+    radio = bluetooth.Bluetooth()
+    bus.phone("hci0", "AA:BB:CC:DD:EE:FF", "It", **facts)
+    radio.look()
+    assert bool(radio.paired) == phone and any("Trusted" in words for words in bus.said) == phone
 
 
 def test_a_dongle_is_better_than_the_radio_beside_the_wifi(bus):

@@ -343,7 +343,8 @@ class Handler(BaseHTTPRequestHandler):
         if sync is None:
             self.refuse(409, "Nobody follows the beat")
         elif action == "tap":
-            sync.tap()
+            at = data.get("at")
+            sync.tap(at / 1000 if type(at) in (int, float) and abs(at) < 1e15 else None, self.client)
             self.json({"ok": True})
         elif action == "downbeat":
             sync.clock.downbeat()

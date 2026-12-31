@@ -18,7 +18,7 @@ def mixer():
     mixer = Mixer(alone=True)
     for strip in mixer.strips:
         strip.gain = strip.level = 1.0
-        strip.middle_at, strip.picture, strip.speaker = 1000, 1, 1
+        strip.middle_at, strip.picture, strip.speaker = 1000, 2, 1
     for way in mixer.ways:
         way.level = 1.0
     mixer.settle()
@@ -85,11 +85,10 @@ def test_what_goes_in_comes_out_the_same(mixer):
 
 
 def test_several_are_heard_at_once_and_each_has_its_own_fader(mixer):
-    mixer.strips[1].level, mixer.strips[2].mute = 0.5, 1
+    mixer.strips[1].level, mixer.strips[2].speaker = 0.5, 0
     out = through(mixer, tone(300, 0.6, 0.3), tone(1000, 0.6, 0.3), tone(3000, 0.6, 0.3))
     assert loud(out, 300) == pytest.approx([0.3, 0.3], abs=0.01) and loud(out, 1000) == pytest.approx([0.15, 0.15], abs=0.01) and loud(out, 3000).max() < 0.002
-    mixer.strips[2].mute = 0
-    mixer.strips[2].solo = 1
+    mixer.strips[2].speaker = mixer.strips[2].solo = 1
     out = through(mixer, tone(300, 0.6, 0.3), tone(1000, 0.6, 0.3), tone(3000, 0.6, 0.3))
     assert loud(out, 3000) == pytest.approx([0.3, 0.3], abs=0.01) and loud(out, 300).max() < 0.002, "only this one"
 
@@ -171,6 +170,38 @@ def test_the_picture_gets_what_it_should_and_when(mixer):
                 assert newest.max() < 0.001 and late.max() == pytest.approx(0.4, abs=0.01)
 
 
+def seen(mixer, *sounds):
+    """What the show gets while each sound goes into a place of its own."""
+    through(mixer, *sounds)
+    return read(mixer.picture(8192, 1.0 + (min(map(len, sounds)) // PIECE - 1) * PIECE / RATE))
+
+
+def test_the_show_follows_an_input_whatever_its_fader_does(mixer):
+    """Somebody has chosen that one. How loud it is at the speakers, and which one plays alone there, is another matter."""
+    here, other = mixer.strips[0], mixer.strips[1]
+    here.picture, other.picture, other.solo, here.level, here.pan = 1, 0, 1, 0.0, 1.0
+    for plays in 0, 1:
+        here.speaker = plays
+        assert loud(seen(mixer, tone(300, 0.6, 0.3), tone(1000, 0.6, 0.3)), 300) == pytest.approx([0.3, 0.3], abs=0.01)
+    assert loud(seen(mixer, tone(300, 0.6, 0.3), tone(1000, 0.6, 0.3)), 1000).max() < 0.002
+
+
+def test_the_show_follows_the_mix_as_loud_as_each_is_there(mixer):
+    mixer.strips[0].level = 0.5
+    sounds = tone(300, 0.6, 0.3), tone(1000, 0.6, 0.3)
+    out = seen(mixer, *sounds)
+    assert loud(out, 300) == pytest.approx([0.15, 0.15], abs=0.01) and loud(out, 1000) == pytest.approx([0.3, 0.3], abs=0.01)
+    mixer.strips[0].solo = 1
+    assert loud(seen(mixer, *sounds), 1000).max() < 0.002, "one that plays alone is all there is in the mix"
+
+
+def test_what_is_not_played_silences_nobody(mixer):
+    """Neither its Solo nor its voice counts while nobody can hear it."""
+    mixer.strips[1].speaker, mixer.strips[1].solo, mixer.strips[1].voice = 0, 1, 1
+    out = through(mixer, tone(300, 0.9, 0.3), tone(1000, 0.9, 0.3))
+    assert loud(out, 300) == pytest.approx([0.3, 0.3], abs=0.01) and loud(out, 1000).max() < 0.002
+
+
 def test_between_two_pieces_the_picture_moves_on_evenly(mixer):
     mixer.open(0)
     count = np.arange(200 * PIECE) % 20000
@@ -246,14 +277,14 @@ def test_an_output_can_be_later_than_the_others(mixer):
     assert soft.max() == pytest.approx(first.max() / 2, abs=0.01) and mute.max() == 0
 
 
-@pytest.mark.parametrize("late", [22050, 220])
+@pytest.mark.parametrize("late", [44100, 22050, 220])
 def test_another_delay_makes_no_silence(mixer, late):
     """The last of the music comes once more, or some of it is left out. While somebody moves the slider, nobody wants to hear half a second of nothing."""
     mixer.open(0)
     mixer.play_to(0)
     sound, out = tone(2000, 0.1, 0.5), []
     for piece in range(700):
-        mixer.ways[0].late = late if 200 <= piece < 500 else 0
+        mixer.ways[0].late = late if 210 <= piece < 500 else 0
         at = piece % 20 * PIECE
         mixer.feed(0, packed(sound[at:at + PIECE]))
         mixer.step()

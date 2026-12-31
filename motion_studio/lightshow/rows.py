@@ -14,8 +14,8 @@ SPEED = 0.6                 # how far a fader goes in a second with the right st
 
 # ``change`` gets 1 or -1, ``to`` a place from 0 to 1 for a row with a fader, whose place is ``share``. Without a ``key`` it is a heading.
 # ``switches``: what can be switched right in the row, as (name, whether it is on, what a press does). ``mark``: where the default is on the fader.
-# ``note``: a few words beside the value. ``idle``: there is nothing to do here now.
-Row = namedtuple("Row", "key label value about press change to share lit default switches mark note idle", defaults=("", "", None, None, None, None, None, None, (), None, "", False))
+# ``note``: a few words beside the value. ``idle``: there is nothing to do here now. ``meter``: how loud it is now is shown here. ``mood``: whether the value is "good", "bad" or neither.
+Row = namedtuple("Row", "key label value about press change to share lit default switches mark note idle meter mood", defaults=("", "", None, None, None, None, None, None, (), None, "", False, False, ""))
 
 
 class Rows:
@@ -29,8 +29,9 @@ class Rows:
         self.left = 0                           # where the rows begin
         self.chosen, self._first = {}, 0        # the row on each page, and the first one that is seen
         self._pulled, self._turned = "", None   # the fader in the mouse, and the one at the right stick, with its place
+        self._beside = 0.0                      # how far beside its knob a finger holds it
 
-    rows = ()
+    rows, grip = (), 0          # ``grip``: how far beside the knob of a fader a finger may come down to take it. With 0, the fader comes to the finger
 
     def _place(self):
         """The name under which the chosen row of this page is remembered."""
@@ -91,23 +92,34 @@ class Rows:
 
     # -- the mouse, a finger and the right stick ------------------------------------------------------------
     def touch(self, x, y):
-        """A click: a fader goes there, and stays in the hand. Beside its fader, a row is pressed."""
+        """A click: a fader goes there, and stays in the hand. With a ``grip``, a finger takes it by its knob, and moves it by as much as it moves itself. Beside its fader, a row is pressed."""
         row, self._pulled = self._hit(x, y), ""
         if row is None:
             return
         self.focus(row.key)
-        if row.to and self._along(x) >= 0:
-            self._pulled = row.key
-            row.to(self._along(x))
+        if self._takes(row, x):
+            self._pulled, self._beside = row.key, row.share - self._along(x) if self._by_knob else 0.0
+            if not self._beside:
+                row.to(self._along(x))
+        elif row.to and self._along(x) >= 0:
+            return
         elif row.change and self._along(x) >= 0:
             row.change(-1 if self.desk.inputs.touched and self._along(x) < 0.5 else 1)
         elif row.press:
             row.press()
 
     def pulls(self, x, y):
-        """Whether there is a fader at a place."""
+        """Whether somebody gets hold of a fader at a place."""
         row = self._hit(x, y)
-        return bool(row and row.to) and self._along(x) >= 0
+        return bool(row) and self._takes(row, x)
+
+    @property
+    def _by_knob(self):
+        return bool(self.grip) and self.desk.inputs.touched
+
+    def _takes(self, row, x):
+        """The mouse takes a fader anywhere, and a finger as ``grip`` says."""
+        return bool(row.to) and (abs(self._along(x) - row.share) * self.track <= self.grip if self._by_knob else self._along(x) >= 0)
 
     @property
     def pulling(self):
@@ -129,7 +141,7 @@ class Rows:
         """In each frame: the mouse holds a fader, and the right stick turns one."""
         row = self.row
         if drags and row.to and row.key == self._pulled:
-            row.to(self._along(drags[-1][0]))
+            row.to(min(1.0, max(0.0, self._along(drags[-1][0]) + self._beside)))
         if not self.desk.inputs.held("", "mouse"):
             self.let_go()
         self._turn_row(dt)

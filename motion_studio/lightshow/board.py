@@ -10,7 +10,7 @@ import time
 from .drive import SOURCES
 from .effects import KINDS as EFFECTS, KNOBS, MOST
 from .mapping import MOST_ZONES, Content
-from .sounds import PLACES as INPUTS, decibels, on_meter
+from .sounds import MIX, PLACES as INPUTS, decibels, on_meter
 from .tablets import points_of
 
 LAYERS, ZONES, SCENES = 8, 16, 12       # with a place on a control surface
@@ -118,12 +118,12 @@ class Board:
 
     # -- the sound mixer -------------------------------------------------------------------------------
     def desk(self):
-        """({place: input}, the outputs, the volume of all of them, whether the best input is found by itself). The same thing again until something changes."""
+        """({place: input}, the outputs, the volume of all of them, what the show can follow). The same thing again until something changes."""
         ears = self.studio.ears
         seal = None if ears is None else ears.seal()
         if self._desk[1] is None or self._desk[0] != seal:
             inputs, outputs = ({}, []) if ears is None else ({one["place"]: one for one in ears.channels() if one["place"] < INPUTS}, ears.outputs()[:OUTPUTS])
-            self._desk = seal, (inputs, outputs, self.studio.sounds.master, self.studio.sounds.auto)
+            self._desk = seal, (inputs, outputs, self.studio.sounds.master, [] if ears is None else ears.choices())
         return self._desk[1]
 
     def heard(self, number):
@@ -136,22 +136,31 @@ class Board:
         return outputs[number] if number < len(outputs) else None
 
     def mixer(self):
-        """The names at the mixer, and the levels for people."""
+        """The names at the mixer, the levels for people, and which controls do anything now, see ``channels`` in ears.py. The others are hidden."""
         desk = self.desk()
         if self._mixer[0] is not desk:
-            seen = {"/sound/out/level/text": decibels(desk[2])}
+            inputs, _, master, choices = desk
+            seen = {"/sound/out/level/text": decibels(master), "/sound/out/there": float(self.studio.ears is not None and self.studio.ears.shows_master)}
+            seen |= {"/sound/follow/there": float(bool(choices)), "/sound/follow/mix/there": float(any(one["id"] == MIX for one in choices))}
+            for number in range(INPUTS):
+                seen[f"/sound/follow/{number + 1}/name"] = inputs[number]["name"] if number in inputs else ""
             for path, one in [(f"/sound/{number + 1}", self.heard(number)) for number in range(INPUTS)] + [(f"/sound/out/{number + 1}", self.played(number)) for number in range(OUTPUTS)]:
-                seen |= {f"{path}/there": float(one is not None), f"{path}/name": f"{one['name']} (asleep)" if one and one.get("rests") else one["name"] if one else "", f"{path}/level/text": decibels(one["level"]) if one else ""}
+                seen |= {f"{path}/there": float(one is not None), f"{path}/name": f"{one['name']} (asleep)" if one and one.get("rests") else one["name"] if one else ""}
+                button = one.get("button", "on") if one else ""
+                seen |= {
+                    f"{path}/level/there": float(bool(one and one["fader"])), f"{path}/level/text": decibels(one["level"]) if one and one["fader"] else "", f"{path}/state": one["state"] or one["about"] if one else "",
+                    f"{path}/on/there": float(bool(button)), f"{path}/on/name": "Speakers" if button == "speaker" else "" if not button else "On" if one["on"] else "Off", f"{path}/solo/there": float(bool(one and one.get("solos"))),
+                }
             self._mixer = desk, seen
         return self._mixer[1]
 
     def _meters(self):
-        """How far each meter of the mixer goes."""
+        """How far each meter of the mixer goes, and how loud it is for the show."""
         loud = (self.studio.ears.meters() if self.studio.ears is not None else None) or {"in": {}, "out": {}, "sum": None}
         seen = {"/sound/out/meter": loud["sum"]}
         for what, path, most, see in ("in", "/sound", INPUTS, self.heard), ("out", "/sound/out", OUTPUTS, self.played):
             seen |= {f"{path}/{number + 1}/meter": loud[what].get(one["id"]) if (one := see(number)) else None for number in range(most)}
-        return {path: round(on_meter(max(peaks[:2])), 2) if peaks else 0.0 for path, peaks in seen.items()}
+        return {path: round(on_meter(max(peaks[:2])), 2) if peaks else 0.0 for path, peaks in seen.items()} | {"/sound/level": round(loud.get("picture", 0.0), 2)}
 
     # -- the show --------------------------------------------------------------------------------------
     @property
@@ -196,7 +205,7 @@ class Board:
         """What changes while something plays."""
         show = self.studio.show
         seen = {
-            "/show/visual": self.playing(), "/show/left": self._left(show.get("left")) if self.show_is_on else "", "/sound/level": float(show.get("level") or 0.0),
+            "/show/visual": self.playing(), "/show/left": self._left(show.get("left")) if self.show_is_on else "",
             "/studio/line": self.line(), **self._meters(),
         }
         for number in range(LAYERS):
@@ -214,7 +223,7 @@ class Board:
         mapping, setlists = plans.mapping, plans.setlists
         ears = studio.ears
         source, trouble, quiet = (ears.source, ears.trouble(), ears.quiet) if ears is not None else (None, None, "")
-        seen = {"/sound/input": trouble.text if trouble else quiet or source.input.name if source else "No input: made-up music" if ears is not None else "", "/mapping/hint": f"Scene: {plans.name}" if plans.on and plans.name else "" if plans.on else MAPPING_OFF}
+        seen = {"/sound/input": trouble.text if trouble else quiet or source.input.name if source else "No input: made-up music" if ears is not None else "", "/sound/says": ears.moves()[0] if ears is not None else "", "/mapping/hint": f"Scene: {plans.name}" if plans.on and plans.name else "" if plans.on else MAPPING_OFF}
         with_setlist = 0
         for number in range(LAYERS):
             path, layer = f"/layer/{number + 1}", self.layer(number)

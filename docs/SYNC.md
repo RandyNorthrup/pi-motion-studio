@@ -79,7 +79,9 @@ TouchOSC on a computer asks whether to save the layout when it is closed, becaus
 
 ### The layouts
 
-![The page Show on a tablet](screenshots/touchosc-tablet.jpg)
+![The page Sound on a tablet, with inputs on the left and outputs on the right](screenshots/touchosc-tablet.jpg)
+
+*Drawing of the layout: the page Sound on a tablet*
 
 Nothing has to be made or changed. One file fits every studio, because the names of layers, zones, setlists, scenes and favorites come from the studio.
 
@@ -93,11 +95,9 @@ Nothing has to be made or changed. One file fits every studio, because the names
 | **Zones** | Opacity and on for sixteen zones, and which layers each of them shows. **Shapes** is a picture of the projection for many fingers: see below. |
 | **Setlists**, on a phone **Sets** | What each layer plays, what follows, back, pause and go, and twelve scenes |
 | **Beat**, on a phone in **Sound** | Tap, the first beat of the bar, half and double tempo, where the beat comes from, and how far the show is ahead of the music |
-| **Sound** | The mixer: a fader, a meter, **Picture**, **Speakers**, **Mute** and **Solo** for up to eight inputs, and the volume of up to four outputs. On a phone, the inputs are on two pages. |
+| **Sound** | The mixer: what the show follows, up to eight inputs with a meter, a fader and **Speakers** or **On**, and up to four outputs. A control is only there while it does something: the fader of an input while it is played, **Solo** from two of those on, and the choice at the top from two inputs on. On a phone, **Follow**, the inputs and the outputs are pages of their own. |
 
 Colors mean something: amber is a level or a choice, green is on, red makes the projection dark or says that something is missing, blue is what a list is for, and gray happens once.
-
-![The pages Visuals, Layers, Setlists and Beat on a phone](screenshots/touchosc-phone.jpg)
 
 Faders and buttons follow the studio, whoever moves them. A fader moves with the finger and does not jump to it. If the studio is out of reach for a few seconds, the layout says so and what to do, and catches up by itself as soon as it is back. Several tablets and phones may take part at the same time.
 
@@ -142,10 +142,12 @@ Whoever has sent something gets every change back for the next minutes, on the p
 | `/map/chosen 2` | The zone with handles on this device, by its place. The projection marks it for a moment if `/mapping/outlines` is on. The studio sends the same when a finger has chosen another one. |
 | `/map/fingers 17 2 0.03 1 0.25 0.5 2 0.75 0.5` | All fingers on a picture of the projection: a number that grows with each message, the chosen zone or 0, how much around a corner belongs to it as a part of the width, and for each finger its number and its place, from 0 to 1 across and down. Send it whenever a finger moves, and at least twice a second while one is down. Without fingers it lets go. |
 | `/sync/tap`, `/downbeat`, `/half`, `/double`, `/earlier`, `/later`, `/source`, `/offset`, `/tempo` | The beat |
-| `/sound/1/level`, `/mute`, `/solo`, `/picture`, `/speaker` | For inputs 1 to 8 of the sound mixer, by their places there. The level is where the fader is: 0 is silent, 0.75 is 0 dB, 1 is +10 dB. `/picture` lets an input move the picture, and `/speaker` lets it be heard. |
+| `/sound/follow` | What the show follows: `auto` for the best input that has music, `1` to `8` for one of them by its place, or `mix` for everything that is played. `/sound/follow/2` with 1 chooses the second input. |
+| `/sound/1/on`, `/level`, `/solo` | For inputs 1 to 8 of the sound mixer, by their places there. `/on` is its button: whether it is heard at the speakers, and for a webcam that only listens, whether it listens. The level is where the fader is: 0 is silent, 0.75 is 0 dB, 1 is +10 dB. |
 | `/sound/1/gain`, `/low_cut`, `/bass`, `/middle`, `/middle_at`, `/treble`, `/pan`, `/side`, `/even`, `/gate`, `/voice` | The same inputs: −20 to 40 dB; 0 (off) to 400 Hz; three times −15 to 15 dB, and 200 to 6000 Hz for the middle; −100 (left) to 100; `both`, `mixed`, `left`, `right`, `swapped`; 0 to 100 percent; −80 (off) to −20 dB; a switch: the others get softer while somebody speaks |
-| `/sound/out/1/on`, `/level`, `/mute`, `/side`, `/late` | For outputs 1 to 4. `/late` is a delay from 0 to 500 ms. |
-| `/sound/out/level`, `/sound/auto` | The volume of all outputs together. A switch: the best input that has music moves the picture. Off brings back what was chosen before. |
+| `/sound/out/1/on`, `/level`, `/side`, `/late` | For outputs 1 to 4. `/late` is a delay from 0 to 500 ms. |
+| `/sound/out/level` | The volume of all outputs together |
+| `/sound/1/speaker`, `/mute`, `/picture`, `/sound/out/1/mute`, `/sound/auto` | From the mixer before this one. They still work: `/speaker` and `/mute` say whether an input is heard at the speakers, and `/mute` 0 brings back what was there before `/mute` 1. A webcam that is muted hears nothing. `/picture` lets the show follow several inputs at once, and `/sound/auto` the best one. |
 
 Beside the values there is something to show:
 
@@ -153,7 +155,7 @@ Beside the values there is something to show:
 |---|---|
 | `<path>/label`, `<path>/text` | The name of a control, and its value for people, such as `80%` |
 | `/show/visual`, `/show/left`, `/studio/line`, `/sound/level`, `/sound/input` | What plays, for how long, what the studio does, and the music |
-| `/sound/1/name`, `/meter`, `/sound/out/1/name`, `/meter` | The inputs and outputs of the mixer, and how loud they are, from 0 to 1. The same with `/there` is 1 if there is one. |
+| `/sound/says`, `/sound/1/name`, `/state`, `/meter`, `/sound/out/1/name`, `/state`, `/meter` | What the show follows in a sentence, the inputs and outputs of the mixer, how they are, and how loud they are, from 0 to 1. The same with `/there` is 1 if there is one. `/sound/1/level/there`, `/on/there` and `/solo/there` say which of its controls do anything now. |
 | `/sync/bpm`, `/sync/beat`, `/sync/beat/1` to `/4`, `/sync/now`, `/sync/track` | The beat |
 | `/layer/1/name`, `/visual`, `/left`, `/content`, `/coming`, `/place`, `/passed` | A layer and its setlist |
 | `/effect/1/name`, `/effect/1/knob/1/name`, `/layer/1/effect/1/name` and so on | The names of effects and of their knobs. The same with `/there` is 1 if there is one. |

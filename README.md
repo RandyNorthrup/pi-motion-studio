@@ -35,7 +35,7 @@ Motion Studio turns a Raspberry Pi and a projector into a light show for perform
 | **Layers and setlists** | Up to twelve layers at once: visuals, films, pictures, colors. Each can follow a timeline. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Layers) |
 | **Effects** | 68 of them: blur, trails, mirrors, glitch and more, for one layer or for everything. Each knob can follow the beat or the bass. A crossfader leads from some layers to others. [More](#effects) |
 | **Every kind of sound** | USB sound cards, Bluetooth from a phone, a computer over the network, a webcam, or other apps on the Raspberry Pi. It finds them by itself. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Sound) |
-| **A sound mixer** | All inputs at once, each with fader, meter, mute, solo, tone and gate. Choose what moves the picture and what is heard, on HDMI, the audio jack and USB, each with its own volume and delay. [More](#sound-mixer) |
+| **A sound mixer** | What comes in on the left, where it comes out on the right: faders, meters, solo, tone and gate for several inputs, and HDMI, the audio jack, USB and Bluetooth headphones together, each with its own volume. One choice says what the show follows. [More](#sound-mixer) |
 | **In time with your set** | Follows the music by ear, or DJ players, Ableton Link, VirtualDJ, MIDI clock and your taps. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Beat-and-Tempo) |
 | **Made for the stage** | **Live** keeps every menu off the projection. **Blackout** and **Fade out** are always one press away. [More](https://github.com/RandyNorthrup/pi-motion-studio/wiki/Going-Live) |
 
@@ -109,15 +109,18 @@ A Raspberry Pi 3 Model B+ shows about three demanding visuals at once. The studi
 
 ![The sound mixer at the projection and on a phone](docs/screenshots/sound.jpg)
 
-You do not need to know anything about mixers. Plug something in and play music: the best input that has music moves the picture by itself. Open the mixer when you want to choose, to hear something from the speakers, or to find out why it is silent.
+You do not need to know anything about mixers. Plug something in and play music: the show follows the best input that has music by itself. Open the mixer when you want to choose, to hear something from the speakers, or to find out why it is silent.
 
-Everything that gives sound has a strip of its own, and all of them play at once: a USB sound card, a webcam, phones with Bluetooth, computers in the network, and other apps on the Raspberry Pi.
+On the left is everything that comes in: phones with Bluetooth, computers in the network, a USB sound card, a webcam, and other apps on the Raspberry Pi. On the right is where it comes out. Several of each work at the same time.
 
-- **Picture or speakers.** Tap **Picture** at an input, and it moves the picture. Tap **Speakers**, and you hear it. Each input can do one of them, or both. **Choose by itself** goes back to the best one.
-- **A strip like on a real desk.** Fader, meter, **Mute** and **Solo**. Behind **More**: gain, low cut, three bands of tone, balance, mono and swapped sides, a gate against the noise of a room, and **Even out** for music that is loud and soft by turns. A microphone can make the music softer while somebody speaks.
-- **It says why it is silent.** A Solo, a Mute, a fader at its lower end, or outputs that are off: one line names what it is, and one press ends it. It also tells you when an input is very quiet, when nothing arrives at all, and when a phone has turned its own volume down to 0.
+- **One choice for the show.** **The show follows** the best input, one that you choose, or everything in the mix. What you hear does not change with it.
+- **One button for your ears.** **Speakers** at an input: you hear it, or you do not. A phone and a computer are played from the start.
+- **Only what does something.** A webcam listens to the room, so it has a meter and no fader. Solo comes with the second input that is played. No button is there that would do nothing.
+- **A strip like on a real desk.** Fader, meter and **Solo**. Behind **Details**: gain, low cut, three bands of tone, balance, mono and swapped sides, a gate against the noise of a room, and **Even out** for music that is loud and soft by turns. A microphone can make the music softer while somebody speaks.
+- **It says why it is silent.** A Solo, a fader at its lower end, or outputs that are off: one line names what it is, and one press ends it. It also tells you when an input is very quiet, when nothing arrives at all, and when a phone has turned its own volume down to 0.
 - **Several outputs.** HDMI, the round audio jack and USB, together or alone, each with its own volume and a delay of up to half a second, so that near and far speakers play in time. An output rests while there is nothing to play. It then says **Waiting for sound**, and starts by itself. A limiter keeps the sum from distorting.
-- **What nobody needs is asleep.** A webcam or a microphone that neither moves the picture nor comes out of the speakers is switched off. That saves power, and it listens to nobody. It wakes up when you open the mixer, or when it has to take the place of an input that is gone or silent.
+- **Headphones and speakers with Bluetooth.** Pair them in [Pi Home](https://github.com/RandyNorthrup/pi-home), and they are one more output here. They play everything a moment late. The other outputs and the show wait for them by themselves, so all of it stays together.
+- **What nobody needs is asleep.** A webcam or a microphone that the show does not follow and that nobody hears is switched off. That saves power, and it listens to nobody. It wakes up when you open the mixer, or when it has to take the place of an input that is gone or silent.
 - **From wherever you are.** The page **Sound** on a phone or a tablet, with several fingers at once, **Sound** in the bar at the projection (<kbd>F3</kbd>), and the page **Sound** in TouchOSC.
 
 The round jack of a Raspberry Pi only plays sound. To bring music in with a cable, plug in a USB sound card with a line input.
@@ -140,7 +143,9 @@ An effect that is off costs nothing. With some on, watch the load on the page. *
 
 A finished layout for the app [TouchOSC](https://hexler.net/touchosc) turns a tablet or a phone into a mixing desk for the show. It shows what the studio really does, on as many devices as you like. [Setting it up](https://github.com/RandyNorthrup/pi-motion-studio/wiki/TouchOSC) · [Tablet](docs/touchosc/Motion-Studio-tablet.tosc) · [Phone](docs/touchosc/Motion-Studio-phone.tosc) · [Addresses for other programs](docs/SYNC.md#touchosc-and-other-osc)
 
-![The TouchOSC layout on a tablet](docs/screenshots/touchosc-tablet.jpg)
+![The page Sound of the TouchOSC layout, with inputs on the left and outputs on the right](docs/screenshots/touchosc-tablet.jpg)
+
+*Drawing of the layout: the page Sound on a tablet*
 
 ## What you need
 

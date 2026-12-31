@@ -68,8 +68,9 @@ def test_what_follows_in_a_setlist(full):
 
 
 def test_what_plays(full):
+    full.ears.loudness.heard = ears.NOISE * (ears.FULL / ears.NOISE) ** 0.4
     seen = full.board.quick()
-    assert seen["/show/visual"] == "Visual 1" and seen["/show/left"] == "0:12" and seen["/sound/level"] == 0.25
+    assert seen["/show/visual"] == "Visual 1" and seen["/show/left"] == "0:12" and seen["/sound/level"] == 0.4 == full.ears.meters()["picture"], "the same as the page shows, and not what the show has told a while ago"
     assert [seen[f"/layer/{number}/left"] for number in range(1, 5)] == ["0:12", "1:15", "", ""] and seen["/layer/2/passed"] == 0.25
     assert "/layer/5/visual" not in seen, "what is not there needs no words"
     full.show["left"] = None
@@ -310,8 +311,63 @@ def test_the_mixer_from_outside(mixing):
     table.set("/sound/auto", 0)
     assert set(sounds.chosen) == {"webcam", PHONE.id}, "what had been chosen before is back"
     mixing.band.play(0.1)
+    table.set("/sound/out/1/on", 0)
+    assert board.slow()["/sound/input"] == "All outputs are off", "otherwise nobody knows why nothing can be heard"
+
+
+def test_one_choice_and_one_switch_from_outside(mixing):
+    table, sounds, board, ears = mixing.parameters, mixing.sounds, mixing.board, mixing.ears
+    follow = table.get("/sound/follow")
+    assert follow.get() == "auto" and [board.mixer()[f"/sound/follow/{what}"] for what in ("there", "1/name", "3/name", "4/name", "mix/there")] == [1, LINE.name, PHONE.name, "", 0]
+    table.set("/sound/follow", "2")
+    assert sounds.chosen == ["webcam"] and follow.get() == "2"
+    table.set("/sound/follow", "7")
+    assert follow.get() == "2", "there is no such input"
+    table.set("/sound/follow", "mix")
+    assert sounds.mix and follow.get() == "mix" and board.mixer()["/sound/follow/mix/there"]
+    table.set("/sound/follow", "auto")
+    assert sounds.auto
+    sounds.listen("webcam", "line")
+    assert follow.get() is None, "several only have a name on the page"
+    sounds.listen()
+
+    def there(path):
+        return [board.mixer()[f"{path}/{what}"] for what in ("on/name", "on/there", "level/there", "solo/there")]
+    assert there("/sound/1") == ["Speakers", 1, 0, 0] and there("/sound/2") == ["On", 1, 0, 0] and there("/sound/3") == ["Speakers", 1, 1, 0] and there("/sound/4") == ["", 0, 0, 0]
+    table.set("/sound/1/on", 1)
+    assert sounds.plays("line") and there("/sound/1") == ["Speakers", 1, 1, 1] and board.mixer()["/sound/follow/mix/there"], "now two of them are played"
+    table.set("/sound/1/on", 0)
+    table.set("/sound/2/on", 0)
+    assert not sounds.plays("line") and there("/sound/2") == ["Off", 1, 0, 0] and board.mixer()["/sound/2/state"] == "Hears nothing"
+    assert there("/sound/out/1") == ["On", 1, 1, 0] and there("/sound/out/2") == ["Off", 1, 0, 0] and not board.mixer()["/sound/out/there"]
+    table.set("/sound/out/2/on", 1)
+    assert there("/sound/out/2") == ["On", 1, 1, 0] and board.mixer()["/sound/out/there"], "one fader for both"
+    ears.found = [WEBCAM]
+    table.set("/sound/2/on", 1)
+    assert not board.mixer()["/sound/follow/there"] and board.slow()["/sound/says"].startswith("The show follows: "), "with one input there is nothing to choose"
+
+
+def test_what_older_surfaces_send_does_what_it_did(mixing):
+    table, sounds = mixing.parameters, mixing.sounds
+    table.set("/sound/3/mute", 1)
+    assert not sounds.plays(PHONE.id) and table.get("/sound/3/speaker").get() is False and table.get("/sound/3/mute").get()
+    table.set("/sound/3/mute", 0)
+    assert sounds.plays(PHONE.id)
+    table.set("/sound/1/mute", 0)
+    assert not sounds.plays("line"), "many of them send that for everything when they start"
+    table.set("/sound/1/speaker", 1)
     table.set("/sound/1/solo", 1)
-    assert board.slow()["/sound/input"] == f"Solo is on: {LINE.name}", "otherwise nobody knows why the picture stands still"
+    table.set("/sound/1/speaker", 0)
+    assert not sounds.plays("line") and not sounds.channel("line")["solo"]
+    table.set("/sound/2/mute", 1)
+    assert table.get("/sound/2/on").get() is False, "a webcam that is muted hears nothing"
+    table.set("/sound/2/mute", 0)
+    table.set("/sound/2/speaker", 1)
+    assert sounds.plays("webcam") and table.get("/sound/2/voice").get()
+    table.set("/sound/out/1/mute", 1)
+    assert table.get("/sound/out/1/on").get() is False
+    table.set("/sound/out/1/mute", 0)
+    assert table.get("/sound/out/1/on").get() is True
 
 
 def test_the_outputs_from_outside(mixing):

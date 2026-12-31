@@ -62,7 +62,7 @@ class Clock:
         self._last = self._now - FORGET  # when there was a source
         self._one = self._shift = 0     # the number of a beat that begins a bar, and what somebody has changed about that
         self._rival, self._rival_since = "", 0.0
-        self._taps = []
+        self._taps, self._tapper, self._behind = [], "", 0.0        # when somebody has tapped, on which clock, and how far that one is behind this one
 
     # -- for the sources -----------------------------------------------------------
     def report(self, name, beat, tempo, *, now=None, bar=False, playing=True, quality=1.0, detail=""):
@@ -91,13 +91,19 @@ class Clock:
                 self._tracks[name] = track
 
     # -- for people ------------------------------------------------------------------
-    def tap(self, now=None):
-        """Somebody taps with the music. From the second time on this is the tempo, and the first tap begins a bar."""
+    def tap(self, now=None, at=None, by=""):
+        """Somebody taps with the music. From the second time on this is the tempo, and the first tap begins a bar.
+
+        A phone tells when that was: ``at``, in the seconds of its own clock, and ``by`` is its name. Its messages take a different time each time, more so
+        while the studio is busy, and that is no other tempo. How far the two clocks are apart, the quickest message tells best.
+        """
         with self._lock:
             now = time.monotonic() if now is None else now
+            behind, now = (0.0, now) if at is None else (now - at, at)
             taps = self._taps
-            if taps and now - taps[-1] > TAP_PAUSE:
+            if taps and (by != self._tapper or not 0 <= now - taps[-1] <= TAP_PAUSE):
                 taps.clear()
+            self._tapper, self._behind = by, min(behind, self._behind) if taps else behind
             if len(taps) > 1:
                 usual = statistics.median(b - a for a, b in zip(taps, taps[1:], strict=False))
                 if abs(now - taps[-1] - usual) > usual * 0.35:  # another tempo from here on
@@ -114,7 +120,7 @@ class Clock:
             began = middle - apart * (count - 1) / 2
             if count == 2 or self.source != "tap":
                 self._shift = 0
-            self.report("tap", (now - began) / apart, 60 / apart, now=now, bar=True)
+            self.report("tap", (now - began) / apart, 60 / apart, now=now + self._behind, bar=True)
             self.pin = "tap"
 
     def hold(self, tempo):

@@ -140,26 +140,28 @@ def test_the_sound(screen, monkeypatch):
         ears.bluetooth = SimpleNamespace(ready=phones > 0, visible=90, turned_down={"phone:0", "1"}, paired=[(str(i), PHONE, i < 3) for i in range(phones)], again=lambda: None, close=lambda: None, inputs=[], why="Phones need the package bluez-alsa-utils, which is missing here")
         Band(ears, inputs, [*SPEAKERS, Speaker("usb", CARD)])
         for number in sounds.places[:3]:
-            sounds.set(number, picture=True, level=-59.5, middle_at=5900, pan=-95, mute=number == "0", solo=number == "1")
+            sounds.set(number, picture=True, speaker=number != "0", level=-59.5, middle=3, middle_at=5900, pan=-95, solo=number == "1")
         desk.do("sound")
-        for page in "", *sounds.places[:1], "usb", "phones", "together":
+        for page in "", *sounds.places[:2], "usb", "phones", "together", "follow", "away":
             desk.sound._enter(page)
             for key in [row.key for row in desk.sound.rows if row.key]:
                 desk.sound.focus(key)
                 screen.check(f"{phones} phones, {len(inputs)} inputs, {page} {key}")
         desk.sound._enter("")
         for number in sounds.places:
-            sounds.set(number, mute=True, solo=False)
+            sounds.set(number, speaker=False, solo=False)
+        screen.check(f"{len(inputs)} inputs that are not played")
+        for number in sounds.places:
+            sounds.set(number, speaker=True)
+        sounds.play_to()
         assert bool(inputs) == bool(desk.sound.rows and desk.sound.trouble)
-        screen.check(f"{len(inputs)} inputs that are muted")
-        sounds.play_to("usb")
+        screen.check(f"{len(inputs)} inputs, and all outputs are off")
+        sounds.play_to("usb", "jack")
         desk.sound.scroll(len(desk.sound.rows) - desk.sound.most)
         screen.check(f"{len(inputs)} inputs, the end of the page")
         if inputs:
-            sounds.set(sounds.places[0], mute=False)
             sounds.listen("gone")
             sounds.names["gone"], sounds.places[-1] = CARD, "gone"
-            sounds.set(ears.found[1].id, mute=False)
             ears.tend(monotonic())
             desk.sound.focus(ears.heard[0])
             assert ears.missing() == CARD

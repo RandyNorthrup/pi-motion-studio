@@ -17,7 +17,7 @@ class Strip(C.Structure):
     """What somebody has set for an input, as the mixer wants it."""
 
     _fields_ = [(name, C.c_float) for name in ("gain", "level", "pan", "low_cut", "bass", "middle", "middle_at", "treble", "even", "gate")] + [
-        (name, C.c_int32) for name in ("mute", "solo", "picture", "speaker", "side", "voice")]
+        (name, C.c_int32) for name in ("solo", "picture", "speaker", "side", "voice")]
 
 
 class Way(C.Structure):

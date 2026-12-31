@@ -5,10 +5,12 @@ import threading
 import time
 
 import numpy as np
+import pygame
 import pytest
 
 from motion_studio import overlays
 from motion_studio.engine import gl as G
+from motion_studio.gfx import GfxEngine
 from motion_studio.engine.render import READ_H, READ_W, Texture, numbers
 from motion_studio.auth import load_wifi_info, portal_address
 from motion_studio.overlays import ConnectCard, Messages
@@ -340,3 +342,18 @@ def test_messages_and_the_connect_card_draw(gfx):
         draw()
         assert gfx.ren.screenshot().std() > 2
         gfx.ren.present()
+
+
+def test_the_arrow_of_the_system_is_gone_before_there_is_a_window(monkeypatch):
+    """With an arrow that moves while the display is off, the graphics driver of the Raspberry Pi crashes in the kernel."""
+    seen = []
+
+    def stop(**_more):
+        seen.append(pygame.mouse.get_visible())
+        raise RuntimeError("no window here")
+    monkeypatch.setattr("motion_studio.gfx.Renderer", stop)
+    pygame.display.init()
+    pygame.mouse.set_visible(True)
+    with pytest.raises(RuntimeError):
+        GfxEngine(hidden=True)
+    assert seen == [False]

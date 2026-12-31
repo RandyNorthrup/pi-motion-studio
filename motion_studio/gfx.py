@@ -21,8 +21,10 @@ class GfxEngine:
 
     def __init__(self, *, hidden=False, vsync=True):
         pygame.display.init()  # and nothing else: the sound output stays free for the music of a phone
-        self.ren = Renderer(hidden=hidden, vsync=vsync)
+        # Before the window: SDL shows an arrow with it, and moves it. On a display that is still off, because the app
+        # before us has crashed, that crashes the graphics driver of the Raspberry Pi, and only the plug helps then.
         pygame.mouse.set_visible(False)
+        self.ren = Renderer(hidden=hidden, vsync=vsync)
         self.letters = Letters(self.ren, ASSETS_DIR / "fonts")
         self._build_shapes()
 

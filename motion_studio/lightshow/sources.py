@@ -29,6 +29,7 @@ STEP, LONG_STEP = 0.01, 0.028   # seconds of music that it takes at once, and wi
 AHEAD, LONGER = 0.13, 0.035     # seconds from when music goes to the player until it can be heard, less the time that a picture takes to the display, and what the long steps add to that. See ``ahead``
 MIXER = Path("/usr/share/alsa/alsa.conf.d/50-pipewire.conf")    # lets aplay play through PipeWire, which Pi Home sets up
 BOTH = "pi_home_both"           # its output for the TV and the audio jack together
+WIRELESS, FAR = "bluez_output.", 0.2        # how PipeWire calls headphones and speakers with Bluetooth, and by how many seconds those are late as long as they have not said it. Many never do
 
 INSIDE = "Other apps"
 OURS = "motion_studio_"         # the names of what we connect to PipeWire begin with this
@@ -36,7 +37,8 @@ APPS = 2.0                      # seconds between two looks for other apps that 
 
 # ``kind`` is "computer", "phone", "line" for anything with a cable, "camera" for the simple microphone of a webcam, or "inside" for what the Raspberry Pi plays itself.
 Input = namedtuple("Input", "id name kind")
-Speaker = namedtuple("Speaker", "id name usual", defaults=(False,))         # ``usual``: it plays if nobody has chosen anything
+Speaker = namedtuple("Speaker", "id name usual late kind", defaults=(False, 0.0, ""))        # ``usual``: it plays if nobody has chosen anything. ``late``: seconds that the way to it takes, for headphones with Bluetooth. ``kind``: "hdmi", "jack", "usb", "bluetooth", or nothing
+SCREEN, JACK = "TV or monitor", "Audio jack"
 
 
 def _listing(program):
@@ -66,6 +68,37 @@ def sound_inputs():
     return [*found, *([Input("inside", INSIDE, "inside")] if MIXER.exists() and shutil.which("pw-record") else [])]
 
 
+def _on_the_way(thing):
+    """By how many seconds a pair of headphones is late. PipeWire knows it from the first time on that they play."""
+    for one in ((thing.get("info") or {}).get("params") or {}).get("Latency") or ():
+        if one.get("direction") == "Input" and one.get("minNs"):
+            return round(min(1.0, one["minNs"] / 1e9), 3)
+    return FAR
+
+
+def displays():
+    """Whether something is plugged into each HDMI port, by the number of the port. The kernel has noticed it already, so nobody has to ask the port."""
+    found = {}
+    for place in sorted(Path("/sys/class/drm").glob("card*-HDMI-A-*/status")):
+        with contextlib.suppress(OSError, ValueError):
+            found[int(place.parent.name.rpartition("-")[2]) - 1] = place.read_text(encoding="ascii").strip() != "disconnected"
+    return found
+
+
+def _unplugged(about, routes):
+    """Whether an output of PipeWire leads to a plug with nothing in it. ``routes``: the ways out of each device. Only HDMI knows that, all others say nothing about it."""
+    ways = [way.get("available") for way in routes.get(about.get("device.id"), ()) if way.get("direction") == "Output" and about.get("card.profile.device") in (way.get("devices") or ())]
+    return bool(ways) and all(way == "no" for way in ways)
+
+
+def _told_apart(speakers):
+    """Two of the same kind get numbers."""
+    seen = Counter()
+    for speaker in speakers:
+        seen[speaker.name] += 1
+        yield speaker if seen[speaker.name] == 1 else speaker._replace(name=f"{speaker.name} ({seen[speaker.name]})")
+
+
 def _mixed():
     """The outputs of PipeWire, which lets all programs play at once. Nothing without it.
 
@@ -78,6 +111,7 @@ def _mixed():
     except (OSError, subprocess.SubprocessError, ValueError):
         return []
     found, usual = [], ""
+    routes = {thing.get("id"): ((thing.get("info") or {}).get("params") or {}).get("EnumRoute") or () for thing in things}
     for thing in things:
         for fact in thing.get("metadata") or ():
             if fact.get("key") == "default.audio.sink" and isinstance(fact.get("value"), dict):
@@ -86,24 +120,29 @@ def _mixed():
         name = str(about.get("node.name", ""))
         if about.get("media.class") != "Audio/Sink" or not re.fullmatch(r"[\w.:-]+", name):
             continue
-        if name == BOTH:
+        if name == BOTH or _unplugged(about, routes):
             continue
         if "hdmi" in name:
-            place, label = 1, "TV or monitor (HDMI)"
+            place, label, kind = 1, SCREEN, "hdmi"
         elif "mailbox" in name or "Headphones" in str(about.get("alsa.card_name", "")):
-            place, label = 2, "Audio jack"
+            place, label, kind = 2, JACK, "jack"
         else:
-            place, label = 3, str(about.get("alsa.card_name") or about.get("node.description") or name)
-        found.append((place, label, name))
-    return [Speaker(f"pipewire:NODE={name}", label, name == usual or usual == BOTH and place < 3) for place, label, name in sorted(found)]
+            place, label, kind = 3, str(about.get("alsa.card_name") or about.get("node.description") or name), "bluetooth" if name.startswith(WIRELESS) else "usb" if ".usb-" in name else ""
+        found.append((place, label, name, _on_the_way(thing) if kind == "bluetooth" else 0.0, kind))
+    return [*_told_apart(Speaker(f"pipewire:NODE={name}", label, name == usual or usual == BOTH and place < 3, late, kind) for place, label, name, late, kind in sorted(found))]
 
 
 def speakers():
     """Everything that sound can come out of."""
     if mixed := _mixed():
         return mixed
-    names = {"Headphones": "Audio jack", "vc4hdmi": "HDMI", "vc4hdmi0": "HDMI", "vc4hdmi1": "HDMI 2"}
-    return [Speaker(f"sysdefault:CARD={card}", name) for card, name in {card: names.get(card, name) for card, name, _, _ in _listing("aplay")}.items()]
+    known = {"Headphones": (JACK, "jack", None), "vc4hdmi": (SCREEN, "hdmi", 0), "vc4hdmi0": (SCREEN, "hdmi", 0), "vc4hdmi1": (SCREEN, "hdmi", 1)}
+    plugged, found = displays(), []
+    for card, name in {card: name for card, name, _, _ in _listing("aplay")}.items():
+        label, kind, port = known.get(card, (name, "", None))
+        if plugged.get(port, True):
+            found.append(Speaker(f"sysdefault:CARD={card}", label, kind=kind))
+    return [*_told_apart(found)]
 
 
 def _as_ours():
@@ -188,9 +227,18 @@ def _told(*command):
         return ""
 
 
+def _usual_output():
+    """How PipeWire calls the output that all apps have."""
+    usual = re.search(r"value:'(\{.*?\})'", _told("pw-metadata", "-n", "default", "0", "default.audio.sink"))
+    try:
+        return json.loads(usual[1])["name"] if usual else ""
+    except (ValueError, KeyError):
+        return ""
+
+
 def _connections(listing, output):
-    """What plays at an output, except for ourselves, and what our recorder hears: two sets of (id of what plays, id of our side for it), from the answer of pw-link."""
-    sides, plays, hears, at = {}, [], set(), ("", "", "")
+    """What plays at an output, except for ourselves, and what our recorder hears: two sets of (id of what plays, id of our side for it), from the answer of pw-link. The first one is about sides, so there is also whether anything plays at all."""
+    sides, plays, apps, through, hears, at = {}, [], [], False, set(), ("", "", "")         # the way from ``BOTH`` to the TV is always connected, so that only counts if something plays ``through`` there
     for line in listing.splitlines():
         found = re.match(r"\s*(\d+)\s+(?:(\|<-)\s+(\d+)\s+)?(.*):\w+?_(\w+)$", line)
         if not found:
@@ -204,7 +252,15 @@ def _connections(listing, output):
             hears.add((source, at[0]))
         elif at[1] == output and not name.startswith(OURS):
             plays.append((source, at[2]))
-    return {(source, sides[side]) for source, side in plays if side in sides}, hears
+            apps.append(not name.startswith(f"output.{BOTH}"))
+        elif at[1] == BOTH and not name.startswith(OURS):
+            through = True
+    return {(source, sides[side]) for source, side in plays if side in sides}, hears, any(app or through for app in apps)
+
+
+def others_play():
+    """Whether another app plays at the usual output now."""
+    return _connections(_told("pw-link", "-i", "-l", "-I"), _usual_output())[2]
 
 
 class Apps(Program):
@@ -219,12 +275,7 @@ class Apps(Program):
         if now < self._due:
             return
         self._due = now + APPS
-        usual = re.search(r"value:'(\{.*?\})'", _told("pw-metadata", "-n", "default", "0", "default.audio.sink"))
-        try:
-            output = json.loads(usual[1])["name"] if usual else ""
-        except (ValueError, KeyError):
-            output = ""
-        wanted, there = _connections(_told("pw-link", "-i", "-l", "-I"), output)
+        wanted, there, _ = _connections(_told("pw-link", "-i", "-l", "-I"), _usual_output())
         for pair in wanted - there:
             _told("pw-link", *pair)
         for pair in there - wanted:

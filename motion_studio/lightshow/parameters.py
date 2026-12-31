@@ -15,7 +15,7 @@ from .board import FAVORITES, INPUTS, LAYERS, OUTPUTS, SCENES, SETLISTS, ZONES
 from .effects import KNOBS, MOST
 from .mapping import BLENDS, CHANGES, Content, rewired
 from .shows import CATALOG
-from .sounds import STRIP, WAY, level_at, share
+from .sounds import MIX, STRIP, WAY, level_at, share
 
 KINDS = "float", "int", "bool", "choice", "trigger"
 MOST_VISUALS = 9_999_999    # the highest number that a visual can have
@@ -243,7 +243,10 @@ def controls(studio):
 
 
 def _sound(add, studio):
-    """The sound mixer: its inputs by their places there, and the outputs in their order."""
+    """The sound mixer: its inputs by their places there, and the outputs in their order.
+
+    What surfaces and layouts for the mixer before this one send still works: ``mute``, ``speaker`` and ``picture`` of an input, ``mute`` of an output, and ``auto``.
+    """
     board, sounds = studio.board, studio.sounds
     units = {"gain": " dB", "bass": " dB", "middle": " dB", "treble": " dB", "gate": " dB", "low_cut": " Hz", "middle_at": " Hz", "even": "%", "late": " ms"}
 
@@ -269,10 +272,26 @@ def _sound(add, studio):
                 add(f"{path}/{name}", "choice", label, get, put, choices=setting.options, **about)
 
     def set_input(one, name, value):
+        ears, number = studio.ears, one["id"]
         if name == "picture":
-            studio.ears.show(one["id"], value)
+            ears.show(number, value)
+        elif name == "on":
+            if one["button"]:
+                ears.play(number, value)
+        elif name == "speaker":
+            sounds.set(number, speaker=value, **{} if value else {"solo": False})
         else:
-            sounds.set(one["id"], **{name: value})
+            ears.set(number, **{name: value})
+
+    def followed():
+        """What the show follows, as it is called here. None if that has no name here: several inputs, one that is not there, or none."""
+        chosen = [number for number in range(INPUTS) if (one := board.heard(number)) and sounds.chosen == [one["id"]]]
+        return "auto" if sounds.auto else "mix" if sounds.mix else str(chosen[0] + 1) if chosen else None
+
+    def follow(what):
+        one = board.heard(int(what) - 1) if what.isdigit() else None
+        if studio.ears and (one or not what.isdigit()):
+            studio.ears.follow(one["id"] if one else MIX if what == "mix" else "")
 
     def set_output(one, name, value):
         if name == "on":
@@ -281,10 +300,11 @@ def _sound(add, studio):
             sounds.set_way(one["id"], **{name: value})
 
     for number in range(INPUTS):
-        strip(f"/sound/{number + 1}", STRIP, partial(board.heard, number), set_input)
+        strip(f"/sound/{number + 1}", {"on": Switch(True), **STRIP}, partial(board.heard, number), set_input)
     for number in range(OUTPUTS):
         strip(f"/sound/out/{number + 1}", {"on": Switch(True), **WAY}, partial(board.played, number), set_output)
     add("/sound/out/level", "float", "All outputs", lambda: share(sounds.master), lambda place: sounds.set_master(level_at(place)), text=False)
+    add("/sound/follow", "choice", "The show follows", followed, follow, choices=("auto", *(str(number + 1) for number in range(INPUTS)), "mix"), text=False, of=board.desk)
     add("/sound/auto", "bool", "Choose by itself", lambda: sounds.auto, lambda on: studio.ears.lead(on) if studio.ears else sounds.listen())
 
 
