@@ -430,6 +430,23 @@ class SoundDesk(Rows):
     def _title(self):
         return VIEWS[self.open] if self.open in VIEWS else next((one["name"] for one in (*self.ears.channels(), *self.ears.outputs()) if one["id"] == self.open), "Sound")
 
+    def _does(self):
+        """[(button, what it does)] for the buttons that do something with the chosen row, and only for some."""
+        deep = bool(self.open)
+        there = {name for name, *_ in self.row.switches} or {one.key for one in self.rows if deep and self.open not in VIEWS}       # in its row, or on its page
+        found = ("x", "the show follows this", any(one["id"] == self._which for one in self.ears.choices())), ("r2", "speakers", "speaker" in there), ("r2", "on, off", "on" in there), ("l2", "solo", "solo" in there)
+        return [(key, what) for key, what, wanted in found if wanted]
+
+    def useful(self):
+        """{button: a word or two} for a phone that shows this picture."""
+        words = {"the show follows this": "Follow this", "speakers": "Speakers", "on, off": "On, off", "solo": "Solo"}
+        found = {"a": "OK", "b": "Back" if self.open else "Close"} | {{"x": "x", "r2": "rt", "l2": "lt"}[key]: words[what] for key, what in self._does()}
+        if self.open in VIEWS:
+            found |= {"lb": "Calmer", "rb": "Wilder"}
+        elif len(self._pages()) > 1:
+            found |= {"lb": "One before", "rb": "Next one"}
+        return found
+
     def _hints(self):
         """What the buttons do with the chosen row, for what somebody works with."""
         inputs, row, deep = self.desk.inputs, self.row, bool(self.open)
@@ -437,10 +454,7 @@ class SoundDesk(Rows):
         if inputs.touched:
             return f"{'Swipe up, down: more rows     ' if len(self.rows) > self.most else ''}Tap this line: {leave}"
         names, level = buttons_of(inputs.playstation), bool(row.to) and (row.meter or row.key == "level")
-        follow, on, solo = (names[key] for key in ("x", "r2", "l2")) if inputs.by_pad else "PLS"
-        there = {name for name, *_ in row.switches} or {one.key for one in self.rows if deep and self.open not in VIEWS}       # in its row, or on its page
-        does = (follow, "the show follows this", any(one["id"] == self._which for one in self.ears.choices())), (on, "speakers", "speaker" in there), (on, "on, off", "on" in there), (solo, "solo", "solo" in there)
-        ways = [(key, what) for key, what, wanted in does if wanted]
+        ways = [(names[key] if inputs.by_pad else {"x": "P", "r2": "L", "l2": "S"}[key], what) for key, what in self._does()]
         first = "0 dB" if level else "automatic" if row.key == "follow" else "default"
         if row.change and not row.to and row.lit is None:
             ways.append(("Left, right", "another one"))

@@ -6,7 +6,7 @@ import pygame
 import pytest
 
 from motion_studio.lightshow.drive import SOURCES
-from motion_studio.lightshow.effectdesk import EDGE, FIRST, MOST_ROWS, OTHER, STEP, TRACK, WIDE, EffectDesk
+from motion_studio.lightshow.effectdesk import EDGE, FIRST, KEYS, MOST_ROWS, OTHER, STEP, TRACK, WIDE, EffectDesk
 from motion_studio.lightshow.effects import GROUPS, KINDS, MOST, read_all
 from motion_studio.lightshow.mapdesk import LAYERS
 from motion_studio.lightshow.mapping import BLENDS, Layer, Zone
@@ -54,6 +54,20 @@ def test_a_controller_adds_an_effect_and_turns_its_knobs(effects, player, stage)
     assert effects.page == "chain" and effects.row.label == "Blur" and player.desk.open == "effects"
     player.press("B")
     assert not player.desk.open and len(chain(stage)) == 1
+
+
+def test_a_phone_only_shows_the_buttons_that_do_something(effects, player, stage):
+    around = {"lb": "Layer before", "rb": "Next layer"}
+    assert effects.useful() == {"a": "OK", "b": "Close", "y": "Undo", **around}, "there is no effect yet"
+    for more in {}, {"lt": "Earlier", "rt": "Later"}:
+        go(player, effects, "Add an effect")
+        player.press("A")
+        assert effects.useful() == {"a": "OK", "b": "None of them", "lb": "Page before", "rb": "Next page"}
+        player.press("A")
+        assert effects.page == "effect" and effects.useful() == {"a": "OK", "b": "Back", "x": "On, off", "y": "Undo", **more, **around}
+        player.press("B")
+    names = {"lb": "l1", "rb": "r1", "lt": "l2", "rt": "r2"}
+    assert all(f"pad {names.get(button, button)}" in KEYS and len(words) <= 14 for button, words in effects.useful().items())
 
 
 def test_the_picture_already_has_the_effect_that_is_chosen(effects, player, stage):

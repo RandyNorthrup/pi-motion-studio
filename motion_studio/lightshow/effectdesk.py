@@ -410,6 +410,19 @@ class EffectDesk(Rows):
             return layer.name, "Opacity"
         return KINDS[effect.kind].title, KINDS[effect.kind].knobs[self.knob - 1].label if self.knob else "Amount"
 
+    def useful(self):
+        """{button: a word or two} for a phone that shows this picture."""
+        if self.page == "add":
+            return {"a": "OK", "b": "None of them", "lb": "Page before", "rb": "Next page"}
+        found, meant = {"a": "OK", "b": "Close" if self.page == "chain" else "Back", "y": "Undo"}, self._meant() if self.page != "knob" else None
+        if meant:
+            found["x"] = "On, off"
+            if len(self.plans.mapping.effects_of(self.layer)) > 1:
+                found |= {"lt": "Earlier", "rt": "Later"}
+        if len(self.owners) > 1:
+            found |= {"lb": "Layer before", "rb": "Next layer"}
+        return found
+
     def _hints(self):
         """What else the buttons do for the chosen row, in short lines."""
         inputs, page, more = self.desk.inputs, self.page, len(self.owners) > 1
